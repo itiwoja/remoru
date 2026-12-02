@@ -1,0 +1,64 @@
+data: {"id":"evt_235a42d3a0012c2RsEos5377sf","created":1796196281658,"type":"worktree.resolved","data":{"projectID":"global","directory":"/workspace/project","previous":"global"},"durable":{"aggregateID":"global","seq":2,"version":1}}
+
+data: {"id":"evt_235a42d3c001gsn4gFtNztwc94","created":1796196281660,"type":"session.created","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","slug":"lucky-star","version":"2.2.5","projectID":"global","location":{"directory":"/workspace/project"},"subpath":"","model":{"id":"mimo-v2.6-flash-free","providerID":"opencode"}},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":0,"version":1}}
+
+data: {"id":"evt_235a42d48001OSCpK0xhgG3wjV","created":1796196281672,"type":"project.updated","location":{"directory":"/workspace/project"},"data":{"id":"global","canonical":"/","vcs":"git","time":{"created":1790509010098,"updated":1793002366581,"active":1796196281672},"sandboxes":[]}}
+
+data: {"id":"evt_235a42f11001QqO19L6FrWTz5A","created":1796196282129,"type":"integration.updated","location":{"directory":"/workspace/project"},"data":{}}
+
+data: {"id":"evt_235a42f16001qv2BOhDyZUzyKr","created":1796196282134,"type":"provider.updated","location":{"directory":"/workspace/project"},"data":{}}
+
+data: {"id":"evt_235a42f1e001JByg3aq0wQhjyG","created":1796196282142,"type":"model.updated","location":{"directory":"/workspace/project"},"data":{}}
+
+data: {"id":"evt_235a42f29001FOnQkpCIm6Vc0e","created":1796196282153,"type":"vcs.branch.updated","location":{"directory":"/workspace/project"},"data":{"branch":"master"}}
+
+data: {"id":"evt_235a42f2a001gjhyOTCbxxoZv4","created":1796196282154,"type":"agent.updated","location":{"directory":"/workspace/project"},"data":{}}
+
+data: {"id":"evt_235a42f2a0028X8k0FofaYzT6G","created":1796196282154,"type":"command.updated","location":{"directory":"/workspace/project"},"data":{}}
+
+data: {"id":"evt_235a42f2b001jBiaueFSu70NLK","created":1796196282156,"type":"skill.updated","location":{"directory":"/workspace/project"},"data":{}}
+
+data: {"id":"evt_235a42f2f001qiUBLGbmntBeUt","created":1796196282159,"type":"websearch.updated","location":{"directory":"/workspace/project"},"data":{}}
+
+data: {"id":"evt_235a42f42002PBEWQ2PgUuLsOv","created":1796196282178,"type":"reference.updated","location":{"directory":"/workspace/project"},"data":{}}
+
+data: {"id":"evt_235a42f47001shmfAFFOu8oHlr","created":1796196282183,"type":"plugin.updated","location":{"directory":"/workspace/project"},"data":{}}
+
+data: {"id":"evt_235a42f47002s2J4v7xHR7CV52","created":1796196282183,"type":"session.inbox.enqueued","location":{"directory":"/workspace/project"},"data":{"inboxID":"msg_235a42d68001MwVPRLlUOvTX2L","sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","item":{"type":"user","payload":{"text":"こんにちはとだけ返して。ツールは使わないで。"},"delivery":"steer"}},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":1,"version":1}}
+
+data: {"id":"evt_235a42f4a001Y0r7K54ttvGluX","created":1796196282186,"type":"session.execution.started","data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL"},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":2,"version":1}}
+
+data: {"id":"evt_235a42f56001dCmD6sytxzhQ0d","created":1796196282198,"metadata":{"instructions":{"initial":true}},"type":"session.instructions.updated","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","delta":{"core/codemode":"1f1291478accf8b3e4d96a40c150bf844d60557dede4aae56c47ea0043bbdce2","core/skill-guidance":"9730a663793b9c574b6765c57a742922476f9c48b723f2be9c730d9fbdce75a7","core/instructions":"49e0e1a22d2af552738e5942dc143d8f89813a4c947e1468327077f36b3058ac","core/date":"28484ce394dd08ccb444d7fc5f1c31ff0fa1867e8a0dae9199707f04e54aef01","core/environment":"d5d29b474ad4b1c66c2172e9f7f484fedeaaee666dcb7a96d0fb06f472b6b88d"}},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":3,"version":2}}
+
+data: {"id":"evt_235a42f5900126SRLD8L42LOVo","created":1796196282201,"type":"session.inbox.delivered","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","inboxID":"msg_235a42d68001MwVPRLlUOvTX2L"},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":4,"version":1}}
+
+data: {"id":"evt_235a439fe0010F7WOuK2GiA19i","created":1796196284927,"type":"session.step.started","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","agent":"build","model":{"id":"mimo-v2.6-flash-free","providerID":"opencode","variant":"default"},"assistantMessageID":"msg_235a42f710010bAueFUOXy2tui","snapshot":"4b825dc642cb6eb9a060e54bf8d69288fbee4904","started":1796196282230},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":5,"version":1}}
+
+data: {"id":"evt_235a43a01001fwigN2qoyRtNwU","created":1796196284929,"type":"session.reasoning.started","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","assistantMessageID":"msg_235a42f710010bAueFUOXy2tui","ordinal":0,"native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":6,"version":1}}
+
+data: {"id":"evt_235a43a6d001HHKDDdHzNnAxgJ","created":1796196285037,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","assistantMessageID":"msg_235a42f710010bAueFUOXy2tui","ordinal":0,"delta":"User asked"}}
+
+data: {"id":"evt_235a43b01001L5wibzZipDFFHS","created":1796196285185,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","assistantMessageID":"msg_235a42f710010bAueFUOXy2tui","ordinal":0,"delta":" to just say hello"}}
+
+data: {"id":"evt_235a43b5e001NIzygcfjxUZ2Wv","created":1796196285278,"type":"session.usage.updated","data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","cost":0,"tokens":{"input":75,"output":8,"reasoning":0,"cache":{"read":384,"write":0}}}}
+
+data: {"id":"evt_235a43b5f001TqwrQHrAJ3hLPc","created":1796196285279,"type":"session.renamed","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","title":"こんにちは"},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":8,"version":1}}
+
+data: {"id":"evt_235a43bc6001tu9E50w4fwv4kS","created":1796196285382,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","assistantMessageID":"msg_235a42f710010bAueFUOXy2tui","ordinal":0,"delta":", no tools."}}
+
+data: {"id":"evt_235a43bd9001WE77mKTpJqzQP4","created":1796196285401,"type":"session.text.started","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","assistantMessageID":"msg_235a42f710010bAueFUOXy2tui","ordinal":0},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":9,"version":1}}
+
+data: {"id":"evt_235a43bfd001o39V9bz5eDPGVp","created":1796196285437,"type":"session.reasoning.ended","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","assistantMessageID":"msg_235a42f710010bAueFUOXy2tui","ordinal":0,"text":"User asked to just say hello, no tools.","native":{"reasoningField":"reasoning_content","reasoningDetails":[{"type":"reasoning.text","text":"User asked to just say hello, no tools.","format":"unknown","index":0}]}},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":10,"version":1}}
+
+data: {"id":"evt_235a43bff001rUht1oXwEg9MuU","created":1796196285439,"type":"session.text.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","assistantMessageID":"msg_235a42f710010bAueFUOXy2tui","ordinal":0,"delta":"こんにちは"}}
+
+data: {"id":"evt_235a43c0000190e08AGWrP40JD","created":1796196285440,"type":"session.text.ended","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","assistantMessageID":"msg_235a42f710010bAueFUOXy2tui","ordinal":0,"text":"こんにちは"},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":11,"version":1}}
+
+data: {"id":"evt_235a43c02001Zay5KfychYA8gV","created":1796196285442,"type":"session.step.streamed","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","assistantMessageID":"msg_235a42f710010bAueFUOXy2tui"},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":12,"version":1}}
+
+data: {"id":"evt_235a43c080013A0ci0wpLPJST0","created":1796196285448,"type":"session.step.ended","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","assistantMessageID":"msg_235a42f710010bAueFUOXy2tui","finish":"stop","rawFinish":"stop","tokens":{"input":15530,"output":14,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0,"snapshot":"4b825dc642cb6eb9a060e54bf8d69288fbee4904","files":[]},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":13,"version":1}}
+
+data: {"id":"evt_235a43c0b001MlNKd7bem2cyJA","created":1796196285451,"type":"session.usage.updated","data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","cost":0,"tokens":{"input":15605,"output":22,"reasoning":0,"cache":{"read":384,"write":0}}}}
+
+data: {"id":"evt_235a43c0c001MZ7rTGHHBLU9m2","created":1796196285452,"type":"session.execution.succeeded","data":{"sessionID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL"},"durable":{"aggregateID":"ses_dca5bd2d9ffeHlAnlbmtgehjJL","seq":14,"version":1}}
+
