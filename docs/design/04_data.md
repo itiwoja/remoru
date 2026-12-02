@@ -1,0 +1,60 @@
+# 04. 保存（redb）
+
+ホストの `remoru.redb` 1ファイルに、リポジトリ・ワークツリー・セッション・履歴・ホスト設定を置く。
+
+DB に置かないもの：
+
+- クレデンシャルとペアリングトークン：0600 のファイル（[03](03_architecture.md#ホスト)）
+- UI 設定：クライアント側
+- ワークツリーのファイル：ファイルシステムが正本
+
+## 決まり
+
+- キーは `/` 区切り。ブランチ名はキーの最後の要素としてそのまま入れ、`/` で分けて読まない
+- 連番・チャンク番号はビッグエンディアンの固定長で持つ（バイト順で並べると数値順になる）
+- `repo_id` と `session_id` は ULID
+- 時刻は UTC の epoch ミリ秒
+- 値は UTF-8 の JSON（シェル出力だけは生のバイト）。読んだときに足りないフィールドは既定値で埋める
+- 削除は物理削除だけ
+- 一覧はプレフィックスのレンジスキャンで取る。インデックス用のキーは作らない
+
+## キー
+
+| キー | 値 |
+|---|---|
+| `meta/schema_version` | スキーマの版（u32） |
+| `repo/{repo_id}` | `name`・`remote_url`・`path`（メインワークツリー）・`default_harness`（`opencode` / `claude-code`）・`clone_state`（`cloning` / `ready` / `failed`）・`created_at` |
+| `wt/{repo_id}/{branch}` | `path`・`session_id`・`created_at`。キーが一意なので、同じブランチのワークツリーは2つ作れない |
+| `sess/{repo_id}/{session_id}` | `branch`・`worktree_path`・`last_seq`・`created_at`・`last_activity_at`（スレッド一覧の並び順） |
+| `msg/{session_id}/{seq}` | 下の表 |
+| `shout/{session_id}/{seq}/{chunk_no}` | シェル出力。1チャンク 64KB |
+| `journal/{seq}` | 再同期用のイベント（[05](05_api.md#再接続と再同期)）と `created_at`。7日分を残す |
+| `cfg/{name}` | ホスト設定。`repos_root`・`default_harness`・`install_done`。知らないキーは読み飛ばす |
+
+### メッセージ `msg/{session_id}/{seq}`
+
+| フィールド | 中身 |
+|---|---|
+| `seq` | セッション内の連番。`last_seq` の更新と同じトランザクションで振る |
+| `role` | `user` / `assistant` |
+| `kind` | `chat` / `shell` |
+| `content` | 本文。shell ならコマンド（`!` は除く） |
+| `harness`・`model`・`effort` | chat のとき。effort はハーネスが対応しなければ null |
+| `status` | `complete` / `interrupted` / `failed` |
+| `exit_code`・`output_bytes`・`output_truncated` | shell のとき |
+| `created_at` | 作った時刻 |
+
+- スレッドの初期表示は `msg/{session_id}/` を後ろから 500 件読む。遡るときは読んだ中で最小の seq より前を読む
+- シェル出力の本体はメッセージに入れない。合計が 10MB（160 チャンク）を超えたら古いチャンクから消す
+
+## 削除
+
+- リポジトリ：`repo/{id}`、`wt/{repo_id}/*`、`sess/{repo_id}/*` と、そのセッションの `msg/*`・`shout/*` を消す。ファイルの削除は git 側で行う
+- ワークツリー：その `wt`・`sess` と、そのセッションの `msg/*`・`shout/*` を消す
+- シェル出力：10MB を超えた古いチャンク
+- ジャーナル：作られてから 7 日を過ぎたもの
+
+## 版の移行
+
+- ホストの起動時に `meta/schema_version` を比べ、1つ前の版からだけ順に移す。2つ以上離れていたら `dump` して入れ直す
+- フィールドを足すだけの変更では版を上げない

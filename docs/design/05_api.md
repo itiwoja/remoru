@@ -1,0 +1,115 @@
+# 05. 通信（WebSocket）
+
+## 共通
+
+- 接続先：exe は `ws://<host>:4649/remoru`。Web はページと同じオリジンの `/remoru`（HTTPS なら `wss://`）。暗号化は Tailscale に任せる
+- Origin 検査：`Origin` ヘッダがあれば、`Host` と同じオリジンのときだけ受け付ける。ないとき（exe）は受け付ける。拒否は HTTP 403
+- JSON（UTF-8）。1メッセージを1テキストフレームで送る。フィールド名は camelCase、`type` は `ドメイン.動詞`、日時は ISO 8601（UTC）
+- keepalive：ホストが 30 秒ごとに ping を送る。2回続けて pong がなければ切断とみなす
+- 同時接続は1台（exe と Web を合わせて数える）。正しいトークンで新しい `conn.hello` が来たら、古い接続に `conn.deny`（`SUPERSEDED`）を送って切る
+
+### エンベロープ
+
+```json
+{ "v": 1, "id": "c-000042", "type": "chat.send", "ref": null, "seq": null, "data": {}, "error": null }
+```
+
+| フィールド | 中身 |
+|---|---|
+| `v` | プロトコルの版。初版は 1 |
+| `id` | 送る側が振る ID。`c-` / `h-` ＋連番 |
+| `ref` | 応答なら、元のリクエストの `id`。イベントは null |
+| `seq` | ジャーナルに残すイベントにだけ付く通し番号 |
+| `error` | 失敗のとき `{ code, message, details }`。HTTP のステータスコードは使わない。message は固定文言 |
+
+### エラーコード
+
+| code | 意味 |
+|---|---|
+| `AUTH_FAILED` | トークンが違う（`conn.deny`） |
+| `PROTOCOL_VERSION_MISMATCH` | `v` が違う（`conn.deny`） |
+| `SUPERSEDED` | 別の端末が接続した（`conn.deny`）。自動で再接続しない |
+| `INVALID_PARAM` | パラメータが不正。バイナリファイルの読み込み、サインイン URL の期限切れも含む |
+| `NOT_FOUND` | 対象がない |
+| `CLONE_FAILED` | clone の失敗。理由を付ける |
+| `HARNESS_NOT_SIGNED_IN` | サインインしていないハーネスを使った |
+| `HARNESS_UNAVAILABLE` | ハーネスが使えない（認証・規約エラー、異常終了） |
+| `FILE_CONFLICT` | 保存時に `baseRev` が合わない。`details` に `currentRev` と `currentContent` |
+| `SESSION_EXISTS` | 同じブランチのワークツリーがある。`details.sessionId` |
+| `SEQ_TOO_OLD` | 再同期の起点がジャーナルより古い |
+| `INTERNAL` | ホストの内部エラー |
+
+## メッセージ
+
+C→H はクライアントからホスト、H→C はその逆。★ はジャーナルに残す（`seq` が付く）イベント。
+
+### 接続
+
+| type | 向き | data |
+|---|---|---|
+| `conn.hello` | C→H | `token`、`clientVersion`、`clientOs`（`windows` / `linux` / `web`）、`userAgent`（Web・任意）。接続して 10 秒以内に最初に送る。それより前のメッセージは捨てる |
+| `conn.welcome` | H→C | `hostVersion`、`currentSeq`、`capabilities`（使えるハーネス）、`activeRuns`（切断中も動いている実行） |
+| `conn.deny` | H→C | エラーだけ。送ったあと切る |
+| `host.status` | H→C | 稼働時間・実行中の数・接続中のクライアント。接続直後・変化時・60 秒ごと |
+| `conn.resync` | C→H | `lastSeq` |
+| `conn.resync.event` | H→C | 抜けていたイベントを元の `seq` のまま送る |
+
+### リポジトリ・ワークツリー
+
+| type | 向き | data |
+|---|---|---|
+| `repo.list` | C→H | 応答：`repos[]`（`repoId`・`name`・`defaultBranch`・`harness`・`status`） |
+| `repo.add` | C→H | `url`、`harness`。応答：`repoId`、`status: cloning` |
+| `repo.cloneProgress` | H→C | `repoId`、`phase`、`receivedBytes`、`message` |
+| `repo.changed` ★ | H→C | 変わったリポジトリ |
+| `repo.setHarness` | C→H | `repoId`、`harness` |
+| `repo.delete` | C→H | `repoId`。clone 中なら断る |
+| `tree.list` | C→H | `repoId`。応答：`worktrees[]`（`branch`・`isMain`・`sessionId`） |
+| `tree.create` | C→H | `repoId`、`branch`、`baseBranch` |
+| `tree.delete` | C→H | `sessionId` |
+
+### AI・チャット・シェル
+
+| type | 向き | data |
+|---|---|---|
+| `ai.models` | C→H | `harness`。応答：`models[]`（`id`・`efforts[]`） |
+| `ai.signin.begin` | C→H | `harness`。応答：`authUrl`、`expiresIn` |
+| `ai.signin.token` | C→H | `harness`、`token` |
+| `ai.signin.status` ★ | H→C | `statuses[]`（`harness`・`signedIn`）。begin / token の応答も同じ形 |
+| `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`。応答：`runId` |
+| `chat.chunk` | H→C | `sessionId`、`runId`、`delta` |
+| `chat.done` ★ | H→C | `sessionId`、`runId`、`status`（`completed` / `aborted` / `failed`）、`error`、`usage` |
+| `chat.abort` | C→H | `runId` |
+| `shell.exec` | C→H | `sessionId`、`command`。応答：`runId` |
+| `shell.chunk` | H→C | `sessionId`、`runId`、`data` |
+| `shell.exit` ★ | H→C | `sessionId`、`runId`、`status`（`exited` / `aborted`）、`exitCode`、`truncated` |
+| `shell.abort` | C→H | `runId` |
+
+- `chat.abort` / `shell.abort` は、終わっている・知らない `runId` でも成功を返す
+- AI 完了通知は、クライアントが `chat.done` を受けて自分で出す
+
+### ファイル・履歴
+
+| type | 向き | data |
+|---|---|---|
+| `file.list` | C→H | `sessionId`、`path`。1階層ずつ返す（`entries[]`：`name`・`kind`） |
+| `file.read` | C→H | `sessionId`、`path`。応答：`path`、`rev`、`content` |
+| `file.save` | C→H | `sessionId`、`path`、`baseRev`、`content` |
+| `file.changed` ★ | H→C | `sessionId`、`changes[]`（`path`・`rev`）。AI・シェルの実行が終わったときに、変わったパスをまとめて1回送る |
+| `hist.load` | C→H | `sessionId`。応答：直近 500 件の `messages[]`、`oldestSeq`、`hasMore` |
+| `hist.more` | C→H | `sessionId`、`beforeSeq`、`limit` |
+
+## 再接続と再同期
+
+- ★ のイベントは通し番号 `seq` を付けて redb のジャーナルに残す。残すのは 7 日分
+- 再接続したら `conn.resync` で `lastSeq` を送る。ホストは抜けていたイベントを元の `seq` のまま送り、最後に完了の応答を返す
+- `chat.chunk` / `shell.chunk` はジャーナルに残さない。実行ごとにメモリに貯め（上限 10MB）、再同期の完了後に続きとしてまとめて送る
+- `SEQ_TOO_OLD` なら、`repo.list`・`tree.list`・`hist.load`・開いているファイルの `file.read` で取り直す
+- `file.save` は `baseRev` で衝突を見るので、送り直しても二重に書かない
+
+## HTTP（Web の配信）
+
+- `GET /` は `index.html`（`Cache-Control: no-cache`）、`GET /assets/*` はハッシュ付きのファイル（`public, max-age=31536000, immutable`）。ほかのパスは 404
+- 認証はしない。操作はすべて WebSocket の `conn.hello` のあと
+- ヘッダ：`Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' data:`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`
+- gzip / br で圧縮して返す
