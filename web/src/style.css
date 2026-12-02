@@ -660,3 +660,12 @@ body.resizing .thread { pointer-events: none; }
   padding: 6px 12px; border-top: 1px solid var(--border); background: var(--panel-2);
   color: var(--text-2); font-size: 12px;
 }
+
+/* ---------- 履歴（SCR-004: hist.load / hist.more） ---------- */
+.hist-load-more-wrap { display: flex; justify-content: center; }
+.hist-load-more { font-size: 12.5px; }
+.hist-status,
+.hist-no-more {
+  text-align: center; font-size: 12px; color: var(--text-3); padding: 4px 0;
+}
+.hist-tool-name { font: 11.5px var(--mono); color: var(--text-3); }

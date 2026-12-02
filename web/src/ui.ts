@@ -51,9 +51,11 @@ export interface UiClient {
 
 export interface UiOptions {
   client?: UiClient;
+  manageThread?: boolean;
   onForgetToken?: () => void;
   onSelectSession?: (sessionId: string | null, repoId: string, branch: string) => void;
   onSend?: (text: string) => void;
+  onLangChange?: (lang: Lang) => void;
 }
 
 export interface UiController {
@@ -153,9 +155,15 @@ function loadSettings(): UiSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<UiSettings>;
+    const parsed = JSON.parse(raw) as Partial<UiSettings> & { language?: unknown };
+    const savedLang: Lang =
+      parsed.lang === "en" || parsed.lang === "ja"
+        ? parsed.lang
+        : parsed.language === "en" || parsed.language === "ja"
+          ? parsed.language
+          : "ja";
     return {
-      lang: parsed.lang === "en" ? "en" : "ja",
+      lang: savedLang,
       fontSize:
         parsed.fontSize === "small" || parsed.fontSize === "large" || parsed.fontSize === "medium"
           ? parsed.fontSize
@@ -283,6 +291,7 @@ function formatTemplate(template: string, vars: Record<string, string>): string 
 
 export function initUi(options: UiOptions = {}): UiController {
   const client: UiClient = options.client ?? {};
+  const manageThread = options.manageThread ?? true;
   const ac = new AbortController();
   const { signal } = ac;
 
@@ -721,12 +730,14 @@ export function initUi(options: UiOptions = {}): UiController {
     applySendKey();
     renderConn();
     renderProjects();
-    if (loadingThread) {
-      renderThreadLoading();
-    } else if (currentMessages !== null) {
-      renderThreadMessages(currentMessages);
-    } else {
-      renderEmptyThread();
+    if (manageThread) {
+      if (loadingThread) {
+        renderThreadLoading();
+      } else if (currentMessages !== null) {
+        renderThreadMessages(currentMessages);
+      } else {
+        renderEmptyThread();
+      }
     }
     if (currentOpenFile) {
       renderFileContent(currentOpenFile);
@@ -957,9 +968,13 @@ export function initUi(options: UiOptions = {}): UiController {
       if (!btn) return;
       const lang = btn.dataset.lang;
       if (lang !== "ja" && lang !== "en") return;
+      const changed = settings.lang !== lang;
       settings.lang = lang;
       saveSettings(settings);
       applyI18n();
+      if (changed) {
+        options.onLangChange?.(settings.lang);
+      }
     },
     { signal },
   );
@@ -1772,25 +1787,28 @@ export function initUi(options: UiOptions = {}): UiController {
 
     if (!sessionId) {
       currentMessages = [];
-      renderEmptyThread();
+      if (manageThread) {
+        renderEmptyThread();
+      }
       return;
     }
 
-    const threadTask = client.loadThread
-      ? (async () => {
-          loadingThread = true;
-          renderThreadLoading();
-          try {
-            const msgs = await client.loadThread!(sessionId);
-            if (token !== selectionSeq) return;
-            renderThreadMessages(msgs);
-          } finally {
-            if (token === selectionSeq) {
-              loadingThread = false;
+    const threadTask =
+      manageThread && client.loadThread
+        ? (async () => {
+            loadingThread = true;
+            renderThreadLoading();
+            try {
+              const msgs = await client.loadThread!(sessionId);
+              if (token !== selectionSeq) return;
+              renderThreadMessages(msgs);
+            } finally {
+              if (token === selectionSeq) {
+                loadingThread = false;
+              }
             }
-          }
-        })()
-      : (renderEmptyThread(), Promise.resolve());
+          })()
+        : (manageThread && renderEmptyThread(), Promise.resolve());
 
     const filesTask = client.listFiles
       ? (async () => {
@@ -1984,6 +2002,7 @@ export function initUi(options: UiOptions = {}): UiController {
   return {
     getSettings: () => ({ ...settings }),
     setSettings: (patch) => {
+      const prevLang = settings.lang;
       Object.assign(settings, patch);
       saveSettings(settings);
       document.body.classList.toggle("nav-collapsed", settings.sidebarCollapsed);
@@ -1991,6 +2010,9 @@ export function initUi(options: UiOptions = {}): UiController {
       setWidth("sidebar", settings.sidebarWidth, false);
       setWidth("files", settings.filePaneWidth, false);
       applyI18n();
+      if (settings.lang !== prevLang) {
+        options.onLangChange?.(settings.lang);
+      }
     },
     setConnected: (nextConnected, nextHostLabel) => {
       connected = nextConnected;
