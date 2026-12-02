@@ -3,7 +3,7 @@
 ## 共通
 
 - 接続先：exe は `ws://<host>:4649/remoru`。Web はページと同じオリジンの `/remoru`（HTTPS なら `wss://`）。暗号化は Tailscale に任せる
-- Origin 検査：`Origin` ヘッダがあれば、`Host` と同じオリジンのときだけ受け付ける。ないとき（exe）は受け付ける。拒否は HTTP 403
+- Origin 検査：`Origin` ヘッダがあれば、Origin のホスト名とポートが `Host` ヘッダと一致するときだけ受け付ける。スキームは比べない（`tailscale serve` 経由だと Origin は `https://`、ホストへは http で届くため。`Host` は ts.net の名前のまま届くことを確認済み）。ないとき（exe）は受け付ける。拒否は HTTP 403
 - JSON（UTF-8）。1メッセージを1テキストフレームで送る。フィールド名は camelCase、`type` は `ドメイン.動詞`、日時は ISO 8601（UTC）
 - keepalive：ホストが 30 秒ごとに ping を送る。2回続けて pong がなければ切断とみなす
 - 同時接続は1台（exe と Web を合わせて数える）。正しいトークンで新しい `conn.hello` が来たら、古い接続に `conn.deny`（`SUPERSEDED`）を送って切る
