@@ -1,7 +1,10 @@
 //! remoru ホスト。設計は docs/design/03_architecture.md。
 
 mod gateway;
+mod gitops;
 mod harness;
+mod id;
+mod session;
 mod store;
 
 use std::path::Path;
@@ -112,23 +115,30 @@ async fn run_serve() -> std::result::Result<(), Box<dyn std::error::Error>> {
     // 稼働中の token --reissue / --revoke が即座に効く（docs/design/03_architecture.md「CLI」）
     let db_path = data_dir.join(DB_FILE_NAME);
     let store = StoreHandle::open(&db_path).await?;
+    match gitops::GitOps::new(store.clone())
+        .recover_interrupted_clones()
+        .await
+    {
+        Ok(0) => {}
+        Ok(count) => {
+            tracing::warn!(
+                count,
+                "前回起動時に中断された clone を failed に復旧しました"
+            );
+        }
+        Err(err) => {
+            tracing::error!(error = %err, "中断された clone の起動時復旧に失敗しました");
+        }
+    }
     let (state, inbound_rx) = GatewayState::with_token_source(
-        store,
+        store.clone(),
         Arc::new(TokenFileSource::new(data_dir.clone())),
         GatewayConfig::default(),
         Arc::new(DefaultHostInfo),
     );
 
-    // session（#15）の実装まで、認証済みメッセージは破棄する
-    tokio::spawn(async move {
-        let mut inbound_rx = inbound_rx;
-        while let Some(envelope) = inbound_rx.recv().await {
-            tracing::debug!(
-                kind = %envelope.kind,
-                "session が未実装のため受信メッセージを破棄しました"
-            );
-        }
-    });
+    let dispatcher = session::build_dispatcher(store, state.sender());
+    tokio::spawn(dispatcher.run(inbound_rx));
 
     if <WebAssets as RustEmbed>::get(INDEX_PATH).is_none() {
         tracing::warn!(
