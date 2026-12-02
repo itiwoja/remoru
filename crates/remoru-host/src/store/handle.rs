@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use remoru_protocol::hist::HistStatus;
+use remoru_protocol::repo::RepoStatus;
 use remoru_protocol::{HarnessKind, Part};
 use tokio::sync::{mpsc, oneshot};
 
@@ -119,6 +120,36 @@ impl StoreHandle {
 
     pub async fn put_repo(&self, repo_id: String, record: RepoRecord) -> Result<()> {
         self.write(move |s| s.put_repo(&repo_id, &record)).await
+    }
+
+    pub async fn update_repo_default_harness(
+        &self,
+        repo_id: String,
+        default_harness: HarnessKind,
+    ) -> Result<RepoRecord> {
+        self.write(move |s| s.update_repo_default_harness(&repo_id, default_harness))
+            .await
+    }
+
+    pub async fn update_repo_clone_state(
+        &self,
+        repo_id: String,
+        clone_state: RepoStatus,
+    ) -> Result<RepoRecord> {
+        self.write(move |s| s.update_repo_clone_state(&repo_id, clone_state))
+            .await
+    }
+
+    pub async fn complete_repo_clone(
+        &self,
+        repo_id: String,
+        branch: String,
+        session_id: String,
+        path: String,
+        now_ms: u64,
+    ) -> Result<(RepoRecord, WorktreeRecord, SessionRecord)> {
+        self.write(move |s| s.complete_repo_clone(&repo_id, &branch, &session_id, path, now_ms))
+            .await
     }
 
     pub async fn get_repo(&self, repo_id: String) -> Result<Option<RepoRecord>> {
