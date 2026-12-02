@@ -3,6 +3,7 @@
 //! AI コーディングの実行系（Pi / OpenCode / Claude Code）を共通に扱うハーネス層。
 //! 仕様は docs/design/03_architecture.md「ハーネス共通」と 05_api.md の `ai.*`・`chat.*`。
 
+pub mod claude_code;
 pub mod opencode;
 pub mod pi;
 pub mod process;
