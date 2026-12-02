@@ -2,6 +2,16 @@
 //! 仕様は docs/design/05_api.md。ここを変えたら `cargo test -p remoru-protocol` で
 //! web/src/protocol.gen.ts を作り直す。
 
+//! メッセージの data はドメインごとのモジュールで定義する。
+pub mod chat;
+pub mod conn;
+pub mod file;
+pub mod hist;
+pub mod part;
+pub mod repo;
+
+pub use part::{Part, ToolState};
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -39,8 +49,42 @@ pub struct ErrorBody {
     pub code: ErrorCode,
     pub message: String,
     #[serde(default)]
-    #[ts(type = "unknown")]
-    pub details: serde_json::Value,
+    pub details: Option<ErrorDetails>,
+}
+
+/// `FILE_CONFLICT` の `details`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "protocol.gen.ts")]
+pub struct FileConflictDetails {
+    pub current_rev: String,
+    pub current_content: String,
+}
+
+/// `SESSION_EXISTS` の `details`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "protocol.gen.ts")]
+pub struct SessionExistsDetails {
+    pub session_id: String,
+}
+
+/// `CLONE_FAILED` の `details`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "protocol.gen.ts")]
+pub struct CloneFailedDetails {
+    pub reason: String,
+}
+
+/// エラーコードごとの `details` の形。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+#[ts(export, export_to = "protocol.gen.ts")]
+pub enum ErrorDetails {
+    FileConflict(FileConflictDetails),
+    SessionExists(SessionExistsDetails),
+    CloneFailed(CloneFailedDetails),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

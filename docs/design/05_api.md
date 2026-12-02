@@ -31,7 +31,7 @@
 | `SUPERSEDED` | 別の端末が接続した（`conn.deny`）。自動で再接続しない |
 | `INVALID_PARAM` | パラメータが不正。バイナリや 2MB を超えるファイルの読み込み、サインイン URL の期限切れも含む |
 | `NOT_FOUND` | 対象がない |
-| `CLONE_FAILED` | clone の失敗。理由を付ける |
+| `CLONE_FAILED` | clone の失敗。`details` に `reason` |
 | `HARNESS_NOT_SIGNED_IN` | サインインしていないハーネスを使った |
 | `HARNESS_UNAVAILABLE` | ハーネスが使えない（CLI が見つからない、認証・規約エラー、異常終了） |
 | `FILE_CONFLICT` | 保存時に `baseRev` が合わない。`details` に `currentRev` と `currentContent` |
@@ -48,9 +48,9 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | type | 向き | data |
 |---|---|---|
 | `conn.hello` | C→H | `token`、`clientVersion`、`clientOs`（`windows` / `linux` / `web`）、`userAgent`（Web・任意）。接続して 10 秒以内に最初に送る。それより前のメッセージは捨てる |
-| `conn.welcome` | H→C | `hostVersion`、`currentSeq`、`capabilities`（使えるハーネス）、`activeRuns`（切断中も動いている実行） |
+| `conn.welcome` | H→C | `hostVersion`、`currentSeq`、`capabilities`（使えるハーネス。`harness` と同じ値の配列）、`activeRuns`（切断中も動いている実行。`runId`・`sessionId`・`kind`（`chat` / `shell`）の配列） |
 | `conn.deny` | H→C | エラーだけ。送ったあと切る |
-| `host.status` | H→C | 稼働時間・実行中の数・接続中のクライアント。接続直後・変化時・60 秒ごと |
+| `host.status` | H→C | `uptimeSec`（稼働時間・秒）、`activeRuns`（実行中の数）、`clients`（接続中のクライアントの台数）。接続直後・変化時・60 秒ごと |
 | `conn.resync` | C→H | `lastSeq` |
 | `conn.resync.event` | H→C | 抜けていたイベントを元の `seq` のまま送る |
 
@@ -60,8 +60,8 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 |---|---|---|
 | `repo.list` | C→H | 応答：`repos[]`（`repoId`・`name`・`defaultBranch`・`harness`・`status`） |
 | `repo.add` | C→H | `url`、`harness`。応答：`repoId`、`status: cloning` |
-| `repo.cloneProgress` | H→C | `repoId`、`phase`、`receivedBytes`、`message` |
-| `repo.changed` ★ | H→C | 変わったリポジトリ |
+| `repo.cloneProgress` | H→C | `repoId`、`phase`（`connecting` / `receiving` / `checkout` / `done`）、`receivedBytes`、`message`（なければ null） |
+| `repo.changed` ★ | H→C | `repos[]`（`repo.list` の応答と同じ形。`status` は `cloning` / `ready` / `failed`） |
 | `repo.setHarness` | C→H | `repoId`、`harness` |
 | `repo.delete` | C→H | `repoId`。clone 中なら断る |
 | `tree.list` | C→H | `repoId`。応答：`worktrees[]`（`branch`・`isMain`・`sessionId`） |
@@ -78,7 +78,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `ai.signin.status` ★ | H→C | `statuses[]`（`harness`・`provider`（Pi のときだけ）・`signedIn`）。begin / token の応答も同じ形 |
 | `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`。応答：`runId`、`harnessContextFresh`（このハーネスがこのスレッドで初めて使われ、それまでの会話を知らないとき true） |
 | `chat.chunk` | H→C | `sessionId`、`runId`、`part`。`part` は `{ kind: "text", text }`（本文の追加分）/ `{ kind: "tool", toolId, name, summary, state }`（作業の行。同じ `toolId` は上書き）/ `{ kind: "file_edit", path, added, removed }`。形は [04 のパート](04_data.md) と同じ |
-| `chat.done` ★ | H→C | `sessionId`、`runId`、`status`（`completed` / `aborted` / `failed`）、`error`、`usage` |
+| `chat.done` ★ | H→C | `sessionId`、`runId`、`status`（`completed` / `aborted` / `failed`）、`error`、`usage`（`input`・`output` のトークン数。取れなければ null） |
 | `chat.abort` | C→H | `runId` |
 | `shell.exec` | C→H | `sessionId`、`command`。応答：`runId` |
 | `shell.chunk` | H→C | `sessionId`、`runId`、`data` |
@@ -96,8 +96,8 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `file.read` | C→H | `sessionId`、`path`。応答：`path`、`rev`、`content`。`rev` は内容の SHA-256（16進）。2MB を超えるファイルは `INVALID_PARAM` |
 | `file.save` | C→H | `sessionId`、`path`、`baseRev`、`content` |
 | `file.changed` ★ | H→C | `sessionId`、`changes[]`（`path`・`rev`）。AI・シェルの実行が終わったときに、変わったパスをまとめて1回送る |
-| `hist.load` | C→H | `sessionId`。応答：直近 500 件の `messages[]`（assistant の chat は `parts[]` 付き）、`oldestSeq`、`hasMore` |
-| `hist.more` | C→H | `sessionId`、`beforeSeq`、`limit` |
+| `hist.load` | C→H | `sessionId`。応答：直近 500 件の `messages[]`（各項目は [04 のメッセージ](04_data.md) と同じ形：`seq`・`role`・`kind`・`content`・`harness`・`model`・`effort`・`status`・`exitCode`・`outputBytes`・`outputTruncated`・`createdAt`。assistant の chat だけ `parts[]`（[04 のパート](04_data.md)）が付き、それ以外は null）、`oldestSeq`（メッセージが無ければ null）、`hasMore` |
+| `hist.more` | C→H | `sessionId`、`beforeSeq`、`limit`。応答は `hist.load` と同じ形 |
 
 ## 再接続と再同期
 
