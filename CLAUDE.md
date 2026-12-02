@@ -5,7 +5,7 @@
 ## 設計
 
 - 正は `docs/design/`（README → 01〜05）。実装が設計とずれたら、先に設計書を直す
-- UI の見た目の正は `client.html`（モック）。`host.html` は使わない
+- UI の見た目の正は `ui/mock/client.html`（モック）。`ui/mock/host.html` は使わない
 
 ## 構成
 

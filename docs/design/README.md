@@ -10,7 +10,7 @@
 | [04_data.md](04_data.md) | 保存（redb） |
 | [05_api.md](05_api.md) | 通信（WebSocket） |
 
-UI の見た目の正はリポジトリ直下の `client.html`（モック）。`host.html` は使わない。
+UI の見た目の正は `ui/mock/client.html`（モック）。`ui/mock/host.html` は使わない。
 
 ## 概要
 
