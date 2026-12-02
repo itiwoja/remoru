@@ -4,7 +4,8 @@
 
 DB に置かないもの：
 
-- クレデンシャルとペアリングトークン：0600 のファイル（[03](03_architecture.md#ホスト)）
+- ペアリングトークン：0600 のファイル（[03](03_architecture.md#ホスト)）
+- AI のクレデンシャル：各 CLI の保存先（remoru は持たない）
 - UI 設定：クライアント側
 - ワークツリーのファイル：ファイルシステムが正本
 
@@ -23,10 +24,11 @@ DB に置かないもの：
 | キー | 値 |
 |---|---|
 | `meta/schema_version` | スキーマの版（u32） |
-| `repo/{repo_id}` | `name`・`remote_url`・`path`（メインワークツリー）・`default_harness`（`opencode` / `claude-code`）・`clone_state`（`cloning` / `ready` / `failed`）・`created_at` |
+| `repo/{repo_id}` | `name`・`remote_url`・`path`（メインワークツリー）・`default_harness`（`pi` / `opencode` / `claude-code`。既定は `pi`）・`clone_state`（`cloning` / `ready` / `failed`）・`created_at` |
 | `wt/{repo_id}/{branch}` | `path`・`session_id`・`created_at`。キーが一意なので、同じブランチのワークツリーは2つ作れない |
 | `sess/{repo_id}/{session_id}` | `branch`・`worktree_path`・`last_seq`・`created_at`・`last_activity_at`（スレッド一覧の並び順） |
 | `msg/{session_id}/{seq}` | 下の表 |
+| `part/{session_id}/{seq}/{part_no}` | AI の応答の中身。下の「パート」 |
 | `shout/{session_id}/{seq}/{chunk_no}` | シェル出力。1チャンク 64KB |
 | `journal/{seq}` | 再同期用のイベント（[05](05_api.md#再接続と再同期)）と `created_at`。7日分を残す |
 | `cfg/{name}` | ホスト設定。`repos_root`・`default_harness`・`install_done`。知らないキーは読み飛ばす |
@@ -38,19 +40,30 @@ DB に置かないもの：
 | `seq` | セッション内の連番。`last_seq` の更新と同じトランザクションで振る |
 | `role` | `user` / `assistant` |
 | `kind` | `chat` / `shell` |
-| `content` | 本文。shell ならコマンド（`!` は除く） |
+| `content` | user の chat なら発言、shell ならコマンド（`!` は除く）。assistant の chat では空で、中身は `part` に持つ |
 | `harness`・`model`・`effort` | chat のとき。effort はハーネスが対応しなければ null |
-| `status` | `complete` / `interrupted` / `failed` |
+| `status` | `running` / `complete` / `interrupted` / `failed`。実行を始めたら `running` で作り、終わったら書き換える |
 | `exit_code`・`output_bytes`・`output_truncated` | shell のとき |
 | `created_at` | 作った時刻 |
 
 - スレッドの初期表示は `msg/{session_id}/` を後ろから 500 件読む。遡るときは読んだ中で最小の seq より前を読む
 - シェル出力の本体はメッセージに入れない。合計が 10MB（160 チャンク）を超えたら古いチャンクから消す
+- ホストの起動時に `status: running` のメッセージを探し、`interrupted` に直す（シェルも同じ）
+
+### パート `part/{session_id}/{seq}/{part_no}`
+
+AI の応答を、届いた順に追記で持つ。大きな JSON を書き直さずに済み、途中で落ちても届いた分は残る。
+
+| `kind` | フィールド | 画面 |
+|---|---|---|
+| `text` | `text` | 本文。続けて届いた分は 500ms ごとに1パートへまとめて書く |
+| `tool` | `toolId`・`name`・`summary`・`state`（`running` / `done` / `failed`） | 作業の行。`state` が変わったら同じパートを書き換える |
+| `file_edit` | `path`・`added`・`removed` | 編集したファイルのカード |
 
 ## 削除
 
-- リポジトリ：`repo/{id}`、`wt/{repo_id}/*`、`sess/{repo_id}/*` と、そのセッションの `msg/*`・`shout/*` を消す。ファイルの削除は git 側で行う
-- ワークツリー：その `wt`・`sess` と、そのセッションの `msg/*`・`shout/*` を消す
+- リポジトリ：`repo/{id}`、`wt/{repo_id}/*`、`sess/{repo_id}/*` と、そのセッションの `msg/*`・`part/*`・`shout/*` を消す。ファイルの削除は git 側で行う
+- ワークツリー：その `wt`・`sess` と、そのセッションの `msg/*`・`part/*`・`shout/*` を消す
 - シェル出力：10MB を超えた古いチャンク
 - ジャーナル：作られてから 7 日を過ぎたもの
 

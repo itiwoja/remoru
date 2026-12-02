@@ -21,7 +21,7 @@ flowchart LR
   web -->|"GET /"| webui
   gw --> sess --> har & sh & git & st
   fs -.変更通知.-> sess
-  har --> cc[Claude Code CLI] & oc[OpenCode API]
+  har --> pi[Pi CLI] & oc[OpenCode サーバー] & cc[Claude Code CLI]
   git --> remote[(Git リモート)]
 ```
 
@@ -38,8 +38,11 @@ flowchart LR
 | シリアライズ | serde / serde_json |
 | 保存 | redb |
 | git | git CLI を子プロセスで呼ぶ（clone・worktree） |
-| Claude Code | 公式 CLI を起動し、ストリーミング JSON で読む。中断は SIGTERM のあと SIGKILL |
-| OpenCode | API を reqwest で呼び、ストリーミングで受ける |
+| ハーネス共通 | trait `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、サインイン状態。ハーネスを足すときはこれを1つ実装する |
+| Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の JSON で話す。モデルは `--list-models`、effort は `--thinking` の段階 |
+| OpenCode | OpenCode のサーバー（`opencode serve`）を子プロセスで起動し、localhost の HTTP と SSE で話す（reqwest）。OpenCode Go などの認証は OpenCode に任せる |
+| Claude Code | 公式 CLI を起動し、ストリーミング JSON（`--output-format stream-json`）で読む |
+| ハーネスの中断 | SIGTERM のあと、5 秒待って SIGKILL |
 | シェル | tokio::process。プロセスグループで起動する |
 | ファイル監視 | notify。ワークツリーの中だけ |
 | ログ | tracing。ホストは journald、exe は標準エラー |
@@ -55,7 +58,7 @@ cargo workspace の3 crate と、npm の `web/`。依存は host・client・web 
 | remoru-host | gateway | WebSocket の受付、Origin 検査、トークン認証、同時接続1台の管理 |
 | | webui | `web/dist` の配信、セキュリティヘッダ |
 | | session | セッションごとの AI・シェルの取りまとめ、中断、履歴保存の指示 |
-| | harness | Claude CLI の起動と読み取り、OpenCode API、モデル一覧、サインイン、クレデンシャル |
+| | harness | trait `Harness` と Pi・OpenCode・Claude Code の実装、モデル一覧、サインインの仲介（各 CLI のログインを起動し、URL を取り出す） |
 | | shell | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
 | | gitops | clone・worktree・削除、失敗理由の整形 |
 | | filesvc | ファイルの読み書き、変更の監視、保存時の衝突判定 |
@@ -69,9 +72,10 @@ cargo workspace の3 crate と、npm の `web/`。依存は host・client・web 
 
 ## 動き方
 
-- ホストは1プロセス。子プロセスはハーネス（Claude CLI）・git・シェルだけで、ほかは tokio のタスク
+- ホストは1プロセス。子プロセスはハーネス（Pi・Claude CLI・OpenCode サーバー）・git・シェルだけで、ほかは tokio のタスク
 - redb への書き込みは1つのストアタスクに集めて順に行う
-- 履歴はチャンクを受け取るたびにすぐ保存する。クラッシュで失うのは最後の1チャンクまで
+- 履歴はチャンクを受け取ってから 500ms 以内に保存する（続けて来た本文はまとめて1回で書く）。クラッシュで失うのは最後の 500ms 分まで
+- ホストの起動時、`status: running` のまま残っているメッセージを `interrupted` に直す
 - クライアントの切断では AI・シェルの実行を止めない
 - exe は接続タスクと UI のイベントループをチャネルで分ける
 
@@ -79,25 +83,25 @@ cargo workspace の3 crate と、npm の `web/`。依存は host・client・web 
 
 ### ホスト
 
-`install` はシステムユーザー `remoru` を作る。シェル・git・Claude CLI はこのユーザーで動く。
+ホストは `sudo remoru host install` を実行した本人（`SUDO_USER`）として動く。シェル・git・ハーネスもこのユーザーの権限・ホーム・設定（`~/.ssh`、`gh`、`~/.pi`、`~/.claude`、OpenCode の設定と認証）で動く。下の `~` はこのユーザーのホーム。
 
 | パス | 中身 | 権限 |
 |---|---|---|
-| `/var/lib/remoru/` | データディレクトリ | 0750 |
-| `/var/lib/remoru/remoru.redb` | DB | 0600 |
-| `/var/lib/remoru/token` | ペアリングトークン | 0600 |
-| `/var/lib/remoru/credentials/opencode.json` | OpenCode の API キー | 0600 |
-| `/var/lib/remoru/credentials/claude-code.json` | Claude Code の OAuth トークン | 0600 |
-| `/var/lib/remoru/repos/` | リポジトリの既定保存先 | 0750 |
-| `/etc/systemd/system/remoru.service` | unit。`ExecStart=remoru host serve`、`Restart=on-failure` | — |
+| `~/.local/share/remoru/` | データディレクトリ | 0700 |
+| `~/.local/share/remoru/remoru.redb` | DB | 0600 |
+| `~/.local/share/remoru/token` | ペアリングトークン | 0600 |
+| `~/remoru/repos/` | リポジトリの既定保存先 | 0755 |
+| `/etc/systemd/system/remoru.service` | unit。`User=<実行者>`、`ExecStart=remoru host serve`、`Restart=on-failure` | — |
 
+- AI のクレデンシャルは remoru のデータに置かない。各 CLI の保存先（[01](01_requirements.md#ai-サインイン)）をそのまま使う
+- `install` は実行者のログインシェルの `PATH` を unit の `Environment=PATH=` に書く。nvm や `~/.local/bin` に入れた CLI（pi・opencode・claude）を systemd からも見つけるため
 - 待ち受けは `0.0.0.0:4649`。WebSocket は `/remoru`、それ以外のパスは Web の配信
-- 環境変数は次の3つだけ。`install` で `--port` / `--data-dir` を指定したら、unit の環境変数に書く
+- 環境変数は次の3つと `PATH` だけ。`install` で `--port` / `--data-dir` を指定したら、unit の環境変数に書く
 
 | 変数 | 既定 |
 |---|---|
 | `REMORU_PORT` | `4649` |
-| `REMORU_DATA_DIR` | `/var/lib/remoru` |
+| `REMORU_DATA_DIR` | `~/.local/share/remoru` |
 | `REMORU_LOG_LEVEL` | `info` |
 
 ### exe
@@ -148,9 +152,12 @@ file_pane_width = 400
    | WSL2 で systemd が無効 | `/etc/wsl.conf` に `[boot]` `systemd=true` を書き、`wsl --shutdown` |
    | WSL1 | `wsl --set-version <ディストロ> 2` |
    | 権限が足りない | 管理者で実行し直す |
+   | `SUDO_USER` がない（root で直接実行した） | 普段使うユーザーから `sudo` で実行し直す |
    | `--data-dir` / `--repos-root` が `/mnt/*` | WSL2 の ext4 上を指定する |
 
-2. システムユーザー・データディレクトリ・unit を作り、`systemctl enable --now` する
+   - 次の場合は中断せず、入れ方を表示して続ける：`pi`・`opencode`・`claude` のどれかが `PATH` にない（既定の `pi` がないときは強めに出す）
+
+2. データディレクトリ・リポジトリ置き場（所有者は実行者）・unit を作り、`systemctl enable --now` する
 3. トークンを発行して表示する
 4. `tailscale` があれば `tailscale serve --bg 4649` を実行する。ない・未ログインなら、コマンドを表示するだけにする
 5. WSL2 なら、`schtasks.exe` で Windows のタスク「Remoru Host (WSL)」を登録する。ログオン時に `wsl.exe -d <ディストロ> --exec /bin/sleep infinity` をウィンドウなしで動かし、WSL2 を起こして止めない。登録に失敗しても常駐は続け、手で登録するコマンドを出す
@@ -165,7 +172,7 @@ file_pane_width = 400
 2. （初回のみ）Tailscale の管理画面で MagicDNS と HTTPS 証明書を有効にする
 3. `remoru` を置いて `sudo remoru host install` を実行し、トークンと Web リンクを控える
 4. exe なら `remoru-client` を起動してアドレスとトークンを入れる。Web ならリンクを開いてトークンを入れる（`token --link` のリンクなら不要）
-5. AI にサインインする
+5. AI にサインインする（ホストでログイン済みの CLI はそのまま使えるので不要）
 6. 常に使うなら、Windows の電源設定でスリープを切る（WSL2 のみ）
 
 ## 障害時の動き
@@ -175,7 +182,7 @@ file_pane_width = 400
 | 通信が切れた | 切断バナーを出し、送信を止め、自動で再接続する。下書きは残す | 実行と保存を続ける。再接続したら続きを送る |
 | ホストが再起動した | 再接続し、スレッドを読み直す | systemd が起動し、DB から状態を戻す |
 | WSL2 で Windows がスリープ・ログオフ | 戻るまで「切断」のまま再接続を続ける | WSL2 ごと止まる。ログオンで戻る。止まっていた実行は「中断」として残す |
-| ハーネスが異常終了 | エラーを出す。Claude なら OpenCode への切替を案内 | 途中までを保存する。自動で再起動しない |
+| ハーネスが異常終了 | エラーを出し、ほかのハーネスへの切替を案内 | 途中までを保存する。自動で再起動しない（OpenCode サーバーは次の実行のときに起動し直す） |
 | シェルが終わらない | 出力を見ながら中断できる | 出力の保持を続ける |
 
 ## 運用
