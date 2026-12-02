@@ -1,12 +1,264 @@
 <!doctype html>
 <html lang="ja">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Remoru</title>
-  </head>
-  <body>
-    <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Remoru</title>
+  <link rel="icon" id="favicon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f3e9d8'/%3E%3Ctext x='32' y='47' text-anchor='middle' font-family='serif' font-size='44' fill='%232a1f19'%3E%E3%82%8B%3C/text%3E%3Ccircle cx='47' cy='17' r='3.2' fill='%23c9401a'/%3E%3C/svg%3E" />
+</head>
+<body>
+
+<nav class="rail" id="rail" aria-label="panels">
+  <button class="rail-tab" id="railChat" type="button" aria-pressed="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+  </button>
+  <button class="rail-tab" id="railFiles" type="button" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+  </button>
+  <span class="rail-space" aria-hidden="true"></span>
+  <button class="rail-tab" id="railSettings" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+  </button>
+</nav>
+
+<aside class="sidebar" id="sidebar">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+      <g filter="url(#paperGrain)"><rect width="64" height="64" rx="14" fill="#f3e9d8"/></g>
+      <rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="none" stroke="#e0d2bc"/>
+      <text x="32" y="47" text-anchor="middle" font-family="'Yuji Syuku', serif" font-size="44" fill="#2a1f19">る</text>
+      <circle cx="47" cy="17" r="3.2" fill="#c9401a"/>
+    </svg>
+    <span id="brandName"></span>
+    <button class="collapse-btn" id="collapseBtn" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+    </button>
+  </div>
+
+  <div class="section-label">
+    <span id="projectsLabel"></span>
+    <button id="addProject" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </div>
+
+  <nav class="projects" id="projects"></nav>
+
+  <div class="sidebar-footer">
+    <div class="conn off" id="conn" role="status"><span class="conn-dot" aria-hidden="true"></span><span id="connText"></span></div>
+    <button class="nav-btn" id="openSettings" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+      <span id="sidebarSettingsLabel"></span>
+    </button>
+  </div>
+  <div class="resizer" id="sidebarResizer" role="separator" aria-orientation="vertical" tabindex="0"></div>
+</aside>
+
+<main class="main" id="main">
+  <section class="thread" id="thread"></section>
+
+  <div class="composer-wrap">
+    <div class="composer" id="composer">
+      <textarea id="input" rows="1"></textarea>
+      <div class="composer-bar">
+        <span class="shell-badge"><span id="shellBadgeLabel"></span> <small id="shellWhere"></small></span>
+        <button class="tool-btn" id="attachBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21 11-8.6 8.6a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4L15.6 7"/></svg>
+        </button>
+        <span class="spacer"></span>
+        <div class="effort" id="effort">
+          <button class="effort-btn" id="effortBtn" type="button" aria-haspopup="menu" aria-expanded="false">
+            <span id="modelText"></span><span class="sep">·</span><span id="effortText"></span>
+            <svg class="chev-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+          </button>
+          <div class="effort-menu" id="effortMenu" role="menu" hidden></div>
+        </div>
+        <button class="send" id="send" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<aside class="files" id="files" aria-labelledby="filesTitle">
+  <div class="files-head">
+    <div class="files-title"><b id="filesTitle"></b><small id="filesWhere"></small></div>
+    <button class="files-close" id="filesClose" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+    </button>
+  </div>
+  <div class="files-body" id="filesBody"></div>
+  <div class="resizer" id="filesResizer" role="separator" aria-orientation="vertical" tabindex="0"></div>
+</aside>
+
+<!-- SCR-014: 設定 -->
+<div class="overlay" id="settings">
+  <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-head">
+      <h2 id="settingsTitle"></h2>
+      <button class="icon-btn modal-close" id="closeSettings" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="settings-wrap">
+      <div class="settings-nav" role="tablist" aria-orientation="vertical" id="settingsNav">
+        <button role="tab" type="button" id="tab-general" data-tab="general" aria-controls="pane-general" aria-selected="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+          <span id="tabGeneralLabel"></span>
+        </button>
+        <button role="tab" type="button" id="tab-extensions" data-tab="extensions" aria-controls="pane-extensions" aria-selected="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4a2 2 0 1 1 4 0v2h4a1 1 0 0 1 1 1v4h-2a2 2 0 1 0 0 4h2v4a1 1 0 0 1-1 1h-4v-2a2 2 0 1 0-4 0v2H6a1 1 0 0 1-1-1v-4h2a2 2 0 1 0 0-4H5V7a1 1 0 0 1 1-1h4Z"/></svg>
+          <span id="tabExtensionsLabel"></span>
+        </button>
+      </div>
+      <div class="settings-pane modal-body" role="tabpanel" id="pane-general" aria-labelledby="tab-general">
+        <div class="setting-group">
+          <div class="field-label" id="langLabel"></div>
+          <div class="field-desc" id="langDesc"></div>
+          <div class="segmented" id="langSwitch">
+            <span class="glide-hl lang-thumb" id="langThumb" aria-hidden="true"></span>
+            <button type="button" data-lang="ja" id="langJaBtn"></button>
+            <button type="button" data-lang="en" id="langEnBtn"></button>
+          </div>
+        </div>
+        <div class="setting-group">
+          <div class="field-label" id="fontSizeLabel"></div>
+          <div class="field-desc" id="fontSizeDesc"></div>
+          <div class="segmented cols3" id="fontSizeSwitch">
+            <button type="button" data-fs="small" id="fsSmallBtn"></button>
+            <button type="button" data-fs="medium" id="fsMediumBtn"></button>
+            <button type="button" data-fs="large" id="fsLargeBtn"></button>
+          </div>
+        </div>
+        <div class="setting-group">
+          <div class="field-label" id="themeLabel"></div>
+          <div class="field-desc" id="themeDesc"></div>
+          <div class="segmented cols3" id="themeSwitch">
+            <button type="button" data-theme="light" id="themeLightBtn"></button>
+            <button type="button" data-theme="dark" id="themeDarkBtn"></button>
+            <button type="button" data-theme="system" id="themeSystemBtn"></button>
+          </div>
+        </div>
+        <div class="setting-group">
+          <div class="field-label" id="sendKeyLabel"></div>
+          <div class="field-desc" id="sendKeyDesc"></div>
+          <div class="radio-list" id="sendSwitch" role="radiogroup">
+            <button type="button" role="radio" data-send="enter"><span id="sendEnterLabel"></span><span class="kbd">Enter</span></button>
+            <button type="button" role="radio" data-send="ctrl-enter"><span id="sendCtrlEnterLabel"></span><span class="kbd">Ctrl + Enter</span></button>
+            <button type="button" role="radio" data-send="shift-enter"><span id="sendShiftEnterLabel"></span><span class="kbd">Shift + Enter</span></button>
+          </div>
+        </div>
+        <div class="setting-group">
+          <button type="button" class="btn btn-ghost" id="forgetTokenBtn"></button>
+        </div>
+      </div>
+      <div class="settings-pane" role="tabpanel" id="pane-extensions" aria-labelledby="tab-extensions" hidden>
+        <div class="ext-empty" id="extEmpty"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SCR-008: リポジトリ登録 -->
+<div class="overlay" id="repoAddModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="repoAddTitle">
+    <div class="modal-head">
+      <h2 id="repoAddTitle"></h2>
+      <button class="icon-btn modal-close" id="closeRepoAdd" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form class="modal-body modal-form" id="repoAddForm" novalidate>
+      <div class="field">
+        <label class="field-label" for="repoUrlInput" id="repoUrlLabel"></label>
+        <input class="field-input" id="repoUrlInput" type="text" autocomplete="off" spellcheck="false" />
+        <div class="field-hint" id="repoDerivedName" hidden></div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="repoHarnessSelect" id="repoHarnessLabel"></label>
+        <select class="field-select" id="repoHarnessSelect">
+          <option value="pi">Pi</option>
+          <option value="opencode">OpenCode</option>
+          <option value="claude-code">Claude Code</option>
+        </select>
+      </div>
+      <div class="modal-progress" id="repoAddProgress" role="status" hidden></div>
+      <div class="field-error" id="repoAddError" role="alert" hidden></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="repoAddRetryBtn" hidden></button>
+        <button type="button" class="btn btn-ghost" id="repoAddCancelBtn"></button>
+        <button type="submit" class="btn btn-primary" id="repoAddSubmitBtn"></button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- SCR-009: ワークツリー作成 -->
+<div class="overlay" id="treeCreateModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="treeCreateTitle">
+    <div class="modal-head">
+      <h2 id="treeCreateTitle"></h2>
+      <button class="icon-btn modal-close" id="closeTreeCreate" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form class="modal-body modal-form" id="treeCreateForm" novalidate>
+      <div class="field">
+        <label class="field-label" for="treeBranchInput" id="treeBranchLabel"></label>
+        <input class="field-input" id="treeBranchInput" type="text" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="field">
+        <label class="field-label" for="treeBaseBranchInput" id="treeBaseBranchLabel"></label>
+        <input class="field-input" id="treeBaseBranchInput" type="text" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="field-error" id="treeCreateError" role="alert" hidden></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary" id="treeOpenExistingBtn" hidden></button>
+        <button type="button" class="btn btn-ghost" id="treeCreateCancelBtn"></button>
+        <button type="submit" class="btn btn-primary" id="treeCreateSubmitBtn"></button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- SCR-010: 削除確認 -->
+<div class="overlay" id="deleteConfirmModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="deleteConfirmTitle">
+    <div class="modal-head">
+      <h2 id="deleteConfirmTitle"></h2>
+      <button class="icon-btn modal-close" id="closeDeleteConfirm" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body modal-form">
+      <div class="modal-target" id="deleteConfirmTarget"></div>
+      <p class="modal-warning" id="deleteConfirmWarning"></p>
+      <div class="field-error" id="deleteConfirmError" role="alert" hidden></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="deleteConfirmCancel"></button>
+        <button type="button" class="btn btn-danger" id="deleteConfirmSubmit"></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<svg width="0" height="0" class="svg-defs" aria-hidden="true" focusable="false">
+  <filter id="crayon" x="-20%" y="-40%" width="140%" height="180%">
+    <feTurbulence type="fractalNoise" baseFrequency=".55" numOctaves="2" seed="3" result="wobble"/>
+    <feDisplacementMap in="SourceGraphic" in2="wobble" scale="2.2" xChannelSelector="R" yChannelSelector="G" result="rough"/>
+    <feTurbulence type="fractalNoise" baseFrequency="1.1 2.4" numOctaves="2" seed="11" result="grain"/>
+    <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -4 0 0 0 2.9" result="wax"/>
+    <feComposite in="rough" in2="wax" operator="in"/>
+  </filter>
+  <filter id="paperGrain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="4" result="n"/>
+    <feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .22 0" result="g"/>
+    <feComposite in="g" in2="SourceGraphic" operator="in" result="gi"/>
+    <feBlend in="SourceGraphic" in2="gi" mode="multiply"/>
+  </filter>
+</svg>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
 </html>
