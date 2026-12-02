@@ -57,7 +57,7 @@ pub struct HistMessage {
     #[ts(type = "number | null")]
     pub output_bytes: Option<u64>,
     #[serde(default)]
-    #[ts(type = "number | null")]
+    #[ts(type = "boolean | null")]
     pub output_truncated: Option<bool>,
     pub created_at: String,
     #[serde(default)]
