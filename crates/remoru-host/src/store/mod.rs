@@ -18,6 +18,7 @@ use std::path::Path;
 
 use redb::{Database, ReadableDatabase, ReadableTable, Table, TableDefinition};
 use remoru_protocol::hist::HistStatus;
+use remoru_protocol::repo::RepoStatus;
 use remoru_protocol::{HarnessKind, Part};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -129,6 +130,131 @@ impl Store {
         }
         write_txn.commit()?;
         Ok(())
+    }
+
+    /// 既存リポジトリの `default_harness` のみを 1 トランザクション内で更新する。
+    ///
+    /// `clone_state` など他フィールドは DB 内の最新値を保持する。
+    /// 存在しないリポジトリは [`StoreError::NotFound`] を返す。
+    fn update_repo_default_harness(
+        &self,
+        repo_id: &str,
+        default_harness: HarnessKind,
+    ) -> Result<RepoRecord> {
+        let key = keys::repo_key(repo_id)?;
+        let write_txn = self.db.begin_write()?;
+        let updated = {
+            let mut table = write_txn.open_table(KV_TABLE)?;
+            let mut rec: RepoRecord = match table.get(key.as_slice())? {
+                Some(raw) => from_json_bytes(raw.value())?,
+                None => return Err(StoreError::NotFound(format!("repo/{repo_id}"))),
+            };
+            rec.default_harness = default_harness;
+            let val = to_json_bytes(&rec)?;
+            table.insert(key.as_slice(), val.as_slice())?;
+            rec
+        };
+        write_txn.commit()?;
+        Ok(updated)
+    }
+
+    /// 既存リポジトリの `clone_state` のみを 1 トランザクション内で更新する。
+    ///
+    /// `default_harness` など他フィールドは DB 内の最新値を保持する。
+    /// 存在しないリポジトリは [`StoreError::NotFound`] を返す。
+    fn update_repo_clone_state(
+        &self,
+        repo_id: &str,
+        clone_state: RepoStatus,
+    ) -> Result<RepoRecord> {
+        let key = keys::repo_key(repo_id)?;
+        let write_txn = self.db.begin_write()?;
+        let updated = {
+            let mut table = write_txn.open_table(KV_TABLE)?;
+            let mut rec: RepoRecord = match table.get(key.as_slice())? {
+                Some(raw) => from_json_bytes(raw.value())?,
+                None => return Err(StoreError::NotFound(format!("repo/{repo_id}"))),
+            };
+            rec.clone_state = clone_state;
+            let val = to_json_bytes(&rec)?;
+            table.insert(key.as_slice(), val.as_slice())?;
+            rec
+        };
+        write_txn.commit()?;
+        Ok(updated)
+    }
+
+    /// clone 完了を 1 トランザクションで確定する。
+    ///
+    /// メインワークツリー `wt/{repo_id}/{branch}` とセッション `sess/{repo_id}/{session_id}` の作成と、
+    /// `repo/{repo_id}` の `clone_state = Ready` への更新（`default_harness` 等は保持）を
+    /// 同一トランザクションで行う。いずれかに失敗すれば全体がロールバックされる。
+    fn complete_repo_clone(
+        &self,
+        repo_id: &str,
+        branch: &str,
+        session_id: &str,
+        path: impl Into<String>,
+        now_ms: u64,
+    ) -> Result<(RepoRecord, WorktreeRecord, SessionRecord)> {
+        let repo_k = keys::repo_key(repo_id)?;
+        let wt_k = keys::wt_key(repo_id, branch)?;
+        let sess_k = keys::sess_key(repo_id, session_id)?;
+        let msg_prefix = keys::msg_prefix(session_id)?;
+
+        let path = path.into();
+        let wt_rec = WorktreeRecord {
+            path: path.clone(),
+            session_id: session_id.to_string(),
+            created_at: now_ms,
+        };
+        let sess_rec = SessionRecord {
+            branch: branch.to_string(),
+            worktree_path: path,
+            last_seq: 0,
+            created_at: now_ms,
+            last_activity_at: now_ms,
+            harness_sessions: Default::default(),
+        };
+        let wt_val = to_json_bytes(&wt_rec)?;
+        let sess_val = to_json_bytes(&sess_rec)?;
+
+        let write_txn = self.db.begin_write()?;
+        let updated_repo = {
+            let mut table = write_txn.open_table(KV_TABLE)?;
+            let mut repo_rec: RepoRecord = match table.get(repo_k.as_slice())? {
+                Some(raw) => from_json_bytes(raw.value())?,
+                None => return Err(StoreError::NotFound(format!("repo/{repo_id}"))),
+            };
+
+            let existing_wt = table
+                .get(wt_k.as_slice())?
+                .map(|raw| from_json_bytes::<WorktreeRecord>(raw.value()))
+                .transpose()?;
+            if let Some(existing) = existing_wt {
+                return Err(StoreError::WorktreeAlreadyExists {
+                    repo_id: repo_id.to_string(),
+                    branch: branch.to_string(),
+                    existing_session_id: existing.session_id,
+                });
+            }
+
+            if table.get(sess_k.as_slice())?.is_some()
+                || first_key_in_prefix(&table, &msg_prefix)?.is_some()
+            {
+                return Err(StoreError::SessionAlreadyExists(session_id.to_string()));
+            }
+
+            repo_rec.clone_state = RepoStatus::Ready;
+            let repo_val = to_json_bytes(&repo_rec)?;
+
+            table.insert(wt_k.as_slice(), wt_val.as_slice())?;
+            table.insert(sess_k.as_slice(), sess_val.as_slice())?;
+            table.insert(repo_k.as_slice(), repo_val.as_slice())?;
+            repo_rec
+        };
+        write_txn.commit()?;
+        Ok((updated_repo, wt_rec, sess_rec))
     }
 
     /// リポジトリを 1 件取得する。
