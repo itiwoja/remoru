@@ -7,9 +7,11 @@ license.workspace = true
 [dependencies]
 async-trait = "0.1.92"
 clap = { version = "4.6.10", features = ["derive"] }
+getrandom = "0.4.3"
 nix = { version = "0.32.0", features = ["signal"] }
 redb = "5.0.0"
 remoru-protocol = { version = "0.1.0", path = "../remoru-protocol" }
+reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"

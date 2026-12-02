@@ -1,0 +1,80 @@
+data: {"id":"evt_235a46309001wv8NOfn2tKXctM","created":1796196295433,"type":"session.created","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","slug":"jolly-otter","version":"2.2.5","projectID":"global","location":{"directory":"/workspace/project"},"subpath":"","permissions":[{"action":"*","resource":"*","effect":"ask"}],"model":{"id":"mimo-v2.6-flash-free","providerID":"opencode"}},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":0,"version":1}}
+
+data: {"id":"evt_235a4630d002a5Q0xBRxEAYGaz","created":1796196295437,"type":"session.inbox.enqueued","location":{"directory":"/workspace/project"},"data":{"inboxID":"msg_235a4630d001Tf12NGsPC0eWiI","sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","item":{"type":"user","payload":{"text":"perm.txt に 'ok' と書いて「完了」と返して。"},"delivery":"steer"}},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":1,"version":1}}
+
+data: {"id":"evt_235a4630f0013Qf2TfesJ1KFgV","created":1796196295439,"type":"session.execution.started","data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY"},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":2,"version":1}}
+
+data: {"id":"evt_235a4631e001wsoYh5cQXQORdm","created":1796196295454,"metadata":{"instructions":{"initial":true}},"type":"session.instructions.updated","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","delta":{"core/codemode":"3cca2f6160e1959e237c6b88bbc49667e6b6b2041a5456468278ce5e04d8176c","core/skill-guidance":"c7f0254adb9697cb910661360f4cf4c76a54212f6494a8a690f207be8ada37c2","core/instructions":"49e0e1a22d2af552738e5942dc143d8f89813a4c947e1468327077f36b3058ac","core/date":"28484ce394dd08ccb444d7fc5f1c31ff0fa1867e8a0dae9199707f04e54aef01","core/environment":"d5d29b474ad4b1c66c2172e9f7f484fedeaaee666dcb7a96d0fb06f472b6b88d"}},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":3,"version":2}}
+
+data: {"id":"evt_235a4631f001TMKOg04r7R8zLB","created":1796196295455,"type":"session.inbox.delivered","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","inboxID":"msg_235a4630d001Tf12NGsPC0eWiI"},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":4,"version":1}}
+
+: heartbeat
+
+data: {"id":"evt_235a47085001m4wKsgyHV1NMwO","created":1796196298885,"type":"session.step.started","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","agent":"build","model":{"id":"mimo-v2.6-flash-free","providerID":"opencode","variant":"default"},"assistantMessageID":"msg_235a46329001vTIDsD9VuNzk94","snapshot":"68aba62e560c0ebc3396e8ae9335232cd93a3f60","started":1796196295468},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":5,"version":1}}
+
+data: {"id":"evt_235a47089001NU0CRCCilJuuqR","created":1796196298889,"type":"session.reasoning.started","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a46329001vTIDsD9VuNzk94","ordinal":0,"native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":6,"version":1}}
+
+data: {"id":"evt_235a470ef0013Sv2XB44jTfX7p","created":1796196298991,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a46329001vTIDsD9VuNzk94","ordinal":0,"delta":"The user wants me to write 'ok' to perm.txt and reply \"完了\". Let me check"}}
+
+data: {"id":"evt_235a4724d001ZfvdH1GFRBqGvf","created":1796196299341,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a46329001vTIDsD9VuNzk94","ordinal":0,"delta":" the working directory first? Actually just write the"}}
+
+data: {"id":"evt_235a47299001mAJ0QJCpZbg9kB","created":1796196299417,"type":"session.usage.updated","data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","cost":0,"tokens":{"input":78,"output":25,"reasoning":0,"cache":{"read":384,"write":0}}}}
+
+data: {"id":"evt_235a47299002yLYY6r3RbTjwne","created":1796196299417,"type":"session.renamed","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","title":"perm.txt に 'ok' を書き込む"},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":8,"version":1}}
+
+data: {"id":"evt_235a472ec001DLq0QuZvpthaN0","created":1796196299500,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a46329001vTIDsD9VuNzk94","ordinal":0,"delta":" file."}}
+
+data: {"id":"evt_235a472ec002BKOL4cBTI4ii2I","created":1796196299500,"type":"session.tool.input.started","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a46329001vTIDsD9VuNzk94","id":"call_52fe2202d83747b0aaaea69a","name":"write"},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":9,"version":1}}
+
+data: {"id":"evt_235a47579001rTuWw7oWWfbVWC","created":1796196300153,"type":"session.reasoning.ended","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a46329001vTIDsD9VuNzk94","ordinal":0,"text":"The user wants me to write 'ok' to perm.txt and reply \"完了\". Let me check the working directory first? Actually just write the file.","native":{"reasoningField":"reasoning_content","reasoningDetails":[{"type":"reasoning.text","text":"The user wants me to write 'ok' to perm.txt and reply \"完了\". Let me check the working directory first? Actually just write the file.","format":"unknown","index":0}]}},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":10,"version":1}}
+
+data: {"id":"evt_235a4757b001YAMhvORiGuYIO9","created":1796196300155,"type":"session.tool.input.ended","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a46329001vTIDsD9VuNzk94","id":"call_52fe2202d83747b0aaaea69a","text":"{\"path\": \"/workspace/project/perm.txt\", \"content\": \"ok\\n\"}"},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":11,"version":1}}
+
+data: {"id":"evt_235a4757d001fhXLfjqGdehXsP","created":1796196300157,"type":"session.tool.called","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a46329001vTIDsD9VuNzk94","id":"call_52fe2202d83747b0aaaea69a","input":{"path":"/workspace/project/perm.txt","content":"ok\n"},"executed":false},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":12,"version":1}}
+
+data: {"id":"evt_235a4757f001LFfUkGLH0kyuDQ","created":1796196300159,"type":"session.step.streamed","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a46329001vTIDsD9VuNzk94"},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":13,"version":1}}
+
+data: {"id":"evt_235a47582002tfrAIetADt2ohy","created":1796196300162,"type":"permission.asked","location":{"directory":"/workspace/project"},"data":{"id":"per_235a47582001mUllxr7P63Msue","sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","action":"edit","resources":["perm.txt"],"save":["*"],"metadata":{"files":[{"file":"perm.txt","patch":"Index: perm.txt\n===================================================================\n--- perm.txt\n+++ perm.txt\n@@ -0,0 +1,1 @@\n+ok\n","status":"added","additions":1,"deletions":0}]},"source":{"type":"tool","messageID":"msg_235a46329001vTIDsD9VuNzk94","id":"call_52fe2202d83747b0aaaea69a"}}}
+
+data: {"id":"evt_235a47584001L2Yade3mLGScjC","created":1796196300164,"type":"permission.replied","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","requestID":"per_235a47582001mUllxr7P63Msue","reply":"once"}}
+
+data: {"id":"evt_235a47586001nbldj03EfANYkZ","created":1796196300166,"type":"session.tool.success","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a46329001vTIDsD9VuNzk94","id":"call_52fe2202d83747b0aaaea69a","content":[{"type":"text","text":"Created file successfully: perm.txt"}],"metadata":{"truncated":false},"executed":false},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":14,"version":2}}
+
+data: {"id":"evt_235a4759a001QKpaaq0jJjN936","created":1796196300186,"type":"session.step.ended","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a46329001vTIDsD9VuNzk94","finish":"tool-calls","rawFinish":"tool_calls","tokens":{"input":14540,"output":72,"reasoning":0,"cache":{"read":2048,"write":0}},"cost":0,"snapshot":"744c02b2dbe16cfd1686ccd1a651ebc0331b8ce1","files":["perm.txt"]},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":15,"version":1}}
+
+data: {"id":"evt_235a4759d001t5LzuWUjiik2fF","created":1796196300189,"type":"session.usage.updated","data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","cost":0,"tokens":{"input":14618,"output":97,"reasoning":0,"cache":{"read":2432,"write":0}}}}
+
+data: {"id":"evt_235a48875001b0nYqmJYNypLmu","created":1796196305013,"type":"session.step.started","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","agent":"build","model":{"id":"mimo-v2.6-flash-free","providerID":"opencode","variant":"default"},"assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","snapshot":"744c02b2dbe16cfd1686ccd1a651ebc0331b8ce1","started":1796196300199},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":16,"version":1}}
+
+data: {"id":"evt_235a48877001M0znTqTZ1AI673","created":1796196305015,"type":"session.reasoning.started","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","ordinal":0,"native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":17,"version":1}}
+
+data: {"id":"evt_235a488dd001PDwmjcZswztIiH","created":1796196305117,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","ordinal":0,"delta":"Wait — perm.txt is a permission"}}
+
+data: {"id":"evt_235a48970001J7hdVuViAGuG0A","created":1796196305264,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","ordinal":0,"delta":" file in"}}
+
+data: {"id":"evt_235a489d9001E3xC4MEeON5cZJ","created":1796196305369,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","ordinal":0,"delta":" OpenCode? Actually, the"}}
+
+data: {"id":"evt_235a48a69001kmYZAEP2tkI7OZ","created":1796196305513,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","ordinal":0,"delta":" instruction is simple"}}
+
+data: {"id":"evt_235a48aff001EEAY0Nv7m3Axmx","created":1796196305663,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","ordinal":0,"delta":": write 'ok' to perm.txt"}}
+
+data: {"id":"evt_235a48b96001m1p58lSDksnYYY","created":1796196305814,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","ordinal":0,"delta":". Done"}}
+
+data: {"id":"evt_235a48c2c001dulDNL3DJ7fxQv","created":1796196305964,"type":"session.reasoning.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","ordinal":0,"delta":"."}}
+
+data: {"id":"evt_235a48c8f001M7TI01RH8THq82","created":1796196306063,"type":"session.text.started","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","ordinal":0},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":18,"version":1}}
+
+data: {"id":"evt_235a48c9e001edll1AQEHRtDjW","created":1796196306078,"type":"session.reasoning.ended","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","ordinal":0,"text":"Wait — perm.txt is a permission file in OpenCode? Actually, the instruction is simple: write 'ok' to perm.txt. Done.","native":{"reasoningField":"reasoning_content","reasoningDetails":[{"type":"reasoning.text","text":"Wait — perm.txt is a permission file in OpenCode? Actually, the instruction is simple: write 'ok' to perm.txt. Done.","format":"unknown","index":0}]}},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":19,"version":1}}
+
+data: {"id":"evt_235a48ca0001MguUzm5tXcDO2r","created":1796196306080,"type":"session.text.delta","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","ordinal":0,"delta":"完了"}}
+
+data: {"id":"evt_235a48ca0002w5Ljlsx0nnvjAL","created":1796196306080,"type":"session.text.ended","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","ordinal":0,"text":"完了"},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":20,"version":1}}
+
+data: {"id":"evt_235a48ca1001hFgNQ6mm7QOrVD","created":1796196306081,"type":"session.step.streamed","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp"},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":21,"version":1}}
+
+data: {"id":"evt_235a48ca8001AcwHAtFfLKLBoz","created":1796196306088,"type":"session.step.ended","location":{"directory":"/workspace/project"},"data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","assistantMessageID":"msg_235a475a3001CcJ3GZFAfNwiwp","finish":"stop","rawFinish":"stop","tokens":{"input":97,"output":33,"reasoning":0,"cache":{"read":16576,"write":0}},"cost":0,"snapshot":"744c02b2dbe16cfd1686ccd1a651ebc0331b8ce1","files":[]},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":22,"version":1}}
+
+data: {"id":"evt_235a48caa001gLqhjaHPVY0jUt","created":1796196306090,"type":"session.usage.updated","data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","cost":0,"tokens":{"input":14715,"output":130,"reasoning":0,"cache":{"read":19008,"write":0}}}}
+
+data: {"id":"evt_235a48cab001S4ZoMkGjqRMXxv","created":1796196306091,"type":"session.execution.succeeded","data":{"sessionID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY"},"durable":{"aggregateID":"ses_dca5b9cf8ffeRzvx0YHVE6MoIY","seq":23,"version":1}}
+
