@@ -1,6 +1,8 @@
 //! remoru ホスト。設計は docs/design/03_architecture.md。
 
+mod harness;
 mod store;
+
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
