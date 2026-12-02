@@ -1,0 +1,33 @@
+# Remoru
+
+自宅のホストで AI コーディング・シェル・git をまとめて動かし、exe / Web クライアントから Tailscale 経由で操作するツール。
+
+## 設計
+
+- 正は `docs/design/`（README → 01〜05）。実装が設計とずれたら、先に設計書を直す
+- UI の見た目の正は `client.html`（モック）。`host.html` は使わない
+
+## 構成
+
+- `crates/remoru-protocol`：WebSocket のメッセージ型。ts-rs で `web/src/protocol.gen.ts` を生成する
+- `crates/remoru-host`：ホスト（`remoru host …`）
+- `crates/remoru-client`：exe（Slint）
+- `web/`：Web クライアント（TypeScript ＋ Vite、UI フレームワークなし）
+- `i18n/ja.json`・`i18n/en.json`：exe と Web で共有する文言辞書
+- 依存は host・client・web → protocol の一方向だけ
+
+## コマンド
+
+```sh
+cargo test -p remoru-protocol        # protocol.gen.ts を作り直す（型を変えたら必ず。生成物もコミットする）
+cargo fmt && cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+(cd web && npm ci && npm run build)  # ホストは web/dist を埋め込むので先に作る
+node scripts/check-i18n.mjs          # ja / en のキーがそろっているか
+```
+
+## 決まり
+
+- 画面の文言は辞書のキーで書く。キーを足すときは ja と en の両方に足す
+- ハーネスは trait `Harness` を通して扱い、Pi / OpenCode / Claude Code ごとの違いを外に漏らさない
+- AI の出力とファイルの内容は、Web では HTML ではなく文字列として描く
