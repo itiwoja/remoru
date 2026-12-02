@@ -97,7 +97,9 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `file.save` | C→H | `sessionId`、`path`、`baseRev`、`content` |
 | `file.changed` ★ | H→C | `sessionId`、`changes[]`（`path`・`rev`）。AI・シェルの実行が終わったときに、変わったパスをまとめて1回送る |
 | `hist.load` | C→H | `sessionId`。応答：直近 500 件の `messages[]`（各項目は [04 のメッセージ](04_data.md) と同じ形：`seq`・`role`・`kind`・`content`・`harness`・`model`・`effort`・`status`・`exitCode`・`outputBytes`・`outputTruncated`・`createdAt`。assistant の chat だけ `parts[]`（[04 のパート](04_data.md)）が付き、それ以外は null）、`oldestSeq`（メッセージが無ければ null）、`hasMore` |
-| `hist.more` | C→H | `sessionId`、`beforeSeq`、`limit`。応答は `hist.load` と同じ形 |
+| `hist.more` | C→H | `sessionId`、`beforeSeq`、`limit`。応答は `hist.load` と同じ形。`beforeSeq` は `msg/{session_id}/{seq}` のセッション内連番 |
+
+- `hist.more` は `SEQ_TOO_OLD` を返さない。メッセージは期限削除しないため、末端は空の `messages[]` と `hasMore: false` になる。`SEQ_TOO_OLD` は `conn.resync` のグローバル `lastSeq` が保持期間を外れたときのエラー |
 
 ## 再接続と再同期
 

@@ -648,3 +648,12 @@ body.resizing .thread { pointer-events: none; }
 .skel-tree .skel-row { height: 25px; gap: 8px; }
 .skel-tree .skel-icon { width: 14px; height: 14px; border-radius: 4px; }
 @media (prefers-reduced-motion: reduce) { .skel-bar { animation: none; } }
+
+/* ---------- 履歴（SCR-004: hist.load / hist.more） ---------- */
+.hist-load-more-wrap { display: flex; justify-content: center; }
+.hist-load-more { font-size: 12.5px; }
+.hist-status,
+.hist-no-more {
+  text-align: center; font-size: 12px; color: var(--text-3); padding: 4px 0;
+}
+.hist-tool-name { font: 11.5px var(--mono); color: var(--text-3); }
