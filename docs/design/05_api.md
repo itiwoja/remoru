@@ -78,7 +78,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `ai.signin.status` ★ | H→C | `statuses[]`（`harness`・`provider`（Pi のときだけ）・`signedIn`）。begin / token の応答も同じ形 |
 | `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`。応答：`runId`、`harnessContextFresh`（このハーネスがこのスレッドで初めて使われ、それまでの会話を知らないとき true） |
 | `chat.chunk` | H→C | `sessionId`、`runId`、`part`。`part` は `{ kind: "text", text }`（本文の追加分）/ `{ kind: "tool", toolId, name, summary, state }`（作業の行。同じ `toolId` は上書き）/ `{ kind: "file_edit", path, added, removed }`。形は [04 のパート](04_data.md) と同じ |
-| `chat.done` ★ | H→C | `sessionId`、`runId`、`status`（`completed` / `aborted` / `failed`）、`error`、`usage`（`input`・`output` のトークン数。取れなければ null） |
+| `chat.done` ★ | H→C | `sessionId`、`runId`、`status`（`completed` / `aborted` / `failed`）、`error`、`usage`（`input`・`output` のトークン数。取れなければ null）、`truncated`（[再同期](#再接続と再同期)のために貯めた `chat.chunk` を上限で省いたとき true） |
 | `chat.abort` | C→H | `runId` |
 | `shell.exec` | C→H | `sessionId`、`command`。応答：`runId` |
 | `shell.chunk` | H→C | `sessionId`、`runId`、`data` |
@@ -104,6 +104,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 - ★ のイベントは通し番号 `seq` を付けて redb のジャーナルに残す。残すのは 7 日分
 - 再接続したら `conn.resync` で `lastSeq` を送る。ホストは抜けていたイベントを元の `seq` のまま送り、最後に完了の応答を返す
 - `chat.chunk` / `shell.chunk` はジャーナルに残さない。実行ごとにメモリに貯め（上限 10MB）、再同期の完了後に続きとしてまとめて送る
+- 貯めが 10MB を超えたら古い分から捨てて末尾 10MB を残し、`chat.done` / `shell.exit` の `truncated` を true にする。本体は store に永続化してあるので、クライアントは `hist.load` で取り直せる
 - `SEQ_TOO_OLD` なら、`repo.list`・`tree.list`・`hist.load`・開いているファイルの `file.read` で取り直す
 - `file.save` は `baseRev` で衝突を見るので、送り直しても二重に書かない
 

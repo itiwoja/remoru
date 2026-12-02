@@ -155,6 +155,8 @@ pub struct ChatDone {
     /// 取れなければ null
     #[serde(default)]
     pub usage: Option<Usage>,
+    /// 再同期のために貯めた `chat.chunk` を上限で省いたとき true
+    pub truncated: bool,
 }
 
 /// `chat.abort` の data。
@@ -247,14 +249,15 @@ mod tests {
 
     #[test]
     fn chat_done_roundtrip() {
-        let v = serde_json::json!({ "sessionId": "s-1", "runId": "r-1", "status": "failed", "error": null, "usage": null });
+        let v = serde_json::json!({ "sessionId": "s-1", "runId": "r-1", "status": "failed", "error": null, "usage": null, "truncated": false });
         let m: ChatDone = serde_json::from_value(v.clone()).unwrap();
         assert_eq!(serde_json::to_value(&m).unwrap(), v);
 
         let v = serde_json::json!({
             "sessionId": "s-1", "runId": "r-1", "status": "completed",
             "error": { "code": "INTERNAL", "message": "内部エラー", "details": null },
-            "usage": { "input": 100, "output": 20 }
+            "usage": { "input": 100, "output": 20 },
+            "truncated": true
         });
         let m: ChatDone = serde_json::from_value(v.clone()).unwrap();
         assert_eq!(serde_json::to_value(&m).unwrap(), v);

@@ -1,6 +1,6 @@
-//! WebSocket 接続のハンドシェイク・認証・keepalive・メッセージ中継。
+//! WebSocket 接続のハンドシェイク・認証・keepalive・メッセージ中継・再同期（`conn.resync`）。
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -11,20 +11,24 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
-use remoru_protocol::conn::{ActiveRun, ConnHello, ConnWelcome};
-use remoru_protocol::{Envelope, ErrorCode, HarnessKind, PROTOCOL_VERSION};
+use remoru_protocol::conn::{ActiveRun, ConnHello, ConnResync, ConnWelcome};
+use remoru_protocol::{Envelope, ErrorBody, ErrorCode, HarnessKind, PROTOCOL_VERSION};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::store::error::StoreError;
+use crate::store::model::JournalResync;
 
 use super::origin::{OriginCheck, check_origin};
-use super::{GatewayState, InboundTrySend};
+use super::{GatewayState, InboundTrySend, OutboundMessage, now_epoch_ms};
 
 const MSG_AUTH_FAILED: &str = "認証に失敗しました";
 const MSG_PROTOCOL_VERSION_MISMATCH: &str = "プロトコルの版が一致しません";
 const MSG_SUPERSEDED: &str = "別の端末が接続したため切断されました";
 const MSG_INVALID_HELLO: &str = "接続メッセージの形式が不正です";
+const MSG_INVALID_RESYNC: &str = "再同期メッセージの形式が不正です";
+const MSG_SEQ_TOO_OLD: &str =
+    "再同期の起点がジャーナルより古いため、一覧と履歴を取り直してください";
 const MSG_INTERNAL_ERROR: &str = "ホストの内部エラーが発生しました";
 
 /// `/remoru` の WebSocket ハンドラ。
@@ -67,7 +71,7 @@ struct AuthenticatedConnection {
     hello_id: String,
     hello: ConnHello,
     conn_id: u64,
-    outbound_rx: mpsc::Receiver<Envelope>,
+    outbound_rx: mpsc::Receiver<OutboundMessage>,
     supersede_rx: oneshot::Receiver<()>,
     _active_guard: ActiveConnectionGuard,
 }
@@ -266,8 +270,40 @@ async fn handle_socket(socket: WebSocket, state: GatewayState) {
     status_ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
     let mut missed_pongs: u32 = 0;
+    // この接続ですでに送った ★ イベントの最大 seq（再送とライブ送信の重複抑止）
+    let mut max_delivered_seq: u64 = 0;
+    // この接続ですでに送った chunk の run ごとの通し番号
+    let mut delivered_chunk_index: HashMap<String, u64> = HashMap::new();
     let mut pending_inbound: VecDeque<(Envelope, Instant)> = VecDeque::new();
     for env in pre_welcome_inbound {
+        if env.kind == "conn.resync" {
+            // welcome 前に届いた conn.resync もここで処理する
+            match handle_resync(
+                &state,
+                &env,
+                &mut ws_tx,
+                send_timeout,
+                &mut supersede_rx,
+                &mut max_delivered_seq,
+                &mut delivered_chunk_index,
+            )
+            .await
+            {
+                SendOutcome::Sent => {}
+                SendOutcome::Superseded => {
+                    handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+                    return;
+                }
+                SendOutcome::Failed => {
+                    tracing::warn!(
+                        conn_id,
+                        "conn.resync の処理中に送信に失敗したため切断します"
+                    );
+                    return;
+                }
+            }
+            continue;
+        }
         if pending_inbound.is_empty() {
             match state.try_send_inbound(env) {
                 InboundTrySend::Sent => {}
@@ -329,8 +365,18 @@ async fn handle_socket(socket: WebSocket, state: GatewayState) {
             }
 
             outbound = outbound_rx.recv() => {
-                let Some(envelope) = outbound else {
+                let Some(message) = outbound else {
                     break;
+                };
+                let envelope = match classify_outbound(
+                    conn_id,
+                    message,
+                    &mut max_delivered_seq,
+                    &mut delivered_chunk_index,
+                    &state,
+                ) {
+                    Some(envelope) => envelope,
+                    None => continue,
                 };
                 match send_envelope_interruptible(
                     &mut ws_tx,
@@ -501,6 +547,41 @@ async fn handle_socket(socket: WebSocket, state: GatewayState) {
                             );
                             continue;
                         }
+                        if env.kind == "conn.resync" {
+                            // 再同期はセッションに中継せず、この場でジャーナルの再送と
+                            // 実行中 chunk の続き送信までを行う
+                            match handle_resync(
+                                &state,
+                                &env,
+                                &mut ws_tx,
+                                send_timeout,
+                                &mut supersede_rx,
+                                &mut max_delivered_seq,
+                                &mut delivered_chunk_index,
+                            )
+                            .await
+                            {
+                                SendOutcome::Sent => {}
+                                SendOutcome::Superseded => {
+                                    handle_superseded(
+                                        conn_id,
+                                        &state,
+                                        &mut ws_tx,
+                                        send_timeout,
+                                    )
+                                    .await;
+                                    break;
+                                }
+                                SendOutcome::Failed => {
+                                    tracing::warn!(
+                                        conn_id,
+                                        "conn.resync の処理中に送信に失敗したため切断します"
+                                    );
+                                    break;
+                                }
+                            }
+                            continue;
+                        }
                         if pending_inbound.is_empty() {
                             match state.try_send_inbound(env) {
                                 InboundTrySend::Sent => {}
@@ -533,6 +614,198 @@ async fn fetch_welcome_info(
     let capabilities = state.info_provider().capabilities().await;
     let active_runs = state.info_provider().active_runs().await;
     Ok((current_seq, capabilities, active_runs))
+}
+
+/// `conn.resync` を処理する。
+///
+/// 1. ジャーナルの期限切れ掃除（7 日分だけ残す）
+/// 2. 抜けていたイベントを元の `type`・`seq` のまま送る
+/// 3. 完了の応答を返す
+/// 4. 実行中の `chat.chunk` / `shell.chunk` の続きをまとめて送る
+///
+/// の順で行う。`max_delivered_seq` と `delivered_chunk_index` はこの接続ですでに送った
+/// ★ イベントと chunk の位置で、処理のあとにライブ送信との重複を捨てるために更新する。
+async fn handle_resync(
+    state: &GatewayState,
+    request: &Envelope,
+    ws_tx: &mut SplitSink<WebSocket, Message>,
+    send_timeout: Duration,
+    supersede_rx: &mut oneshot::Receiver<()>,
+    max_delivered_seq: &mut u64,
+    delivered_chunk_index: &mut HashMap<String, u64>,
+) -> SendOutcome {
+    let ref_id = request.id.clone();
+
+    // ジャーナルに残すのは 7 日分。掃除に失敗しても再同期自体は続ける
+    if let Err(err) = state.store().prune_journal(now_epoch_ms()).await {
+        tracing::warn!(error = %err, "ジャーナルの期限切れ掃除に失敗しました");
+    }
+
+    let Ok(resync) = serde_json::from_value::<ConnResync>(request.data.clone()) else {
+        tracing::debug!("conn.resync の data が不正なため INVALID_PARAM を返します");
+        let response = state.make_resync_response(
+            ref_id,
+            Some(ErrorBody {
+                code: ErrorCode::InvalidParam,
+                message: MSG_INVALID_RESYNC.to_string(),
+                details: None,
+            }),
+        );
+        return send_envelope_interruptible(ws_tx, &response, send_timeout, supersede_rx).await;
+    };
+
+    let events = match state.store().resync_journal(resync.last_seq).await {
+        Ok(JournalResync::Events(events)) => events,
+        Ok(JournalResync::SeqTooOld {
+            current_seq,
+            oldest_available_seq,
+        }) => {
+            tracing::info!(
+                current_seq,
+                oldest_available_seq = ?oldest_available_seq,
+                last_seq = resync.last_seq,
+                "再同期の起点が古いため SEQ_TOO_OLD を返します"
+            );
+            let response = state.make_resync_response(
+                ref_id,
+                Some(ErrorBody {
+                    code: ErrorCode::SeqTooOld,
+                    message: MSG_SEQ_TOO_OLD.to_string(),
+                    details: None,
+                }),
+            );
+            return send_envelope_interruptible(ws_tx, &response, send_timeout, supersede_rx).await;
+        }
+        Err(err) => {
+            tracing::error!(error = %err, "ジャーナルの再同期の読み出しに失敗しました");
+            let response = state.make_resync_response(
+                ref_id,
+                Some(ErrorBody {
+                    code: ErrorCode::Internal,
+                    message: MSG_INTERNAL_ERROR.to_string(),
+                    details: None,
+                }),
+            );
+            return send_envelope_interruptible(ws_tx, &response, send_timeout, supersede_rx).await;
+        }
+    };
+
+    // 1) 抜けていたイベントを元の type・seq のまま送る
+    let mut finished_runs = Vec::new();
+    for entry in &events {
+        if entry.seq <= *max_delivered_seq {
+            // 並行してライブ送信したものと重複するので再送しない
+            continue;
+        }
+        let envelope = state.make_replayed_event(entry);
+        match send_envelope_interruptible(ws_tx, &envelope, send_timeout, supersede_rx).await {
+            SendOutcome::Sent => {}
+            other => return other,
+        }
+        if let Some(run_id) = run_end_id(&envelope) {
+            finished_runs.push(run_id);
+        }
+        *max_delivered_seq = entry.seq;
+    }
+
+    // 2) 完了の応答
+    let done = state.make_resync_response(ref_id, None);
+    match send_envelope_interruptible(ws_tx, &done, send_timeout, supersede_rx).await {
+        SendOutcome::Sent => {}
+        other => return other,
+    }
+
+    // 3) 終わった実行の chunk はもう続きを送らないので貯めを捨てる
+    for run_id in &finished_runs {
+        state.remove_run_buffer(run_id);
+        delivered_chunk_index.remove(run_id);
+    }
+
+    // 4) 実行中の chunk の続きをまとめて送る
+    for (run_id, entries) in state.snapshot_chunk_buffers() {
+        if finished_runs.contains(&run_id) {
+            continue;
+        }
+        let Some(last) = entries.last() else {
+            continue;
+        };
+        for entry in &entries {
+            match send_envelope_interruptible(ws_tx, &entry.envelope, send_timeout, supersede_rx)
+                .await
+            {
+                SendOutcome::Sent => {}
+                other => return other,
+            }
+        }
+        // 貯めを送り切ったので、以後のライブ送信で古い番号の重複を捨てる
+        delivered_chunk_index.insert(run_id, last.index);
+    }
+
+    SendOutcome::Sent
+}
+
+/// 送信チャネルから取り出したメッセージを、この接続の重複抑止の状態と付き合わせて整える。
+///
+/// - ★ イベント（`seq` 付き）は、すでにこの接続へ送った `seq` 以下なら再送との重複なので捨てる
+/// - `chat.done` / `shell.exit` を送るなら、その実行の chunk 貯めを捨てる
+/// - chunk は、すでにこの接続へ送った通し番号以下なら再送との重複なので捨てる
+fn classify_outbound(
+    conn_id: u64,
+    message: OutboundMessage,
+    max_delivered_seq: &mut u64,
+    delivered_chunk_index: &mut HashMap<String, u64>,
+    state: &GatewayState,
+) -> Option<Envelope> {
+    match message {
+        OutboundMessage::Envelope(envelope) => {
+            if let Some(seq) = envelope.seq
+                && seq <= *max_delivered_seq
+            {
+                tracing::debug!(
+                    conn_id,
+                    seq,
+                    kind = %envelope.kind,
+                    "再送済みの ★ イベントと重複するため破棄しました"
+                );
+                return None;
+            }
+            if let Some(seq) = envelope.seq {
+                *max_delivered_seq = seq;
+            }
+            if let Some(run_id) = run_end_id(&envelope) {
+                state.remove_run_buffer(&run_id);
+                delivered_chunk_index.remove(&run_id);
+            }
+            Some(envelope)
+        }
+        OutboundMessage::Chunk(delivery) => {
+            if let Some(&mark) = delivered_chunk_index.get(&delivery.run_id)
+                && delivery.index <= mark
+            {
+                tracing::debug!(
+                    conn_id,
+                    run = %delivery.run_id,
+                    index = delivery.index,
+                    "再送済みの chunk と重複するため破棄しました"
+                );
+                return None;
+            }
+            delivered_chunk_index.insert(delivery.run_id, delivery.index);
+            Some(delivery.envelope)
+        }
+    }
+}
+
+/// `chat.done` / `shell.exit` の data から `runId` を取り出す（ほかの kind は `None`）。
+fn run_end_id(envelope: &Envelope) -> Option<String> {
+    if envelope.kind != "chat.done" && envelope.kind != "shell.exit" {
+        return None;
+    }
+    envelope
+        .data
+        .get("runId")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
 }
 
 async fn sleep_until_opt(deadline: Option<Instant>) {
