@@ -96,6 +96,8 @@
   "settings.title": "設定",
   "settings.language": "言語",
   "settings.languageDesc": "画面に表示する言語を選びます",
+  "settings.languageJa": "日本語",
+  "settings.languageEn": "English",
   "settings.fontSize": "文字の大きさ",
   "settings.fontSizeDesc": "会話と入力欄の文字の大きさを変えます",
   "settings.fontSizeSmall": "小",
