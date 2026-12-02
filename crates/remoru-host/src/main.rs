@@ -1,5 +1,6 @@
 //! remoru ホスト。設計は docs/design/03_architecture.md。
 
+mod gateway;
 mod harness;
 mod store;
 

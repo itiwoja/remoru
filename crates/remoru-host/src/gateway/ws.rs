@@ -1,0 +1,768 @@
+//! WebSocket 接続のハンドシェイク・認証・keepalive・メッセージ中継。
+
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::extract::ws::rejection::WebSocketUpgradeRejection;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use futures_util::stream::SplitSink;
+use futures_util::{SinkExt, StreamExt};
+use remoru_protocol::conn::{ActiveRun, ConnHello, ConnWelcome};
+use remoru_protocol::{Envelope, ErrorCode, HarnessKind, PROTOCOL_VERSION};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::{Instant, MissedTickBehavior};
+
+use crate::store::error::StoreError;
+
+use super::origin::{OriginCheck, check_origin};
+use super::{GatewayState, InboundTrySend};
+
+const MSG_AUTH_FAILED: &str = "認証に失敗しました";
+const MSG_PROTOCOL_VERSION_MISMATCH: &str = "プロトコルの版が一致しません";
+const MSG_SUPERSEDED: &str = "別の端末が接続したため切断されました";
+const MSG_INVALID_HELLO: &str = "接続メッセージの形式が不正です";
+const MSG_INTERNAL_ERROR: &str = "ホストの内部エラーが発生しました";
+
+/// `/remoru` の WebSocket ハンドラ。
+///
+/// アップグレード前に Origin 検査を行い、不一致なら HTTP 403 を返す。
+pub(super) async fn ws_handler(
+    headers: HeaderMap,
+    State(state): State<GatewayState>,
+    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Response {
+    if check_origin(&headers) != OriginCheck::Allowed {
+        tracing::warn!("Origin 検査で WebSocket 接続を拒否しました");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+
+    let ws = match ws {
+        Ok(ws) => ws,
+        Err(rejection) => return rejection.into_response(),
+    };
+
+    ws.on_upgrade(move |socket| handle_socket(socket, state))
+}
+
+/// 接続終了時に必ずアクティブ接続スロットを解放するガード。
+///
+/// 自分が登録した世代番号と一致する場合だけスロットを空ける。
+struct ActiveConnectionGuard {
+    state: GatewayState,
+    conn_id: u64,
+}
+
+impl Drop for ActiveConnectionGuard {
+    fn drop(&mut self) {
+        self.state.unregister_connection(self.conn_id);
+    }
+}
+
+/// 認証に成功し、世代番号とスロットの登録まで完了した接続情報。
+struct AuthenticatedConnection {
+    hello_id: String,
+    hello: ConnHello,
+    conn_id: u64,
+    outbound_rx: mpsc::Receiver<Envelope>,
+    supersede_rx: oneshot::Receiver<()>,
+    _active_guard: ActiveConnectionGuard,
+}
+
+/// 追い出し割り込みに対応した送信処理の結果。
+enum SendOutcome {
+    Sent,
+    Superseded,
+    Failed,
+}
+
+async fn handle_socket(socket: WebSocket, state: GatewayState) {
+    let (mut ws_tx, mut ws_rx) = socket.split();
+
+    let Some(auth) = wait_for_hello(&mut ws_rx, &mut ws_tx, &state).await else {
+        return;
+    };
+
+    let AuthenticatedConnection {
+        hello_id,
+        hello,
+        conn_id,
+        mut outbound_rx,
+        mut supersede_rx,
+        _active_guard,
+    } = auth;
+
+    let send_timeout = state.config().send_timeout;
+    let inbound_send_timeout = state.config().inbound_send_timeout;
+
+    tracing::info!(
+        conn_id,
+        client_version = %hello.client_version,
+        client_os = ?hello.client_os,
+        "クライアント接続を認証しました"
+    );
+
+    let mut status_changed_rx = state.subscribe_status_changed();
+    status_changed_rx.borrow_and_update();
+
+    // inbound チャネル満杯中もクライアントからの pong / Close を読めるよう、有界の一時待機キューを持つ
+    let pending_inbound_limit = state.config().inbound_capacity.max(16);
+    let mut pre_welcome_inbound: VecDeque<Envelope> = VecDeque::new();
+
+    // welcome 用の情報取得中も、追い出し通知・タイムアウト・クライアント切断を監視する
+    let welcome_deadline = Instant::now() + send_timeout;
+    let welcome_sleep = tokio::time::sleep_until(welcome_deadline);
+    tokio::pin!(welcome_sleep);
+    let fetch_fut = fetch_welcome_info(&state);
+    tokio::pin!(fetch_fut);
+
+    let welcome_info = loop {
+        tokio::select! {
+            biased;
+            _ = &mut supersede_rx => {
+                handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+                return;
+            }
+            _ = &mut welcome_sleep => {
+                tracing::warn!(
+                    conn_id,
+                    "conn.welcome 用の情報取得がタイムアウトしたため切断します"
+                );
+                drop(_active_guard);
+                let deny =
+                    state.make_deny(Some(hello_id), ErrorCode::Internal, MSG_INTERNAL_ERROR);
+                send_envelope_and_close(&mut ws_tx, &deny, send_timeout).await;
+                return;
+            }
+            res = &mut fetch_fut => break res,
+            incoming = ws_rx.next() => {
+                match incoming {
+                    None | Some(Err(_)) | Some(Ok(Message::Close(_))) => {
+                        tracing::info!(
+                            conn_id,
+                            "conn.welcome 用の情報取得中にクライアントが切断したため終了します"
+                        );
+                        return;
+                    }
+                    Some(Ok(Message::Ping(_))) => {
+                        let remaining = welcome_deadline.saturating_duration_since(Instant::now());
+                        match flush_interruptible(&mut ws_tx, remaining, &mut supersede_rx).await {
+                            SendOutcome::Sent => {}
+                            SendOutcome::Superseded => {
+                                handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+                                return;
+                            }
+                            SendOutcome::Failed => {
+                                tracing::warn!(
+                                    conn_id,
+                                    "conn.welcome 準備中の pong フラッシュに失敗またはタイムアウトしたため切断します"
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Pong(_) | Message::Binary(_))) => {}
+                    Some(Ok(Message::Text(text))) => {
+                        let Ok(env) = serde_json::from_str::<Envelope>(text.as_str()) else {
+                            tracing::debug!(conn_id, "不正な JSON を受信したため破棄しました");
+                            continue;
+                        };
+                        if env.kind == "conn.hello" {
+                            tracing::debug!(
+                                conn_id,
+                                "認証後に重複した conn.hello を受信したため破棄しました"
+                            );
+                            continue;
+                        }
+                        if pre_welcome_inbound.len() < pending_inbound_limit {
+                            pre_welcome_inbound.push_back(env);
+                        } else {
+                            tracing::warn!(
+                                conn_id,
+                                "conn.welcome 準備中に受信キューの上限を超えたため切断します"
+                            );
+                            drop(_active_guard);
+                            let deny = state.make_deny(
+                                Some(hello_id),
+                                ErrorCode::Internal,
+                                MSG_INTERNAL_ERROR,
+                            );
+                            send_envelope_and_close(&mut ws_tx, &deny, send_timeout).await;
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    let (current_seq, capabilities, active_runs) = match welcome_info {
+        Ok(info) => info,
+        Err(err) => {
+            tracing::error!(conn_id, error = %err, "ジャーナルの最新 seq の取得に失敗しました");
+            drop(_active_guard);
+            let deny = state.make_deny(Some(hello_id), ErrorCode::Internal, MSG_INTERNAL_ERROR);
+            send_envelope_and_close(&mut ws_tx, &deny, send_timeout).await;
+            return;
+        }
+    };
+    let active_run_count = active_runs.len() as u64;
+
+    let welcome = state.make_welcome(
+        hello_id,
+        ConnWelcome {
+            host_version: env!("CARGO_PKG_VERSION").to_string(),
+            current_seq,
+            capabilities,
+            active_runs,
+        },
+    );
+    match send_envelope_interruptible(&mut ws_tx, &welcome, send_timeout, &mut supersede_rx).await {
+        SendOutcome::Sent => {}
+        SendOutcome::Superseded => {
+            handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+            return;
+        }
+        SendOutcome::Failed => {
+            tracing::warn!(
+                conn_id,
+                "conn.welcome の送信に失敗またはタイムアウトしたため切断します"
+            );
+            return;
+        }
+    }
+
+    // 接続直後に host.status を 1 回送る
+    let initial_status = state.make_host_status_with_runs(active_run_count);
+    match send_envelope_interruptible(&mut ws_tx, &initial_status, send_timeout, &mut supersede_rx)
+        .await
+    {
+        SendOutcome::Sent => {}
+        SendOutcome::Superseded => {
+            handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+            return;
+        }
+        SendOutcome::Failed => {
+            tracing::warn!(
+                conn_id,
+                "初期 host.status の送信に失敗またはタイムアウトしたため切断します"
+            );
+            return;
+        }
+    }
+
+    let ping_interval = state.config().ping_interval;
+    let max_missed_pongs = state.config().max_missed_pongs.max(1);
+    let status_interval = state.config().status_interval;
+
+    let mut ping_ticker = tokio::time::interval_at(Instant::now() + ping_interval, ping_interval);
+    ping_ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    let mut status_ticker =
+        tokio::time::interval_at(Instant::now() + status_interval, status_interval);
+    status_ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    let mut missed_pongs: u32 = 0;
+    let mut pending_inbound: VecDeque<(Envelope, Instant)> = VecDeque::new();
+    for env in pre_welcome_inbound {
+        if pending_inbound.is_empty() {
+            match state.try_send_inbound(env) {
+                InboundTrySend::Sent => {}
+                InboundTrySend::Full(env) => {
+                    pending_inbound.push_back((*env, Instant::now()));
+                }
+                InboundTrySend::Closed => {
+                    tracing::debug!(
+                        conn_id,
+                        "session 側の受信口が閉じているためメッセージを破棄しました"
+                    );
+                }
+            }
+        } else {
+            pending_inbound.push_back((env, Instant::now()));
+        }
+    }
+
+    loop {
+        let pending_deadline = pending_inbound
+            .front()
+            .map(|(_, queued_at)| *queued_at + inbound_send_timeout);
+
+        tokio::select! {
+            biased;
+
+            _ = &mut supersede_rx => {
+                handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+                break;
+            }
+
+            permit = state.reserve_inbound(), if !pending_inbound.is_empty() => {
+                match permit {
+                    Ok(permit) => {
+                        if let Some((env, _)) = pending_inbound.pop_front() {
+                            permit.send(env);
+                        }
+                    }
+                    Err(_) => {
+                        tracing::debug!(
+                            conn_id,
+                            dropped = pending_inbound.len(),
+                            "session 側の受信口が閉じているためメッセージを破棄しました"
+                        );
+                        pending_inbound.clear();
+                    }
+                }
+            }
+
+            _ = sleep_until_opt(pending_deadline), if pending_deadline.is_some() => {
+                tracing::warn!(
+                    conn_id,
+                    pending = pending_inbound.len(),
+                    "session 向けチャネルの送信待ちが上限を超えたため切断します"
+                );
+                let deny = state.make_deny(None, ErrorCode::Internal, MSG_INTERNAL_ERROR);
+                send_envelope_and_close(&mut ws_tx, &deny, send_timeout).await;
+                break;
+            }
+
+            outbound = outbound_rx.recv() => {
+                let Some(envelope) = outbound else {
+                    break;
+                };
+                match send_envelope_interruptible(
+                    &mut ws_tx,
+                    &envelope,
+                    send_timeout,
+                    &mut supersede_rx,
+                )
+                .await
+                {
+                    SendOutcome::Sent => {}
+                    SendOutcome::Superseded => {
+                        handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+                        break;
+                    }
+                    SendOutcome::Failed => {
+                        tracing::warn!(
+                            conn_id,
+                            kind = %envelope.kind,
+                            "メッセージの送信に失敗またはタイムアウトしたため切断します"
+                        );
+                        break;
+                    }
+                }
+            }
+
+            _ = ping_ticker.tick() => {
+                if missed_pongs >= max_missed_pongs {
+                    tracing::warn!(
+                        conn_id,
+                        missed_pongs,
+                        "pong が連続して返らないため接続を切断します"
+                    );
+                    close_socket(&mut ws_tx, send_timeout).await;
+                    break;
+                }
+                match send_message_interruptible(
+                    &mut ws_tx,
+                    Message::Ping(Bytes::new()),
+                    send_timeout,
+                    &mut supersede_rx,
+                )
+                .await
+                {
+                    SendOutcome::Sent => {
+                        missed_pongs = missed_pongs.saturating_add(1);
+                    }
+                    SendOutcome::Superseded => {
+                        handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+                        break;
+                    }
+                    SendOutcome::Failed => {
+                        tracing::warn!(
+                            conn_id,
+                            "ping の送信に失敗またはタイムアウトしたため切断します"
+                        );
+                        break;
+                    }
+                }
+            }
+
+            changed = status_changed_rx.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                let status = tokio::select! {
+                    biased;
+                    _ = &mut supersede_rx => {
+                        handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+                        break;
+                    }
+                    status = state.build_host_status() => status,
+                };
+                match send_envelope_interruptible(
+                    &mut ws_tx,
+                    &status,
+                    send_timeout,
+                    &mut supersede_rx,
+                )
+                .await
+                {
+                    SendOutcome::Sent => {
+                        status_ticker.reset();
+                    }
+                    SendOutcome::Superseded => {
+                        handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+                        break;
+                    }
+                    SendOutcome::Failed => {
+                        tracing::warn!(
+                            conn_id,
+                            "host.status の送信に失敗またはタイムアウトしたため切断します"
+                        );
+                        break;
+                    }
+                }
+            }
+
+            _ = status_ticker.tick() => {
+                let status = tokio::select! {
+                    biased;
+                    _ = &mut supersede_rx => {
+                        handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+                        break;
+                    }
+                    status = state.build_host_status() => status,
+                };
+                match send_envelope_interruptible(
+                    &mut ws_tx,
+                    &status,
+                    send_timeout,
+                    &mut supersede_rx,
+                )
+                .await
+                {
+                    SendOutcome::Sent => {}
+                    SendOutcome::Superseded => {
+                        handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+                        break;
+                    }
+                    SendOutcome::Failed => {
+                        tracing::warn!(
+                            conn_id,
+                            "定期 host.status の送信に失敗またはタイムアウトしたため切断します"
+                        );
+                        break;
+                    }
+                }
+            }
+
+            incoming = ws_rx.next(), if pending_inbound.len() < pending_inbound_limit => {
+                match incoming {
+                    None | Some(Err(_)) | Some(Ok(Message::Close(_))) => {
+                        break;
+                    }
+                    Some(Ok(Message::Pong(_))) => {
+                        missed_pongs = 0;
+                    }
+                    Some(Ok(Message::Ping(_))) => {
+                        // tungstenite が自動生成した Pong を速やかに押し出す
+                        match flush_interruptible(&mut ws_tx, send_timeout, &mut supersede_rx).await
+                        {
+                            SendOutcome::Sent => {}
+                            SendOutcome::Superseded => {
+                                handle_superseded(conn_id, &state, &mut ws_tx, send_timeout).await;
+                                break;
+                            }
+                            SendOutcome::Failed => {
+                                tracing::warn!(
+                                    conn_id,
+                                    "pong のフラッシュに失敗またはタイムアウトしたため切断します"
+                                );
+                                break;
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Binary(_))) => {
+                        tracing::debug!(conn_id, "バイナリフレームを受信したため破棄しました");
+                    }
+                    Some(Ok(Message::Text(text))) => {
+                        let Ok(env) = serde_json::from_str::<Envelope>(text.as_str()) else {
+                            tracing::debug!(conn_id, "不正な JSON を受信したため破棄しました");
+                            continue;
+                        };
+                        if env.kind == "conn.hello" {
+                            tracing::debug!(
+                                conn_id,
+                                "認証後に重複した conn.hello を受信したため破棄しました"
+                            );
+                            continue;
+                        }
+                        if pending_inbound.is_empty() {
+                            match state.try_send_inbound(env) {
+                                InboundTrySend::Sent => {}
+                                InboundTrySend::Full(env) => {
+                                    pending_inbound.push_back((*env, Instant::now()));
+                                }
+                                InboundTrySend::Closed => {
+                                    tracing::debug!(
+                                        conn_id,
+                                        "session 側の受信口が閉じているためメッセージを破棄しました"
+                                    );
+                                }
+                            }
+                        } else {
+                            pending_inbound.push_back((env, Instant::now()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    tracing::info!(conn_id, "クライアント接続を終了しました");
+}
+
+async fn fetch_welcome_info(
+    state: &GatewayState,
+) -> std::result::Result<(u64, Vec<HarnessKind>, Vec<ActiveRun>), StoreError> {
+    let current_seq = state.store().current_journal_seq().await?;
+    let capabilities = state.info_provider().capabilities().await;
+    let active_runs = state.info_provider().active_runs().await;
+    Ok((current_seq, capabilities, active_runs))
+}
+
+async fn sleep_until_opt(deadline: Option<Instant>) {
+    if let Some(deadline) = deadline {
+        tokio::time::sleep_until(deadline).await;
+    }
+}
+
+/// 接続直後に `conn.hello` を待ち、プロトコル版とトークンを検証する。
+///
+/// 認証に成功した時点で await を挟まずに世代番号を確定して登録し、
+/// タイムアウト・不正・認証失敗の場合は必要に応じて `conn.deny` を送って閉じ、`None` を返す。
+async fn wait_for_hello(
+    ws_rx: &mut futures_util::stream::SplitStream<WebSocket>,
+    ws_tx: &mut SplitSink<WebSocket, Message>,
+    state: &GatewayState,
+) -> Option<AuthenticatedConnection> {
+    let deadline = Instant::now() + state.config().hello_timeout;
+    let send_timeout = state.config().send_timeout;
+
+    loop {
+        let next = match tokio::time::timeout_at(deadline, ws_rx.next()).await {
+            Ok(item) => item,
+            Err(_) => {
+                tracing::debug!("conn.hello の受信がタイムアウトしたため切断します");
+                close_socket(ws_tx, send_timeout).await;
+                return None;
+            }
+        };
+
+        let msg = match next {
+            Some(Ok(msg)) => msg,
+            Some(Err(_)) | None => return None,
+        };
+
+        match msg {
+            Message::Close(_) => return None,
+            Message::Ping(_) => {
+                let remaining = deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(send_timeout);
+                if flush_with_timeout(ws_tx, remaining).await.is_err() {
+                    return None;
+                }
+            }
+            Message::Pong(_) | Message::Binary(_) => {}
+            Message::Text(text) => {
+                let Ok(env) = serde_json::from_str::<Envelope>(text.as_str()) else {
+                    tracing::debug!("conn.hello 待機中に不正な JSON を受信したため破棄しました");
+                    continue;
+                };
+                if env.kind != "conn.hello" {
+                    tracing::debug!(
+                        kind = %env.kind,
+                        "conn.hello より前のメッセージを破棄しました"
+                    );
+                    continue;
+                }
+
+                if env.v != PROTOCOL_VERSION {
+                    tracing::warn!(
+                        client_version = env.v,
+                        expected_version = PROTOCOL_VERSION,
+                        "プロトコル版が一致しないため接続を拒否しました"
+                    );
+                    let deny = state.make_deny(
+                        Some(env.id),
+                        ErrorCode::ProtocolVersionMismatch,
+                        MSG_PROTOCOL_VERSION_MISMATCH,
+                    );
+                    send_envelope_and_close(ws_tx, &deny, send_timeout).await;
+                    return None;
+                }
+
+                let Ok(hello) = serde_json::from_value::<ConnHello>(env.data) else {
+                    tracing::warn!("conn.hello の data が不正なため接続を拒否しました");
+                    let deny =
+                        state.make_deny(Some(env.id), ErrorCode::InvalidParam, MSG_INVALID_HELLO);
+                    send_envelope_and_close(ws_tx, &deny, send_timeout).await;
+                    return None;
+                };
+
+                if !state.verify_token(&hello.token) {
+                    tracing::warn!(
+                        client_version = %hello.client_version,
+                        client_os = ?hello.client_os,
+                        "ペアリングトークンが一致しないため接続を拒否しました"
+                    );
+                    let deny =
+                        state.make_deny(Some(env.id), ErrorCode::AuthFailed, MSG_AUTH_FAILED);
+                    send_envelope_and_close(ws_tx, &deny, send_timeout).await;
+                    return None;
+                }
+
+                // 認証成功時点で await を挟まずに世代番号を確定して登録する
+                let (conn_id, outbound_rx, supersede_rx) = state.register_connection();
+                let active_guard = ActiveConnectionGuard {
+                    state: state.clone(),
+                    conn_id,
+                };
+                return Some(AuthenticatedConnection {
+                    hello_id: env.id,
+                    hello,
+                    conn_id,
+                    outbound_rx,
+                    supersede_rx,
+                    _active_guard: active_guard,
+                });
+            }
+        }
+    }
+}
+
+async fn handle_superseded(
+    conn_id: u64,
+    state: &GatewayState,
+    ws_tx: &mut SplitSink<WebSocket, Message>,
+    send_timeout: Duration,
+) {
+    tracing::info!(conn_id, "別の端末が接続したため既存の接続を切断します");
+    let deny = state.make_deny(None, ErrorCode::Superseded, MSG_SUPERSEDED);
+    send_envelope_and_close(ws_tx, &deny, send_timeout).await;
+}
+
+async fn send_message_with_timeout(
+    ws_tx: &mut SplitSink<WebSocket, Message>,
+    msg: Message,
+    send_timeout: Duration,
+) -> Result<(), ()> {
+    match tokio::time::timeout(send_timeout, ws_tx.send(msg)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) | Err(_) => Err(()),
+    }
+}
+
+async fn send_envelope_with_timeout(
+    ws_tx: &mut SplitSink<WebSocket, Message>,
+    envelope: &Envelope,
+    send_timeout: Duration,
+) -> Result<(), ()> {
+    let json = serde_json::to_string(envelope).map_err(|err| {
+        tracing::error!(error = %err, kind = %envelope.kind, "エンベロープの JSON 化に失敗しました");
+    })?;
+    send_message_with_timeout(ws_tx, Message::Text(json.into()), send_timeout).await
+}
+
+async fn flush_with_timeout(
+    ws_tx: &mut SplitSink<WebSocket, Message>,
+    send_timeout: Duration,
+) -> Result<(), ()> {
+    match tokio::time::timeout(send_timeout, ws_tx.flush()).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) | Err(_) => Err(()),
+    }
+}
+
+async fn send_message_interruptible(
+    ws_tx: &mut SplitSink<WebSocket, Message>,
+    msg: Message,
+    send_timeout: Duration,
+    supersede_rx: &mut oneshot::Receiver<()>,
+) -> SendOutcome {
+    tokio::select! {
+        biased;
+        _ = &mut *supersede_rx => SendOutcome::Superseded,
+        res = send_message_with_timeout(ws_tx, msg, send_timeout) => {
+            if res.is_ok() {
+                SendOutcome::Sent
+            } else {
+                SendOutcome::Failed
+            }
+        }
+    }
+}
+
+async fn send_envelope_interruptible(
+    ws_tx: &mut SplitSink<WebSocket, Message>,
+    envelope: &Envelope,
+    send_timeout: Duration,
+    supersede_rx: &mut oneshot::Receiver<()>,
+) -> SendOutcome {
+    let Ok(json) = serde_json::to_string(envelope) else {
+        tracing::error!(kind = %envelope.kind, "エンベロープの JSON 化に失敗しました");
+        return SendOutcome::Failed;
+    };
+    send_message_interruptible(
+        ws_tx,
+        Message::Text(json.into()),
+        send_timeout,
+        supersede_rx,
+    )
+    .await
+}
+
+async fn flush_interruptible(
+    ws_tx: &mut SplitSink<WebSocket, Message>,
+    send_timeout: Duration,
+    supersede_rx: &mut oneshot::Receiver<()>,
+) -> SendOutcome {
+    tokio::select! {
+        biased;
+        _ = &mut *supersede_rx => SendOutcome::Superseded,
+        res = flush_with_timeout(ws_tx, send_timeout) => {
+            if res.is_ok() {
+                SendOutcome::Sent
+            } else {
+                SendOutcome::Failed
+            }
+        }
+    }
+}
+
+async fn send_envelope_and_close(
+    ws_tx: &mut SplitSink<WebSocket, Message>,
+    envelope: &Envelope,
+    send_timeout: Duration,
+) {
+    if send_envelope_with_timeout(ws_tx, envelope, send_timeout)
+        .await
+        .is_ok()
+    {
+        close_socket(ws_tx, send_timeout).await;
+    }
+}
+
+async fn close_socket(ws_tx: &mut SplitSink<WebSocket, Message>, send_timeout: Duration) {
+    if send_message_with_timeout(ws_tx, Message::Close(None), send_timeout)
+        .await
+        .is_ok()
+    {
+        let _ = tokio::time::timeout(send_timeout, ws_tx.close()).await;
+    }
+}
