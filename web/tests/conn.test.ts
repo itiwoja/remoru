@@ -1,0 +1,907 @@
+import { describe, expect, it } from "vitest";
+import { t, type Key, type Lang } from "../src/i18n";
+import type { Envelope } from "../src/protocol.gen";
+import { createConnStore, type ConnPhase } from "../src/state";
+import {
+  ConnClient,
+  TOKEN_STORAGE_KEY,
+  buildWebSocketUrl,
+  consumeTokenFromHash,
+  isPlainHttp,
+  nextBackoffMs,
+  type HistoryLike,
+  type LocationLike,
+  type Scheduler,
+  type StorageLike,
+  type WebSocketLike,
+} from "../src/conn";
+import { applyHttpFeatureGuard, mountConnectView } from "../src/connect";
+
+class FakeWebSocket implements WebSocketLike {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+
+  readonly url: string;
+  readyState = FakeWebSocket.CONNECTING;
+  sent: string[] = [];
+  closed = false;
+  onopen: ((event: unknown) => void) | null = null;
+  onmessage: ((event: unknown) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  onclose: ((event: unknown) => void) | null = null;
+
+  constructor(url: string) {
+    this.url = url;
+  }
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.readyState = FakeWebSocket.CLOSED;
+    this.onclose?.({});
+  }
+
+  emitOpen(): void {
+    this.readyState = FakeWebSocket.OPEN;
+    this.onopen?.({});
+  }
+
+  emitEnvelope(env: Envelope): void {
+    this.onmessage?.({ data: JSON.stringify(env) });
+  }
+
+  emitClose(): void {
+    if (this.readyState === FakeWebSocket.CLOSED) return;
+    this.readyState = FakeWebSocket.CLOSED;
+    this.onclose?.({});
+  }
+
+  sentEnvelopes(): Envelope[] {
+    return this.sent.map((raw) => JSON.parse(raw) as Envelope);
+  }
+}
+
+class FakeScheduler implements Scheduler {
+  private nextId = 1;
+  private tasks = new Map<number, { fn: () => void; ms: number }>();
+  scheduledDelays: number[] = [];
+
+  setTimeout(fn: () => void, ms: number): number {
+    const id = this.nextId++;
+    this.tasks.set(id, { fn, ms });
+    this.scheduledDelays.push(ms);
+    return id;
+  }
+
+  clearTimeout(id: unknown): void {
+    if (typeof id === "number") {
+      this.tasks.delete(id);
+    }
+  }
+
+  pendingCount(): number {
+    return this.tasks.size;
+  }
+
+  runNext(): boolean {
+    const first = this.tasks.entries().next();
+    if (first.done) return false;
+    const [id, task] = first.value;
+    this.tasks.delete(id);
+    task.fn();
+    return true;
+  }
+}
+
+class MemoryStorage implements StorageLike {
+  private map = new Map<string, string>();
+
+  getItem(key: string): string | null {
+    return this.map.get(key) ?? null;
+  }
+
+  setItem(key: string, value: string): void {
+    this.map.set(key, value);
+  }
+
+  removeItem(key: string): void {
+    this.map.delete(key);
+  }
+}
+
+function makeLocation(overrides: Partial<LocationLike> = {}): LocationLike {
+  return {
+    protocol: "https:",
+    host: "dev.tailnet.ts.net",
+    pathname: "/",
+    search: "",
+    hash: "",
+    ...overrides,
+  };
+}
+
+function makeHistory(location: LocationLike): {
+  history: HistoryLike;
+  calls: Array<{ data: unknown; unused: string; url: string | URL | null | undefined }>;
+} {
+  const calls: Array<{ data: unknown; unused: string; url: string | URL | null | undefined }> = [];
+  const history: HistoryLike = {
+    state: null,
+    replaceState(data, unused, url) {
+      calls.push({ data, unused, url });
+      if (typeof url === "string") {
+        const hashIdx = url.indexOf("#");
+        location.hash = hashIdx >= 0 ? url.slice(hashIdx) : "";
+      }
+    },
+  };
+  return { history, calls };
+}
+
+function welcomeEnvelope(currentSeq = 0, ref = "c-000001"): Envelope {
+  return {
+    v: 1,
+    id: "h-000001",
+    type: "conn.welcome",
+    ref,
+    seq: null,
+    data: {
+      hostVersion: "0.1.0",
+      currentSeq,
+      capabilities: ["pi"],
+      activeRuns: [],
+    },
+    error: null,
+  };
+}
+
+function denyEnvelope(
+  code: "AUTH_FAILED" | "SUPERSEDED" | "PROTOCOL_VERSION_MISMATCH",
+  message = "denied",
+  ref: string | null = null,
+): Envelope {
+  return {
+    v: 1,
+    id: "h-000002",
+    type: "conn.deny",
+    ref,
+    seq: null,
+    data: null,
+    error: {
+      code,
+      message,
+      details: null,
+    },
+  };
+}
+
+function setupClient(options: {
+  location?: LocationLike;
+  localStorage?: MemoryStorage;
+  sessionStorage?: MemoryStorage;
+  activeSessionId?: string | null;
+  lang?: Lang;
+} = {}) {
+  const sockets: FakeWebSocket[] = [];
+  const scheduler = new FakeScheduler();
+  const location = options.location ?? makeLocation();
+  const { history, calls: historyCalls } = makeHistory(location);
+  const localStorage = options.localStorage ?? new MemoryStorage();
+  const sessionStorage = options.sessionStorage ?? new MemoryStorage();
+  const store = createConnStore({
+    isPlainHttp: isPlainHttp(location),
+    lang: options.lang ?? "ja",
+  });
+  const historyReloads: Array<{ sessionId: string | null; reason: string }> = [];
+
+  const client = new ConnClient({
+    store,
+    createWebSocket: (url) => {
+      const ws = new FakeWebSocket(url);
+      sockets.push(ws);
+      return ws;
+    },
+    scheduler,
+    localStorage,
+    sessionStorage,
+    location,
+    history,
+    userAgent: "RemoruTestBrowser/1.0",
+    activeSessionId: options.activeSessionId ?? null,
+    onHistoryReload: (sessionId, reason) => {
+      historyReloads.push({ sessionId, reason });
+    },
+  });
+
+  return {
+    client,
+    store,
+    sockets,
+    scheduler,
+    location,
+    history,
+    historyCalls,
+    localStorage,
+    sessionStorage,
+    historyReloads,
+  };
+}
+
+describe("conn: WebSocket URL・conn.hello", () => {
+  it("HTTPS は wss://、HTTP は ws:// の同一オリジン /remoru に接続する", () => {
+    expect(buildWebSocketUrl(makeLocation({ protocol: "https:", host: "box.ts.net" }))).toBe(
+      "wss://box.ts.net/remoru",
+    );
+    expect(buildWebSocketUrl(makeLocation({ protocol: "http:", host: "192.168.1.10:4649" }))).toBe(
+      "ws://192.168.1.10:4649/remoru",
+    );
+  });
+
+  it("conn.hello が最初のメッセージで、v: 1・clientOs: 'web' を持つ", () => {
+    const { client, sockets } = setupClient();
+    client.connect("tok_secret_123");
+
+    expect(sockets).toHaveLength(1);
+    const ws = sockets[0];
+    // conn.welcome 前は通常 send() を止める
+    expect(client.send("repo.list", {})).toBeNull();
+
+    ws.emitOpen();
+    const sent = ws.sentEnvelopes();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toEqual({
+      v: 1,
+      id: "c-000001",
+      type: "conn.hello",
+      ref: null,
+      seq: null,
+      data: {
+        token: "tok_secret_123",
+        clientVersion: "0.1.0",
+        clientOs: "web",
+        userAgent: "RemoruTestBrowser/1.0",
+      },
+      error: null,
+    });
+  });
+});
+
+describe("conn: 指数バックオフと切断状態", () => {
+  it("指数バックオフが 1 → 2 → 4 → 8 → 16 → 30 → 30 秒になる", () => {
+    expect([0, 1, 2, 3, 4, 5, 6].map((n) => nextBackoffMs(n))).toEqual([
+      1000, 2000, 4000, 8000, 16000, 30000, 30000,
+    ]);
+
+    const { client, store, sockets, scheduler } = setupClient();
+    const phases: ConnPhase[] = [];
+    store.subscribe((s) => phases.push(s.phase));
+
+    client.connect("tok_backoff");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(10));
+    expect(store.getState().phase).toBe("connected");
+
+    // 切断 → 7 回連続で接続失敗させる
+    sockets[0].emitClose();
+    expect(store.getState().phase).toBe("disconnected");
+
+    for (let i = 1; i <= 6; i++) {
+      expect(scheduler.runNext()).toBe(true);
+      // 再接続の待ち時間・試行中も状態は「切断」のまま
+      expect(store.getState().phase).toBe("disconnected");
+      expect(sockets).toHaveLength(i + 1);
+      sockets[i].emitClose();
+      expect(store.getState().phase).toBe("disconnected");
+    }
+
+    expect(scheduler.scheduledDelays).toEqual([
+      1000, 2000, 4000, 8000, 16000, 30000, 30000,
+    ]);
+
+    // 復帰したらバックオフが 1 秒へ戻る
+    expect(scheduler.runNext()).toBe(true);
+    const recovered = sockets[sockets.length - 1];
+    recovered.emitOpen();
+    recovered.emitEnvelope(welcomeEnvelope(12));
+    expect(store.getState().phase).toBe("connected");
+
+    recovered.emitClose();
+    expect(scheduler.scheduledDelays[scheduler.scheduledDelays.length - 1]).toBe(1000);
+  });
+});
+
+describe("conn: SUPERSEDED と AUTH_FAILED", () => {
+  it("conn.deny の SUPERSEDED では自動再接続せず、reconnectHere() を呼んだときだけ接続試行中へ戻る", () => {
+    const { client, store, sockets, scheduler } = setupClient();
+    client.connect("tok_one");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(5));
+    expect(store.getState().phase).toBe("connected");
+
+    sockets[0].emitEnvelope(denyEnvelope("SUPERSEDED", "別の端末が接続したため切断されました"));
+    sockets[0].emitClose();
+
+    expect(store.getState().phase).toBe("superseded");
+    expect(scheduler.pendingCount()).toBe(0);
+    expect(scheduler.scheduledDelays).toEqual([]);
+    expect(sockets).toHaveLength(1);
+
+    // reconnectHere() を呼ぶと「接続試行中」へ戻り、新しい WebSocket を開く
+    expect(client.reconnectHere()).toBe(true);
+    expect(store.getState().phase).toBe("connecting");
+    expect(sockets).toHaveLength(2);
+
+    sockets[1].emitOpen();
+    sockets[1].emitEnvelope(welcomeEnvelope(8, "c-000002"));
+    expect(store.getState().phase).toBe("connected");
+  });
+
+  it("置き換え済みバナーの「この端末で再接続」ボタン押下で接続試行中へ戻る", () => {
+    const root = document.createElement("div");
+    const { client, store, sockets, scheduler } = setupClient();
+    const view = mountConnectView({ root, client, store });
+
+    client.connect("tok_ui_superseded");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(2));
+    sockets[0].emitEnvelope(denyEnvelope("SUPERSEDED"));
+    sockets[0].emitClose();
+
+    const banner = root.querySelector<HTMLElement>('[data-role="disconnect-banner"]')!;
+    const reconnectBtn = root.querySelector<HTMLButtonElement>('[data-role="reconnect-here"]')!;
+    expect(banner.hidden).toBe(false);
+    expect(reconnectBtn.hidden).toBe(false);
+    expect(scheduler.pendingCount()).toBe(0);
+
+    reconnectBtn.click();
+    expect(store.getState().phase).toBe("connecting");
+    expect(banner.hidden).toBe(true);
+    expect(sockets).toHaveLength(2);
+
+    view.dispose();
+  });
+
+  it("conn.deny の AUTH_FAILED では未登録へ戻り自動再接続せず、入力を残したまま再入力を促す", () => {
+    const root = document.createElement("div");
+    const { client, store, sockets, scheduler } = setupClient();
+    const view = mountConnectView({ root, client, store });
+
+    const tokenInput = root.querySelector<HTMLInputElement>('[data-role="token-input"]')!;
+    const form = root.querySelector<HTMLFormElement>('[data-role="connect-form"]')!;
+
+    tokenInput.value = "wrong_token_abc";
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+
+    expect(store.getState().phase).toBe("connecting");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(denyEnvelope("AUTH_FAILED", "認証に失敗しました", "c-000001"));
+    sockets[0].emitClose();
+
+    expect(store.getState().phase).toBe("unregistered");
+    expect(scheduler.pendingCount()).toBe(0);
+    // 入力を残したままエラーを出す
+    expect(tokenInput.value).toBe("wrong_token_abc");
+    const status = root.querySelector<HTMLElement>('[data-role="connect-status"]')!;
+    expect(status.textContent).toBe(t("ja", "conn.invalidToken"));
+
+    view.dispose();
+  });
+});
+
+describe("conn: 再接続時の conn.resync", () => {
+  it("再接続して conn.welcome を受けたら conn.resync を lastSeq 付きで送る", () => {
+    const { client, store, sockets, scheduler } = setupClient();
+    client.connect("tok_resync");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(10));
+
+    // 初回接続では conn.resync を送らない
+    expect(sockets[0].sentEnvelopes().map((e) => e.type)).toEqual(["conn.hello"]);
+    expect(store.getState().lastSeq).toBe(10);
+
+    // ジャーナル付きイベントを受けて lastSeq が進む
+    sockets[0].emitEnvelope({
+      v: 1,
+      id: "h-000009",
+      type: "chat.done",
+      ref: null,
+      seq: 42,
+      data: { sessionId: "s-1", runId: "r-1", status: "completed", error: null, usage: null, truncated: false },
+      error: null,
+    });
+    expect(store.getState().lastSeq).toBe(42);
+
+    // 切断して再接続
+    sockets[0].emitClose();
+    expect(scheduler.runNext()).toBe(true);
+    const ws2 = sockets[1];
+    ws2.emitOpen();
+    ws2.emitEnvelope(welcomeEnvelope(50, "c-000002"));
+
+    const sent2 = ws2.sentEnvelopes();
+    expect(sent2.map((e) => e.type)).toEqual(["conn.hello", "conn.resync"]);
+    expect(sent2[1].data).toEqual({ lastSeq: 42 });
+  });
+
+  it("conn.resync がエラー応答なら lastSeq を進めず、次回再接続で元の lastSeq を送り、成功時だけカーソルを確定する", () => {
+    const { client, store, sockets, scheduler } = setupClient();
+    client.connect("tok_resync_err");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(10));
+
+    // ジャーナル付きイベントを受けて lastSeq が 42 に進む
+    sockets[0].emitEnvelope({
+      v: 1,
+      id: "h-000009",
+      type: "chat.done",
+      ref: null,
+      seq: 42,
+      data: { sessionId: "s-1", runId: "r-1", status: "completed", error: null, usage: null, truncated: false },
+      error: null,
+    });
+    expect(store.getState().lastSeq).toBe(42);
+
+    // 1回目の再接続: welcome.currentSeq = 50 だが conn.resync が INTERNAL で失敗
+    sockets[0].emitClose();
+    expect(scheduler.runNext()).toBe(true);
+    const ws2 = sockets[1];
+    ws2.emitOpen();
+    ws2.emitEnvelope(welcomeEnvelope(50, "c-000002"));
+
+    const resyncReq1 = ws2.sentEnvelopes().find((e) => e.type === "conn.resync");
+    expect(resyncReq1).toBeDefined();
+    expect(resyncReq1!.data).toEqual({ lastSeq: 42 });
+
+    ws2.emitEnvelope({
+      v: 1,
+      id: "h-000010",
+      type: "conn.resync",
+      ref: resyncReq1!.id,
+      seq: null,
+      data: null,
+      error: {
+        code: "INTERNAL",
+        message: "resync failed",
+        details: null,
+      },
+    });
+
+    // 失敗時は welcome.currentSeq (50) へ進めない
+    expect(store.getState().lastSeq).toBe(42);
+
+    // 2回目の再接続: 元の lastSeq (42) が再送対象として送られる
+    ws2.emitClose();
+    expect(scheduler.runNext()).toBe(true);
+    const ws3 = sockets[2];
+    ws3.emitOpen();
+    ws3.emitEnvelope(welcomeEnvelope(60, "c-000004"));
+
+    const resyncReq2 = ws3.sentEnvelopes().find((e) => e.type === "conn.resync");
+    expect(resyncReq2).toBeDefined();
+    expect(resyncReq2!.data).toEqual({ lastSeq: 42 });
+
+    // 成功応答を受けたら welcome.currentSeq (60) までカーソル確定
+    ws3.emitEnvelope({
+      v: 1,
+      id: "h-000011",
+      type: "conn.resync",
+      ref: resyncReq2!.id,
+      seq: null,
+      data: {},
+      error: null,
+    });
+    expect(store.getState().lastSeq).toBe(60);
+
+    // 3回目の再接続では確定済みの 60 が送られる
+    ws3.emitClose();
+    expect(scheduler.runNext()).toBe(true);
+    const ws4 = sockets[3];
+    ws4.emitOpen();
+    ws4.emitEnvelope(welcomeEnvelope(70, "c-000006"));
+
+    const resyncReq3 = ws4.sentEnvelopes().find((e) => e.type === "conn.resync");
+    expect(resyncReq3).toBeDefined();
+    expect(resyncReq3!.data).toEqual({ lastSeq: 60 });
+  });
+});
+
+describe("conn: トークン付きリンク #t=<token>", () => {
+  it("#t=<token> を読んだ直後に history.replaceState で # 以降を消し、URL・履歴にトークンが残らない", () => {
+    const location = makeLocation({
+      pathname: "/app",
+      search: "?x=1",
+      hash: "#t=link_token_999",
+    });
+    const { history, calls } = makeHistory(location);
+
+    const token = consumeTokenFromHash(location, history);
+    expect(token).toBe("link_token_999");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/app?x=1");
+    expect(location.hash).toBe("");
+  });
+
+  it("start() で #t=<token> から自動接続し、初回接続画面を出さない", () => {
+    const root = document.createElement("div");
+    const location = makeLocation({
+      pathname: "/",
+      search: "",
+      hash: "#t=auto_token_777",
+    });
+    const { client, store, sockets, historyCalls, localStorage } = setupClient({ location });
+    const view = mountConnectView({ root, client, store });
+
+    client.start();
+
+    expect(historyCalls).toHaveLength(1);
+    expect(historyCalls[0].url).toBe("/");
+    expect(location.hash).toBe("");
+    expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBe("auto_token_777");
+    expect(store.getState().phase).toBe("connecting");
+    expect(sockets).toHaveLength(1);
+
+    // トークン付きリンクで開いたときは初回接続画面（SCR-002）を出さない
+    const screen = root.querySelector<HTMLElement>('[data-screen="connect"]')!;
+    expect(screen.hidden).toBe(true);
+
+    view.dispose();
+  });
+});
+
+describe("conn: 切断中の送信停止・下書き保持・復帰と hist.load", () => {
+  it("切断中は send() を止め、入力中の下書きを保持し、復帰後も下書きが残ってバナーが消え hist.load が要求される", () => {
+    const root = document.createElement("div");
+    const { client, store, sockets, scheduler, historyReloads } = setupClient({
+      activeSessionId: "sess-42",
+    });
+    const view = mountConnectView({ root, client, store });
+
+    // 下書き入力欄と送信ボタンをバインド
+    const textarea = document.createElement("textarea");
+    const sendBtn = document.createElement("button");
+    root.append(textarea, sendBtn);
+    view.bindComposer({ textarea, sendButton: sendBtn });
+
+    // 接続確立
+    client.connect("tok_draft");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(3));
+    expect(store.getState().phase).toBe("connected");
+    expect(sendBtn.disabled).toBe(false);
+
+    // 下書きを入力
+    textarea.value = "書きかけのメッセージ";
+    textarea.dispatchEvent(new Event("input"));
+    expect(store.getState().draft).toBe("書きかけのメッセージ");
+
+    // 切断
+    sockets[0].emitClose();
+    expect(store.getState().phase).toBe("disconnected");
+
+    const banner = root.querySelector<HTMLElement>('[data-role="disconnect-banner"]')!;
+    expect(banner.hidden).toBe(false);
+    expect(banner.textContent).toContain(t("ja", "conn.disconnected"));
+    expect(sendBtn.disabled).toBe(true);
+
+    // 切断中は send() を止める
+    const beforeCount = sockets[0].sent.length;
+    expect(client.send("chat.send", { sessionId: "sess-42", text: "書きかけのメッセージ" })).toBeNull();
+    expect(sockets[0].sent.length).toBe(beforeCount);
+
+    // 切断中に下書きをさらに書き足せる・消えない
+    textarea.value = "書きかけのメッセージ（続き）";
+    textarea.dispatchEvent(new Event("input"));
+    expect(store.getState().draft).toBe("書きかけのメッセージ（続き）");
+
+    // 再接続・復帰
+    expect(scheduler.runNext()).toBe(true);
+    const ws2 = sockets[1];
+    ws2.emitOpen();
+    ws2.emitEnvelope(welcomeEnvelope(5, "c-000002"));
+
+    // 復帰後：下書きが残り、切断バナーが消え、送信可能になり、hist.load が要求される
+    expect(store.getState().phase).toBe("connected");
+    expect(textarea.value).toBe("書きかけのメッセージ（続き）");
+    expect(store.getState().draft).toBe("書きかけのメッセージ（続き）");
+    expect(banner.hidden).toBe(true);
+    expect(sendBtn.disabled).toBe(false);
+
+    const sent2 = ws2.sentEnvelopes();
+    const histReq = sent2.find((e) => e.type === "hist.load");
+    expect(histReq).toBeDefined();
+    expect(histReq?.data).toEqual({ sessionId: "sess-42" });
+    expect(historyReloads).toEqual([{ sessionId: "sess-42", reason: "reconnected" }]);
+
+    // hist.load の応答までは読み込み中表示が出、応答で消える
+    const reloadingNotice = root.querySelector<HTMLElement>('[data-role="reloading-notice"]')!;
+    expect(reloadingNotice.hidden).toBe(false);
+    expect(reloadingNotice.textContent).toBe(t("ja", "conn.reloading"));
+
+    ws2.emitEnvelope({
+      v: 1,
+      id: "h-000020",
+      type: "hist.load",
+      ref: histReq!.id,
+      seq: null,
+      data: { messages: [], oldestSeq: null, hasMore: false },
+      error: null,
+    });
+    expect(reloadingNotice.hidden).toBe(true);
+
+    view.dispose();
+  });
+
+  it("セッション未選択で再接続したときは hist.load を送らず reloadingHistory も true にしない", () => {
+    const root = document.createElement("div");
+    const { client, store, sockets, scheduler } = setupClient({
+      activeSessionId: null,
+    });
+    const view = mountConnectView({ root, client, store });
+
+    client.connect("tok_no_session");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(3));
+    expect(store.getState().phase).toBe("connected");
+
+    // 切断 → 再接続
+    sockets[0].emitClose();
+    expect(scheduler.runNext()).toBe(true);
+    const ws2 = sockets[1];
+    ws2.emitOpen();
+    ws2.emitEnvelope(welcomeEnvelope(6, "c-000002"));
+
+    expect(store.getState().phase).toBe("connected");
+    expect(ws2.sentEnvelopes().find((e) => e.type === "hist.load")).toBeUndefined();
+    expect(store.getState().reloadingHistory).toBe(false);
+
+    const reloadingNotice = root.querySelector<HTMLElement>('[data-role="reloading-notice"]')!;
+    expect(reloadingNotice.hidden).toBe(true);
+
+    view.dispose();
+  });
+
+  it("disconnect() 後は送信が止まり、状態が切断・履歴読み込み停止になり、自動再接続待ちとは区別した表示になる", () => {
+    const root = document.createElement("div");
+    const { client, store, sockets, scheduler } = setupClient({
+      activeSessionId: "sess-manual",
+    });
+    const view = mountConnectView({ root, client, store });
+
+    const textarea = document.createElement("textarea");
+    const sendBtn = document.createElement("button");
+    root.append(textarea, sendBtn);
+    view.bindComposer({ textarea, sendButton: sendBtn });
+
+    // 初回接続 → 切断 → 再接続直後（reloadingHistory === true の状態を作る）
+    client.connect("tok_manual_disconnect");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(1));
+    sockets[0].emitClose();
+    expect(scheduler.runNext()).toBe(true);
+    const ws2 = sockets[1];
+    ws2.emitOpen();
+    ws2.emitEnvelope(welcomeEnvelope(2, "c-000002"));
+
+    expect(store.getState().phase).toBe("connected");
+    expect(store.getState().reloadingHistory).toBe(true);
+    expect(sendBtn.disabled).toBe(false);
+
+    // 明示切断
+    const sentBefore = ws2.sent.length;
+    client.disconnect();
+
+    expect(store.getState().phase).toBe("disconnected");
+    expect(store.getState().reloadingHistory).toBe(false);
+    expect(scheduler.pendingCount()).toBe(0);
+    expect(client.send("chat.send", { sessionId: "sess-manual", text: "blocked" })).toBeNull();
+    expect(ws2.sent.length).toBe(sentBefore);
+    expect(sendBtn.disabled).toBe(true);
+
+    const reloadingNotice = root.querySelector<HTMLElement>('[data-role="reloading-notice"]')!;
+    expect(reloadingNotice.hidden).toBe(true);
+
+    const statusText = root.querySelector<HTMLElement>('[data-role="conn-status-text"]')!;
+    expect(statusText.textContent).toBe(t("ja", "conn.offline"));
+
+    // 自動再接続待ち（「接続が切れました。再接続しています…」）とは区別した表示になる
+    const banner = root.querySelector<HTMLElement>('[data-role="disconnect-banner"]')!;
+    const bannerText = root.querySelector<HTMLElement>('[data-role="banner-text"]')!;
+    const reconnectBtn = root.querySelector<HTMLButtonElement>('[data-role="reconnect-here"]')!;
+    expect(banner.hidden).toBe(false);
+    expect(bannerText.textContent).toBe(t("ja", "conn.offline"));
+    expect(bannerText.textContent).not.toBe(t("ja", "conn.disconnected"));
+    expect(reconnectBtn.hidden).toBe(false);
+    expect(reconnectBtn.textContent).toBe(t("ja", "conn.connect"));
+
+    // 再接続ボタンを押すと接続試行中へ戻る
+    reconnectBtn.click();
+    expect(store.getState().phase).toBe("connecting");
+    expect(sockets).toHaveLength(3);
+
+    view.dispose();
+  });
+
+  it("view.dispose() は bindComposer() の input リスナーをすべて解除し、破棄後の入力で下書きが変わらない", () => {
+    const root = document.createElement("div");
+    const { client, store } = setupClient();
+    const view = mountConnectView({ root, client, store });
+
+    const textarea1 = document.createElement("textarea");
+    const sendBtn1 = document.createElement("button");
+    const textarea2 = document.createElement("textarea");
+    const sendBtn2 = document.createElement("button");
+    root.append(textarea1, sendBtn1, textarea2, sendBtn2);
+
+    view.bindComposer({ textarea: textarea1, sendButton: sendBtn1 });
+    view.bindComposer({ textarea: textarea2, sendButton: sendBtn2 });
+
+    textarea1.value = "破棄前の下書き";
+    textarea1.dispatchEvent(new Event("input"));
+    expect(store.getState().draft).toBe("破棄前の下書き");
+
+    // 戻り値の解除関数を呼ばずに dispose() する
+    view.dispose();
+
+    textarea1.value = "破棄後の入力1";
+    textarea1.dispatchEvent(new Event("input"));
+    expect(store.getState().draft).toBe("破棄前の下書き");
+
+    textarea2.value = "破棄後の入力2";
+    textarea2.dispatchEvent(new Event("input"));
+    expect(store.getState().draft).toBe("破棄前の下書き");
+  });
+});
+
+describe("conn: トークン保存先（localStorage / sessionStorage）", () => {
+  it("「このブラウザに記憶しない」で sessionStorage、通常は localStorage に保存する", () => {
+    const root = document.createElement("div");
+    const { client, store, localStorage, sessionStorage } = setupClient();
+    const view = mountConnectView({ root, client, store });
+
+    const tokenInput = root.querySelector<HTMLInputElement>('[data-role="token-input"]')!;
+    const rememberCheck = root.querySelector<HTMLInputElement>('[data-role="dont-remember"]')!;
+    const form = root.querySelector<HTMLFormElement>('[data-role="connect-form"]')!;
+
+    // 通常（チェックなし）→ localStorage
+    rememberCheck.checked = false;
+    tokenInput.value = "tok_persist";
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBe("tok_persist");
+    expect(sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
+
+    // 「このブラウザに記憶しない」（チェックあり）→ sessionStorage（localStorage は消す）
+    rememberCheck.checked = true;
+    tokenInput.value = "tok_ephemeral";
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBe("tok_ephemeral");
+    expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
+
+    view.dispose();
+  });
+
+  it("sessionStorage の保存済みトークンで start() したとき localStorage へ漏れない", () => {
+    const localStorage = new MemoryStorage();
+    const sessionStorage = new MemoryStorage();
+    sessionStorage.setItem(TOKEN_STORAGE_KEY, "tok_session_only");
+    const { client, store, sockets } = setupClient({ localStorage, sessionStorage });
+
+    client.start();
+    expect(store.getState().phase).toBe("connecting");
+    expect(store.getState().dontRemember).toBe(true);
+    expect(sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBe("tok_session_only");
+    expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
+    expect(sockets).toHaveLength(1);
+  });
+});
+
+describe("conn: 平文 HTTP の案内とボタン無効化", () => {
+  it("平文 HTTP では conn.httpWarning の案内を出し、通知・コピーのボタンを無効にする", () => {
+    const root = document.createElement("div");
+    const httpLocation = makeLocation({ protocol: "http:", host: "192.168.0.5:4649" });
+    const { client, store } = setupClient({ location: httpLocation });
+
+    const copyBtn = document.createElement("button");
+    copyBtn.dataset.action = "copy";
+    const notifyBtn = document.createElement("button");
+    notifyBtn.dataset.action = "notify";
+    const otherBtn = document.createElement("button");
+    otherBtn.dataset.action = "other";
+    root.append(copyBtn, notifyBtn, otherBtn);
+
+    const view = mountConnectView({ root, client, store });
+    applyHttpFeatureGuard(root, store.getState().isPlainHttp, store.getState().lang);
+
+    const warning = root.querySelector<HTMLElement>('[data-role="http-warning"]')!;
+    expect(warning.hidden).toBe(false);
+    expect(warning.textContent).toBe(t("ja", "conn.httpWarning"));
+    expect(copyBtn.disabled).toBe(true);
+    expect(notifyBtn.disabled).toBe(true);
+    expect(otherBtn.disabled).toBe(false);
+
+    view.dispose();
+  });
+
+  it("HTTPS では conn.httpWarning を出さず、通知・コピーのボタンを有効のままにする", () => {
+    const root = document.createElement("div");
+    const httpsLocation = makeLocation({ protocol: "https:", host: "host.ts.net" });
+    const { client, store } = setupClient({ location: httpsLocation });
+
+    const copyBtn = document.createElement("button");
+    copyBtn.dataset.action = "copy";
+    const notifyBtn = document.createElement("button");
+    notifyBtn.dataset.action = "notify";
+    root.append(copyBtn, notifyBtn);
+
+    const view = mountConnectView({ root, client, store });
+    applyHttpFeatureGuard(root, store.getState().isPlainHttp, store.getState().lang);
+
+    const warning = root.querySelector<HTMLElement>('[data-role="http-warning"]')!;
+    expect(warning.hidden).toBe(true);
+    expect(copyBtn.disabled).toBe(false);
+    expect(notifyBtn.disabled).toBe(false);
+
+    view.dispose();
+  });
+});
+
+describe("conn: i18n（ja / en 切替・直書きなし）", () => {
+  it("ja / en が切り替わり、画面の文言がすべて t() 経由である", () => {
+    const root = document.createElement("div");
+    const httpLocation = makeLocation({ protocol: "http:", host: "192.168.0.5:4649" });
+    const { client, store, sockets } = setupClient({ location: httpLocation, lang: "ja" });
+    const view = mountConnectView({ root, client, store });
+
+    const expectText = (selector: string, key: Key, lang: Lang) => {
+      const el = root.querySelector<HTMLElement>(selector);
+      expect(el, selector).not.toBeNull();
+      expect(el!.textContent).toBe(t(lang, key));
+    };
+
+    // ja の確認
+    expectText('[data-role="connect-title"]', "conn.title", "ja");
+    expectText('[data-role="connect-hint"]', "conn.installHint", "ja");
+    expectText('[data-role="token-label"]', "conn.token", "ja");
+    expectText('[data-role="remember-label"]', "conn.remember", "ja");
+    expectText('[data-role="connect-submit"]', "conn.connect", "ja");
+    expectText('[data-role="http-warning"]', "conn.httpWarning", "ja");
+    expectText('[data-role="conn-status-text"]', "conn.offline", "ja");
+    expectText('[data-lang="ja"]', "settings.languageJa", "ja");
+    expectText('[data-lang="en"]', "settings.languageEn", "ja");
+
+    // en へ切替
+    view.setLang("en");
+    expectText('[data-role="connect-title"]', "conn.title", "en");
+    expectText('[data-role="connect-hint"]', "conn.installHint", "en");
+    expectText('[data-role="token-label"]', "conn.token", "en");
+    expectText('[data-role="remember-label"]', "conn.remember", "en");
+    expectText('[data-role="connect-submit"]', "conn.connect", "en");
+    expectText('[data-role="http-warning"]', "conn.httpWarning", "en");
+    expectText('[data-role="conn-status-text"]', "conn.offline", "en");
+    expectText('[data-lang="ja"]', "settings.languageJa", "en");
+    expectText('[data-lang="en"]', "settings.languageEn", "en");
+
+    // 接続中 → 置き換え済み の文言も en で確認
+    client.connect("tok_i18n");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(1));
+    expectText('[data-role="conn-status-text"]', "conn.connected", "en");
+
+    sockets[0].emitEnvelope(denyEnvelope("SUPERSEDED"));
+    sockets[0].emitClose();
+    expectText('[data-role="banner-text"]', "conn.superseded", "en");
+    expectText('[data-role="reconnect-here"]', "conn.reconnectHere", "en");
+
+    // ja に戻すと即反映
+    view.setLang("ja");
+    expectText('[data-role="banner-text"]', "conn.superseded", "ja");
+    expectText('[data-role="reconnect-here"]', "conn.reconnectHere", "ja");
+
+    view.dispose();
+  });
+});

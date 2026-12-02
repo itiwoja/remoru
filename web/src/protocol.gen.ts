@@ -249,7 +249,7 @@ export type HistLoadResponse = { messages: Array<HistMessage>, oldestSeq: number
  * 履歴のメッセージ1件。`parts` は assistant の chat だけ付き、それ以外は null。
  * `created_at` は ISO 8601 UTC の文字列。
  */
-export type HistMessage = { seq: number, role: HistRole, kind: HistKind, content: string, harness: HarnessKind | null, model: string | null, effort: string | null, status: HistStatus, exitCode: number | null, outputBytes: number | null, outputTruncated: number | null, createdAt: string, parts: Array<Part> | null, };
+export type HistMessage = { seq: number, role: HistRole, kind: HistKind, content: string, harness: HarnessKind | null, model: string | null, effort: string | null, status: HistStatus, exitCode: number | null, outputBytes: number | null, outputTruncated: boolean | null, createdAt: string, parts: Array<Part> | null, };
 
 /**
  * `hist.more` の data。

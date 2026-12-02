@@ -1,0 +1,695 @@
+import type { Lang } from "./i18n";
+import type {
+  ConnHello,
+  ConnResync,
+  ConnWelcome,
+  Envelope,
+  ErrorCode,
+  HistLoad,
+  HostStatus,
+} from "./protocol.gen";
+import type { ConnStore } from "./state";
+
+export const PROTOCOL_VERSION = 1;
+export const CLIENT_VERSION = "0.1.0";
+export const TOKEN_STORAGE_KEY = "remoru.token";
+export const UI_STORAGE_KEY = "remoru.ui";
+export const BACKOFF_INITIAL_MS = 1000;
+export const BACKOFF_MAX_MS = 30_000;
+
+const WS_OPEN = 1;
+
+export interface WebSocketLike {
+  readonly readyState: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  onopen: ((event: unknown) => void) | null;
+  onmessage: ((event: unknown) => void) | null;
+  onerror: ((event: unknown) => void) | null;
+  onclose: ((event: unknown) => void) | null;
+}
+
+export type WebSocketFactory = (url: string) => WebSocketLike;
+
+export interface Scheduler {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(id: unknown): void;
+}
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export interface LocationLike {
+  protocol: string;
+  host: string;
+  pathname: string;
+  search: string;
+  hash: string;
+}
+
+export interface HistoryLike {
+  state?: unknown;
+  replaceState(data: unknown, unused: string, url?: string | URL | null): void;
+}
+
+export type HistoryReloadReason = "reconnected" | "seq_too_old";
+
+export interface ConnClientOptions {
+  store: ConnStore;
+  createWebSocket?: WebSocketFactory;
+  scheduler?: Scheduler;
+  localStorage?: StorageLike;
+  sessionStorage?: StorageLike;
+  location?: LocationLike;
+  history?: HistoryLike;
+  url?: string;
+  clientVersion?: string;
+  userAgent?: string | null;
+  activeSessionId?: string | null;
+  onMessage?: (env: Envelope) => void;
+  onHistoryReload?: (sessionId: string | null, reason: HistoryReloadReason) => void;
+  onSeqTooOld?: () => void;
+}
+
+export interface ConnectOptions {
+  dontRemember?: boolean;
+  auto?: boolean;
+}
+
+export function isPlainHttp(location: Pick<LocationLike, "protocol">): boolean {
+  return location.protocol === "http:";
+}
+
+export function buildWebSocketUrl(location: Pick<LocationLike, "protocol" | "host">): string {
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${scheme}//${location.host}/remoru`;
+}
+
+export function nextBackoffMs(attempt: number): number {
+  const safeAttempt = Math.max(0, Math.floor(attempt));
+  return Math.min(BACKOFF_INITIAL_MS * 2 ** safeAttempt, BACKOFF_MAX_MS);
+}
+
+/**
+ * URL の `#t=<token>` を読み取り、直後に `history.replaceState` で `#` 以降を消す。
+ */
+export function consumeTokenFromHash(location: LocationLike, history: HistoryLike): string | null {
+  const hash = location.hash;
+  if (!hash || !hash.startsWith("#")) return null;
+
+  const raw = hash.slice(1);
+  let token: string | null = null;
+  for (const part of raw.split("&")) {
+    if (part.startsWith("t=")) {
+      const encoded = part.slice(2);
+      try {
+        token = decodeURIComponent(encoded);
+      } catch {
+        token = encoded;
+      }
+      break;
+    }
+  }
+
+  if (!token) return null;
+
+  const cleanUrl = `${location.pathname}${location.search}`;
+  history.replaceState(history.state ?? null, "", cleanUrl);
+  return token;
+}
+
+export function saveToken(
+  token: string,
+  dontRemember: boolean,
+  storages: { localStorage: StorageLike; sessionStorage: StorageLike },
+): void {
+  if (dontRemember) {
+    storages.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    storages.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } else {
+    storages.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    storages.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
+
+export function loadSavedToken(storages: {
+  localStorage: StorageLike;
+  sessionStorage: StorageLike;
+}): { token: string; dontRemember: boolean } | null {
+  const ephemeral = storages.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+  if (ephemeral) {
+    return { token: ephemeral, dontRemember: true };
+  }
+  const persisted = storages.localStorage.getItem(TOKEN_STORAGE_KEY);
+  if (persisted) {
+    return { token: persisted, dontRemember: false };
+  }
+  return null;
+}
+
+export function clearSavedToken(storages: {
+  localStorage: StorageLike;
+  sessionStorage: StorageLike;
+}): void {
+  storages.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  storages.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+}
+
+export function loadSavedLang(storage: StorageLike): Lang | null {
+  const raw = storage.getItem(UI_STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { language?: unknown };
+    if (parsed.language === "ja" || parsed.language === "en") {
+      return parsed.language;
+    }
+  } catch {
+    // 壊れた設定は無視して既定値を使う
+  }
+  return null;
+}
+
+export function saveLang(lang: Lang, storage: StorageLike): void {
+  let current: Record<string, unknown> = {};
+  const raw = storage.getItem(UI_STORAGE_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        current = parsed as Record<string, unknown>;
+      }
+    } catch {
+      current = {};
+    }
+  }
+  current.language = lang;
+  storage.setItem(UI_STORAGE_KEY, JSON.stringify(current));
+}
+
+function defaultScheduler(): Scheduler {
+  return {
+    setTimeout(fn, ms) {
+      return globalThis.setTimeout(fn, ms);
+    },
+    clearTimeout(id) {
+      globalThis.clearTimeout(id as ReturnType<typeof setTimeout>);
+    },
+  };
+}
+
+function defaultWebSocketFactory(): WebSocketFactory {
+  return (url) => new WebSocket(url) as unknown as WebSocketLike;
+}
+
+function extractMessageData(event: unknown): string | null {
+  if (event && typeof event === "object" && "data" in event) {
+    const data = (event as { data: unknown }).data;
+    if (typeof data === "string") return data;
+  }
+  return null;
+}
+
+function isAuthOrFatalDeny(code: ErrorCode): boolean {
+  return (
+    code === "AUTH_FAILED" ||
+    code === "PROTOCOL_VERSION_MISMATCH" ||
+    code === "INVALID_PARAM"
+  );
+}
+
+export class ConnClient {
+  private readonly store: ConnStore;
+  private readonly createWebSocket: WebSocketFactory;
+  private readonly scheduler: Scheduler;
+  private readonly localStorage: StorageLike;
+  private readonly sessionStorage: StorageLike;
+  private readonly location: LocationLike;
+  private readonly history: HistoryLike;
+  private readonly explicitUrl: string | undefined;
+  private readonly clientVersion: string;
+  private readonly userAgent: string | null;
+
+  private readonly messageListeners = new Set<(env: Envelope) => void>();
+  private readonly historyReloadListeners = new Set<
+    (sessionId: string | null, reason: HistoryReloadReason) => void
+  >();
+  private readonly seqTooOldListeners = new Set<() => void>();
+
+  private activeSessionId: string | null;
+  private token: string | null = null;
+  private ws: WebSocketLike | null = null;
+  private socketGen = 0;
+  private msgSeq = 0;
+  private backoffAttempt = 0;
+  private reconnectTimer: unknown = null;
+  private pendingResyncId: string | null = null;
+  private pendingHistLoadId: string | null = null;
+  private deniedOnSocket = false;
+  private manualDisconnect = false;
+
+  constructor(options: ConnClientOptions) {
+    this.store = options.store;
+    this.createWebSocket = options.createWebSocket ?? defaultWebSocketFactory();
+    this.scheduler = options.scheduler ?? defaultScheduler();
+    this.localStorage = options.localStorage ?? globalThis.localStorage;
+    this.sessionStorage = options.sessionStorage ?? globalThis.sessionStorage;
+    this.location = options.location ?? globalThis.location;
+    this.history = options.history ?? globalThis.history;
+    this.explicitUrl = options.url;
+    this.clientVersion = options.clientVersion ?? CLIENT_VERSION;
+    this.userAgent =
+      options.userAgent !== undefined
+        ? options.userAgent
+        : typeof navigator !== "undefined"
+          ? navigator.userAgent
+          : null;
+    this.activeSessionId = options.activeSessionId ?? null;
+
+    if (options.onMessage) {
+      this.messageListeners.add(options.onMessage);
+    }
+    if (options.onHistoryReload) {
+      this.historyReloadListeners.add(options.onHistoryReload);
+    }
+    if (options.onSeqTooOld) {
+      this.seqTooOldListeners.add(options.onSeqTooOld);
+    }
+  }
+
+  /**
+   * 起動時の接続開始。`#t=<token>` または保存済みトークンがあれば自動接続する。
+   */
+  start(): void {
+    const fromHash = consumeTokenFromHash(this.location, this.history);
+    if (fromHash) {
+      this.connect(fromHash, { dontRemember: false, auto: true });
+      return;
+    }
+
+    const saved = loadSavedToken({
+      localStorage: this.localStorage,
+      sessionStorage: this.sessionStorage,
+    });
+    if (saved) {
+      this.connect(saved.token, { dontRemember: saved.dontRemember, auto: true });
+      return;
+    }
+
+    this.store.update({
+      phase: "unregistered",
+      autoConnecting: false,
+      reconnecting: false,
+      lastError: null,
+    });
+  }
+
+  /**
+   * トークンを保存して接続を開始する。
+   */
+  connect(token: string, options: ConnectOptions = {}): boolean {
+    const trimmed = token.trim();
+    if (!trimmed) return false;
+
+    const dontRemember = options.dontRemember ?? this.store.getState().dontRemember;
+    saveToken(trimmed, dontRemember, {
+      localStorage: this.localStorage,
+      sessionStorage: this.sessionStorage,
+    });
+
+    this.token = trimmed;
+    this.manualDisconnect = false;
+    this.cancelReconnectTimer();
+    this.backoffAttempt = 0;
+    this.detachAndCloseSocket();
+
+    this.store.update({
+      phase: "connecting",
+      lastError: null,
+      dontRemember,
+      autoConnecting: options.auto ?? false,
+      reconnecting: false,
+    });
+
+    this.openSocket();
+    return true;
+  }
+
+  /**
+   * `SUPERSEDED`（別端末による追い出し）後に、ユーザー操作で「接続試行中」へ戻す。
+   */
+  reconnectHere(): boolean {
+    if (!this.token) {
+      this.store.update({
+        phase: "unregistered",
+        autoConnecting: false,
+        reconnecting: false,
+      });
+      return false;
+    }
+
+    this.manualDisconnect = false;
+    this.cancelReconnectTimer();
+    this.backoffAttempt = 0;
+    this.detachAndCloseSocket();
+
+    this.store.update({
+      phase: "connecting",
+      lastError: null,
+      autoConnecting: false,
+      reconnecting: false,
+    });
+
+    this.openSocket();
+    return true;
+  }
+
+  /**
+   * 接続中だけメッセージを送信する。切断中・認証前は送信を止めて `null` を返す。
+   */
+  send(type: string, data: unknown): string | null {
+    if (this.store.getState().phase !== "connected") return null;
+    if (!this.ws || this.ws.readyState !== WS_OPEN) return null;
+    return this.sendRaw(type, data);
+  }
+
+  setActiveSession(sessionId: string | null): void {
+    this.activeSessionId = sessionId;
+  }
+
+  markHistoryReloaded(): void {
+    this.pendingHistLoadId = null;
+    if (this.store.getState().reloadingHistory) {
+      this.store.update({ reloadingHistory: false });
+    }
+  }
+
+  onMessage(listener: (env: Envelope) => void): () => void {
+    this.messageListeners.add(listener);
+    return () => {
+      this.messageListeners.delete(listener);
+    };
+  }
+
+  onHistoryReload(
+    listener: (sessionId: string | null, reason: HistoryReloadReason) => void,
+  ): () => void {
+    this.historyReloadListeners.add(listener);
+    return () => {
+      this.historyReloadListeners.delete(listener);
+    };
+  }
+
+  forgetToken(): void {
+    clearSavedToken({
+      localStorage: this.localStorage,
+      sessionStorage: this.sessionStorage,
+    });
+    this.token = null;
+    this.disconnect();
+    this.store.update({
+      phase: "unregistered",
+      autoConnecting: false,
+      reconnecting: false,
+      lastError: null,
+      reloadingHistory: false,
+    });
+  }
+
+  disconnect(): void {
+    this.manualDisconnect = true;
+    this.cancelReconnectTimer();
+    this.pendingResyncId = null;
+    this.pendingHistLoadId = null;
+    this.detachAndCloseSocket();
+    const current = this.store.getState();
+    const nextPhase = current.phase === "unregistered" ? "unregistered" : "disconnected";
+    this.store.update({
+      phase: nextPhase,
+      reconnecting: false,
+      autoConnecting: false,
+      reloadingHistory: false,
+    });
+  }
+
+  dispose(): void {
+    this.disconnect();
+    this.messageListeners.clear();
+    this.historyReloadListeners.clear();
+    this.seqTooOldListeners.clear();
+  }
+
+  private nextId(): string {
+    this.msgSeq += 1;
+    return `c-${String(this.msgSeq).padStart(6, "0")}`;
+  }
+
+  private sendRaw(type: string, data: unknown): string | null {
+    if (!this.ws || this.ws.readyState !== WS_OPEN) return null;
+    const envelope: Envelope = {
+      v: PROTOCOL_VERSION,
+      id: this.nextId(),
+      type,
+      ref: null,
+      seq: null,
+      data,
+      error: null,
+    };
+    this.ws.send(JSON.stringify(envelope));
+    return envelope.id;
+  }
+
+  private openSocket(): void {
+    const url = this.explicitUrl ?? buildWebSocketUrl(this.location);
+    const gen = ++this.socketGen;
+    this.deniedOnSocket = false;
+    this.pendingResyncId = null;
+    this.pendingHistLoadId = null;
+
+    let socket: WebSocketLike;
+    try {
+      socket = this.createWebSocket(url);
+    } catch {
+      this.handleUnexpectedClose(gen);
+      return;
+    }
+
+    this.ws = socket;
+
+    socket.onopen = () => {
+      if (gen !== this.socketGen || !this.token) return;
+      const hello: ConnHello = {
+        token: this.token,
+        clientVersion: this.clientVersion,
+        clientOs: "web",
+        userAgent: this.userAgent,
+      };
+      this.sendRaw("conn.hello", hello);
+    };
+
+    socket.onmessage = (event) => {
+      if (gen !== this.socketGen) return;
+      const raw = extractMessageData(event);
+      if (raw === null) return;
+      let env: Envelope;
+      try {
+        env = JSON.parse(raw) as Envelope;
+      } catch {
+        return;
+      }
+      this.handleEnvelope(env);
+    };
+
+    socket.onerror = () => {
+      // ブラウザ標準の WebSocket では onerror の直後に onclose が呼ばれるため、
+      // 再接続スケジュールは onclose で一元管理する。
+    };
+
+    socket.onclose = () => {
+      if (gen !== this.socketGen) return;
+      this.ws = null;
+      this.handleUnexpectedClose(gen);
+    };
+  }
+
+  private handleEnvelope(env: Envelope): void {
+    if (typeof env.seq === "number" && env.seq > this.store.getState().lastSeq) {
+      this.store.update({ lastSeq: env.seq });
+    }
+
+    if (env.type === "conn.welcome") {
+      this.handleWelcome(env.data as ConnWelcome);
+    } else if (env.type === "conn.deny") {
+      this.handleDeny(env.error?.code ?? "INTERNAL");
+    } else if (env.type === "conn.resync" && env.ref === this.pendingResyncId) {
+      this.handleResyncResponse(env);
+    } else if (env.type === "hist.load" && env.ref === this.pendingHistLoadId) {
+      this.pendingHistLoadId = null;
+      this.store.update({ reloadingHistory: false });
+    } else if (env.type === "host.status" && env.data && typeof env.data === "object") {
+      this.store.update({ hostStatus: env.data as HostStatus });
+    }
+
+    for (const listener of this.messageListeners) {
+      listener(env);
+    }
+  }
+
+  private handleWelcome(welcome: ConnWelcome): void {
+    const prev = this.store.getState();
+    const isReconnect = prev.hasConnectedOnce;
+
+    this.cancelReconnectTimer();
+    this.backoffAttempt = 0;
+
+    if (!isReconnect) {
+      this.store.update({
+        phase: "connected",
+        hasConnectedOnce: true,
+        lastSeq: Math.max(prev.lastSeq, welcome.currentSeq),
+        welcome,
+        lastError: null,
+        autoConnecting: false,
+        reconnecting: false,
+        reloadingHistory: false,
+      });
+      return;
+    }
+
+    const resyncFrom = prev.lastSeq;
+    this.store.update({
+      phase: "connected",
+      welcome,
+      lastError: null,
+      autoConnecting: false,
+      reconnecting: false,
+      reloadingHistory: false,
+    });
+
+    const resyncPayload: ConnResync = { lastSeq: resyncFrom };
+    this.pendingResyncId = this.send("conn.resync", resyncPayload);
+
+    this.requestHistoryReload("reconnected");
+  }
+
+  private handleResyncResponse(env: Envelope): void {
+    this.pendingResyncId = null;
+    if (!env.error) {
+      const welcomeSeq = this.store.getState().welcome?.currentSeq ?? 0;
+      const currentSeq = this.store.getState().lastSeq;
+      if (welcomeSeq > currentSeq) {
+        this.store.update({ lastSeq: welcomeSeq });
+      }
+      return;
+    }
+
+    if (env.error.code === "SEQ_TOO_OLD") {
+      for (const listener of this.seqTooOldListeners) {
+        listener();
+      }
+      if (!this.pendingHistLoadId) {
+        this.requestHistoryReload("seq_too_old");
+      }
+    }
+  }
+
+  private requestHistoryReload(reason: HistoryReloadReason): void {
+    if (this.activeSessionId) {
+      const payload: HistLoad = { sessionId: this.activeSessionId };
+      const reqId = this.send("hist.load", payload);
+      this.pendingHistLoadId = reqId;
+      this.store.update({ reloadingHistory: reqId !== null });
+    } else {
+      this.pendingHistLoadId = null;
+      if (this.store.getState().reloadingHistory) {
+        this.store.update({ reloadingHistory: false });
+      }
+    }
+    for (const listener of this.historyReloadListeners) {
+      listener(this.activeSessionId, reason);
+    }
+  }
+
+  private handleDeny(code: ErrorCode): void {
+    if (code === "SUPERSEDED") {
+      this.deniedOnSocket = true;
+      this.cancelReconnectTimer();
+      this.store.update({
+        phase: "superseded",
+        lastError: "SUPERSEDED",
+        autoConnecting: false,
+        reconnecting: false,
+        reloadingHistory: false,
+      });
+      return;
+    }
+
+    if (isAuthOrFatalDeny(code)) {
+      this.deniedOnSocket = true;
+      this.cancelReconnectTimer();
+      if (code === "AUTH_FAILED") {
+        clearSavedToken({
+          localStorage: this.localStorage,
+          sessionStorage: this.sessionStorage,
+        });
+      }
+      this.store.update({
+        phase: "unregistered",
+        lastError: code,
+        autoConnecting: false,
+        reconnecting: false,
+        reloadingHistory: false,
+      });
+    }
+  }
+
+  private handleUnexpectedClose(gen: number): void {
+    if (gen !== this.socketGen) return;
+    if (this.manualDisconnect || this.deniedOnSocket) return;
+    if (!this.token) return;
+
+    this.store.update({
+      phase: "disconnected",
+      reconnecting: true,
+      autoConnecting: false,
+      reloadingHistory: false,
+    });
+
+    const delay = nextBackoffMs(this.backoffAttempt);
+    this.backoffAttempt += 1;
+
+    this.cancelReconnectTimer();
+    this.reconnectTimer = this.scheduler.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.manualDisconnect || !this.token) return;
+      // 再接続の待ち時間・試行中も状態は「切断」のまま維持する（docs/design/02_ui.md）
+      this.openSocket();
+    }, delay);
+  }
+
+  private detachAndCloseSocket(): void {
+    this.socketGen += 1;
+    const current = this.ws;
+    this.ws = null;
+    if (current) {
+      current.onopen = null;
+      current.onmessage = null;
+      current.onerror = null;
+      current.onclose = null;
+      try {
+        current.close();
+      } catch {
+        // 既に閉じている場合は無視
+      }
+    }
+  }
+
+  private cancelReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      this.scheduler.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+}
