@@ -23,6 +23,9 @@ jobs:
       - name: Web のビルド
         working-directory: web
         run: npm ci && npm run build
+      - name: Web のテスト
+        working-directory: web
+        run: npm test
       - name: fmt
         run: cargo fmt --all --check
       - name: clippy
