@@ -23,12 +23,16 @@ use crate::store::handle::StoreHandle;
 use super::config::{DEFAULT_PORT, GatewayConfig, WS_PATH, parse_port_env, resolve_data_dir};
 use super::error::GatewayError;
 use super::origin::{OriginCheck, check_origin};
-use super::token::{PairingToken, load_or_create_token, load_token, token_path};
+use super::token::{
+    PairingToken, TokenFileSource, load_or_create_token, load_token, replace_token, revoke_token,
+    token_path,
+};
 #[cfg(unix)]
 use super::token::{
     current_uid, load_or_create_token_for_uid, load_token_for_uid, open_and_verify_dir_for_uid,
     verify_and_read_token_file_for_uid, verify_and_read_token_file_in_dir,
 };
+use super::web::TestAssets;
 use super::*;
 
 struct TestHostInfo {
@@ -80,7 +84,7 @@ impl TestServer {
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let router = router(state.clone());
+        let router = router(state.clone(), Arc::new(TestAssets));
         let handle = tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
         });
@@ -226,6 +230,85 @@ fn token_verify_and_redacted_debug() {
     let debug_str = format!("{token:?}");
     assert!(!debug_str.contains(token.as_str()));
     assert!(debug_str.contains("redacted"));
+}
+
+#[test]
+fn replace_token_swaps_value_atomically() {
+    let dir = TempDir::new().unwrap();
+    let data_dir = dir.path().join("remoru-data");
+
+    let first = load_or_create_token(&data_dir).unwrap();
+    let second = PairingToken::generate().unwrap();
+    replace_token(&data_dir, &second).unwrap();
+
+    let loaded = load_token(&data_dir).unwrap();
+    assert!(loaded.verify(second.as_str()));
+    assert!(!loaded.verify(first.as_str()));
+
+    // 置き換え後も権限は 0600 のまま
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(token_path(&data_dir))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+#[test]
+fn revoke_token_empties_file_and_recovers_with_reissue() {
+    let dir = TempDir::new().unwrap();
+    let data_dir = dir.path().join("remoru-data");
+    let initial = load_or_create_token(&data_dir).unwrap();
+
+    revoke_token(&data_dir).unwrap();
+
+    // ファイルは空（0 バイト）
+    assert_eq!(std::fs::read(token_path(&data_dir)).unwrap().len(), 0);
+    // 読み込みは InvalidTokenFile エラー（serve の起動も同じ理由で止まる）
+    assert!(matches!(
+        load_token(&data_dir),
+        Err(GatewayError::InvalidTokenFile { .. })
+    ));
+    // load_or_create は失効済みを勝手に再生しない
+    assert!(matches!(
+        load_or_create_token(&data_dir),
+        Err(GatewayError::InvalidTokenFile { .. })
+    ));
+
+    // --reissue で復帰し、旧トークンはもう通らない
+    let reissued = PairingToken::generate().unwrap();
+    replace_token(&data_dir, &reissued).unwrap();
+    let loaded = load_token(&data_dir).unwrap();
+    assert!(loaded.verify(reissued.as_str()));
+    assert!(!loaded.verify(initial.as_str()));
+}
+
+#[test]
+fn token_file_source_rereads_file_on_each_verify() {
+    let dir = TempDir::new().unwrap();
+    let data_dir = dir.path().join("remoru-data");
+    let first = load_or_create_token(&data_dir).unwrap();
+
+    let source = TokenFileSource::new(&data_dir);
+    assert!(source.verify(first.as_str()));
+    assert!(!source.verify("wrong-token"));
+
+    // 再発行すると、同じ source が次の照合から新しい値を使う
+    let second = PairingToken::generate().unwrap();
+    replace_token(&data_dir, &second).unwrap();
+    assert!(!source.verify(first.as_str()));
+    assert!(source.verify(second.as_str()));
+
+    // 失効すると正しい候補でも全拒否、再発行で復帰する
+    revoke_token(&data_dir).unwrap();
+    assert!(!source.verify(second.as_str()));
+    let third = PairingToken::generate().unwrap();
+    replace_token(&data_dir, &third).unwrap();
+    assert!(source.verify(third.as_str()));
 }
 
 #[test]
@@ -389,6 +472,79 @@ async fn ws_rejects_wrong_token_with_auth_failed() {
 
     assert_ws_closed(&mut ws).await;
     assert_eq!(srv.state.connected_clients(), 0);
+}
+
+#[tokio::test]
+async fn ws_token_file_source_picks_up_reissue_and_revoke_immediately() {
+    // serve 本番と同じく TokenFileSource で認証させ、稼働中の再発行・失効が即座に効くことを確かめる
+    let dir = TempDir::new().unwrap();
+    let data_dir = dir.path().to_path_buf();
+    let db_path = dir.path().join("remoru.redb");
+    let store = StoreHandle::open(&db_path).await.unwrap();
+    let first = load_or_create_token(&data_dir).unwrap();
+
+    let (state, _inbound_rx) = GatewayState::with_token_source(
+        store,
+        std::sync::Arc::new(TokenFileSource::new(&data_dir)),
+        GatewayConfig::default(),
+        Arc::new(DefaultHostInfo),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = router(state.clone(), Arc::new(TestAssets));
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    let url = format!("ws://{addr}{WS_PATH}");
+
+    // 最初のトークンで入れる
+    let mut ws = connect_ws(&url, None).await.unwrap();
+    send_client_envelope(
+        &mut ws,
+        &hello_envelope("c-1", PROTOCOL_VERSION, first.as_str()),
+    )
+    .await;
+    assert_eq!(recv_client_envelope(&mut ws).await.kind, "conn.welcome");
+    drop(ws);
+
+    // 再発行 → 旧トークンは拒否、新トークンは通る
+    let second = PairingToken::generate().unwrap();
+    replace_token(&data_dir, &second).unwrap();
+
+    let mut old_ws = connect_ws(&url, None).await.unwrap();
+    send_client_envelope(
+        &mut old_ws,
+        &hello_envelope("c-2", PROTOCOL_VERSION, first.as_str()),
+    )
+    .await;
+    let deny = recv_client_envelope(&mut old_ws).await;
+    assert_eq!(deny.kind, "conn.deny");
+    assert_eq!(deny.error.as_ref().unwrap().code, ErrorCode::AuthFailed);
+    assert_ws_closed(&mut old_ws).await;
+
+    let mut new_ws = connect_ws(&url, None).await.unwrap();
+    send_client_envelope(
+        &mut new_ws,
+        &hello_envelope("c-3", PROTOCOL_VERSION, second.as_str()),
+    )
+    .await;
+    assert_eq!(recv_client_envelope(&mut new_ws).await.kind, "conn.welcome");
+    drop(new_ws);
+
+    // 失効 → 正しいトークンでも全拒否
+    revoke_token(&data_dir).unwrap();
+    let mut denied = connect_ws(&url, None).await.unwrap();
+    send_client_envelope(
+        &mut denied,
+        &hello_envelope("c-4", PROTOCOL_VERSION, second.as_str()),
+    )
+    .await;
+    let deny = recv_client_envelope(&mut denied).await;
+    assert_eq!(deny.kind, "conn.deny");
+    assert_eq!(deny.error.as_ref().unwrap().code, ErrorCode::AuthFailed);
+    assert_ws_closed(&mut denied).await;
+
+    server.abort();
 }
 
 #[tokio::test]

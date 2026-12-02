@@ -1,4 +1,5 @@
 design-backup-*.tar.gz
 /target/
 web/node_modules/
-web/dist/
+web/dist/*
+!web/dist/.gitkeep

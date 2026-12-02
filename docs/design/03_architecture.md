@@ -142,6 +142,10 @@ file_pane_width = 400
 | `remoru host export` | スレッドごとに人が読める形で出す |
 | `remoru host verify` | DB の整合性（参照切れ・チャンク数・壊れた JSON）を調べる |
 
+- トークンの認証は `conn.hello` ごとにトークンファイルを読み直す（書き込みは一時ファイル＋`rename`）。`serve` の稼働中でも `--reissue` / `--revoke` が即座に効く
+- `--revoke` はトークンファイルを空にして `conn.hello` を全拒否する。復帰は `--reissue`（ファイルが無ければ勝手に生成し直すので、失効に削除は使わない）
+- `token --link` は `tailscale status --json` の自分の DNS 名から `https://<マシン名>.<tailnet>.ts.net/#t=<token>` を出す。tailscale が使えない環境では `http://127.0.0.1:<port>/#t=<token>` に戻す
+
 ## 導入
 
 ### `install` がすること
