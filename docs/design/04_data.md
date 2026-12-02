@@ -24,6 +24,7 @@ DB に置かないもの：
 | キー | 値 |
 |---|---|
 | `meta/schema_version` | スキーマの版（u32） |
+| `meta/journal_seq` | ジャーナルに最後に振った `seq`（u64）。ジャーナルを掃除して空になっても番号を戻さないために持つ。`journal/{seq}` の追加と同じトランザクションで更新する |
 | `repo/{repo_id}` | `name`・`remote_url`・`path`（メインワークツリー）・`default_harness`（`pi` / `opencode` / `claude-code`。既定は `pi`）・`clone_state`（`cloning` / `ready` / `failed`）・`created_at` |
 | `wt/{repo_id}/{branch}` | `path`・`session_id`・`created_at`。キーが一意なので、同じブランチのワークツリーは2つ作れない |
 | `sess/{repo_id}/{session_id}` | `branch`・`worktree_path`・`last_seq`・`created_at`・`last_activity_at`（スレッド一覧の並び順）・`harness_sessions`（ハーネスごとの会話 ID。`{ "pi": "…", "claude-code": "…" }`。続きから再開するのに使う） |
@@ -43,7 +44,7 @@ DB に置かないもの：
 | `content` | user の chat なら発言、shell ならコマンド（`!` は除く）。assistant の chat では空で、中身は `part` に持つ |
 | `harness`・`model`・`effort` | chat のとき。effort はハーネスが対応しなければ null |
 | `status` | `running` / `complete` / `interrupted` / `failed`。実行を始めたら `running` で作り、終わったら書き換える |
-| `exit_code`・`output_bytes`・`output_truncated` | shell のとき |
+| `exit_code`・`output_bytes`・`output_truncated` | shell のとき。`output_bytes` は古いチャンクを消した後も減らさない累計で、消したら `output_truncated` を true にする |
 | `created_at` | 作った時刻 |
 
 - スレッドの初期表示は `msg/{session_id}/` を後ろから 500 件読む。遡るときは読んだ中で最小の seq より前を読む
@@ -57,7 +58,7 @@ AI の応答を、届いた順に追記で持つ。大きな JSON を書き直�
 | `kind` | フィールド | 画面 |
 |---|---|---|
 | `text` | `text` | 本文。続けて届いた分は 500ms ごとに1パートへまとめて書く |
-| `tool` | `toolId`・`name`・`summary`・`state`（`running` / `done` / `failed`） | 作業の行。`state` が変わったら同じパートを書き換える |
+| `tool` | `toolId`・`name`・`summary`・`state`（`running` / `done` / `failed`。欠けていたら `done` として読む） | 作業の行。`state` が変わったら同じパートを書き換える |
 | `file_edit` | `path`・`added`・`removed` | 編集したファイルのカード |
 
 ## 削除
@@ -65,7 +66,7 @@ AI の応答を、届いた順に追記で持つ。大きな JSON を書き直�
 - リポジトリ：`repo/{id}`、`wt/{repo_id}/*`、`sess/{repo_id}/*` と、そのセッションの `msg/*`・`part/*`・`shout/*` を消す。ファイルの削除は git 側で行う
 - ワークツリー：その `wt`・`sess` と、そのセッションの `msg/*`・`part/*`・`shout/*` を消す
 - シェル出力：10MB を超えた古いチャンク
-- ジャーナル：作られてから 7 日を過ぎたもの
+- ジャーナル：作られてから 7 日を過ぎたもの。古い `seq` から順に消し、7 日以内のものに当たったら止める（途中に欠番を作らない。時計が戻って時刻の順が逆になったものは、前が消えるまで残る）
 
 ## 版の移行
 
