@@ -10,7 +10,9 @@ use axum::http::{HeaderMap, HeaderValue};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures_util::{SinkExt, StreamExt};
-use remoru_protocol::conn::{ActiveRun, ClientOs, ConnHello, ConnWelcome, HostStatus, RunKind};
+use remoru_protocol::conn::{
+    ActiveRun, ClientOs, ConnHello, ConnResync, ConnWelcome, HostStatus, RunKind,
+};
 use remoru_protocol::{Envelope, ErrorCode, HarnessKind, PROTOCOL_VERSION};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
@@ -1902,4 +1904,358 @@ fn token_fd_based_rejects_symlinks_without_modifying_target_and_resists_dir_swap
         std::fs::metadata(&victim2).unwrap().permissions().mode() & 0o7777,
         0o644
     );
+}
+
+// -------------------------------------------------------------------------
+// conn.resync・再送の重複抑止・chunk の貯め（#5）
+// -------------------------------------------------------------------------
+
+/// hello → welcome → 初期 host.status まで済ませたクライアントを返す。
+async fn connect_authenticated(srv: &TestServer, hello_id: &str) -> WsClient {
+    let mut ws = connect_ws(&srv.ws_url(), None).await.unwrap();
+    send_client_envelope(
+        &mut ws,
+        &hello_envelope(hello_id, PROTOCOL_VERSION, srv.token.as_str()),
+    )
+    .await;
+    let welcome = recv_client_envelope(&mut ws).await;
+    assert_eq!(welcome.kind, "conn.welcome");
+    let status = recv_client_envelope(&mut ws).await;
+    assert_eq!(status.kind, "host.status");
+    ws
+}
+
+fn resync_envelope(id: &str, last_seq: u64) -> Envelope {
+    let data = serde_json::to_value(ConnResync { last_seq }).unwrap();
+    Envelope {
+        v: PROTOCOL_VERSION,
+        id: id.to_string(),
+        kind: "conn.resync".to_string(),
+        r#ref: None,
+        seq: None,
+        data,
+        error: None,
+    }
+}
+
+fn shell_chunk_envelope(run_id: &str, body: &str) -> Envelope {
+    let data = serde_json::json!({ "sessionId": "s-1", "runId": run_id, "data": body });
+    Envelope {
+        v: PROTOCOL_VERSION,
+        id: "h-000001".to_string(),
+        kind: "shell.chunk".to_string(),
+        r#ref: None,
+        seq: None,
+        data,
+        error: None,
+    }
+}
+
+/// しばらく待ってもこれ以上メッセージが届かないことを確かめる。
+async fn expect_no_more_messages(ws: &mut WsClient) {
+    let incoming = tokio::time::timeout(Duration::from_millis(400), async {
+        loop {
+            match ws.next().await {
+                None | Some(Err(_)) | Some(Ok(ClientMessage::Close(_))) => return,
+                Some(Ok(ClientMessage::Ping(_) | ClientMessage::Pong(_))) => continue,
+                Some(Ok(other)) => {
+                    panic!("これ以上メッセージが無いはずでしたが届きました: {other:?}")
+                }
+            }
+        }
+    })
+    .await;
+    assert!(
+        incoming.is_err(),
+        "これ以上メッセージが無いはずでしたが届きました"
+    );
+}
+
+#[tokio::test]
+async fn ws_resync_replays_missed_events_then_completion() {
+    let srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+
+    // 切断中に ★ イベントが 3 件起きたことにする
+    let now = now_epoch_ms();
+    for i in 1..=3u64 {
+        srv.store
+            .append_journal(
+                "repo.changed".to_string(),
+                serde_json::json!({ "change": i }),
+                now,
+            )
+            .await
+            .unwrap();
+    }
+
+    let mut ws = connect_authenticated(&srv, "c-000100").await;
+    send_client_envelope(&mut ws, &resync_envelope("c-000101", 0)).await;
+
+    // 元の type・seq・data のまま昇順に届く
+    for i in 1..=3u64 {
+        let env = recv_client_envelope(&mut ws).await;
+        assert_eq!(env.kind, "repo.changed");
+        assert_eq!(env.seq, Some(i));
+        assert_eq!(env.data, serde_json::json!({ "change": i }));
+        assert!(env.r#ref.is_none());
+    }
+
+    // 最後に完了の応答
+    let done = recv_client_envelope(&mut ws).await;
+    assert_eq!(done.kind, "conn.resync");
+    assert_eq!(done.r#ref.as_deref(), Some("c-000101"));
+    assert!(done.error.is_none());
+    assert!(done.seq.is_none());
+
+    // もう一度最新の lastSeq で送ると、再送は無く完了の応答だけ
+    send_client_envelope(&mut ws, &resync_envelope("c-000102", 3)).await;
+    let done2 = recv_client_envelope(&mut ws).await;
+    assert_eq!(done2.kind, "conn.resync");
+    assert_eq!(done2.r#ref.as_deref(), Some("c-000102"));
+    expect_no_more_messages(&mut ws).await;
+}
+
+#[tokio::test]
+async fn ws_resync_replays_missed_events_and_active_run_chunks_in_order() {
+    let srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+
+    // 切断中に：★ イベント → 実行中 r-1 の chunk 3 件 → 別の ★ イベント、の順で起きる
+    srv.state
+        .journal_event("repo.changed", serde_json::json!({ "change": 1 }))
+        .await
+        .unwrap();
+    for i in 1..=3 {
+        let delivered = srv
+            .state
+            .send_chunk("r-1", shell_chunk_envelope("r-1", &format!("chunk-{i}")))
+            .await;
+        assert!(
+            !delivered,
+            "クライアント未接続なので chunk は貯めにだけ入るはず"
+        );
+    }
+    srv.state
+        .journal_event("file.changed", serde_json::json!({ "path": "src/main.rs" }))
+        .await
+        .unwrap();
+
+    // 再接続して lastSeq=0 で再同期
+    let mut ws = connect_authenticated(&srv, "c-000110").await;
+    send_client_envelope(&mut ws, &resync_envelope("c-000111", 0)).await;
+
+    let event1 = recv_client_envelope(&mut ws).await;
+    assert_eq!(event1.kind, "repo.changed");
+    assert_eq!(event1.seq, Some(1));
+    let event2 = recv_client_envelope(&mut ws).await;
+    assert_eq!(event2.kind, "file.changed");
+    assert_eq!(event2.seq, Some(2));
+
+    // 完了の応答のあとに、実行中 chunk の続きがまとめて届く
+    let done = recv_client_envelope(&mut ws).await;
+    assert_eq!(done.kind, "conn.resync");
+    assert_eq!(done.r#ref.as_deref(), Some("c-000111"));
+    for i in 1..=3 {
+        let chunk = recv_client_envelope(&mut ws).await;
+        assert_eq!(chunk.kind, "shell.chunk");
+        assert_eq!(chunk.data["runId"], serde_json::json!("r-1"));
+        assert_eq!(chunk.data["data"], serde_json::json!(format!("chunk-{i}")));
+    }
+    expect_no_more_messages(&mut ws).await;
+}
+
+#[tokio::test]
+async fn ws_resync_returns_seq_too_old_for_expired_or_future_last_seq() {
+    let srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+
+    // 保持期間（7 日）より前のイベント 2 件。再同期時の掃除で消える
+    let now = now_epoch_ms();
+    let expired = now - 8 * 24 * 60 * 60 * 1000;
+    for _ in 0..2 {
+        srv.store
+            .append_journal("repo.changed".to_string(), serde_json::json!({}), expired)
+            .await
+            .unwrap();
+    }
+
+    let mut ws = connect_authenticated(&srv, "c-000200").await;
+
+    // 起点がジャーナルより古ければ SEQ_TOO_OLD
+    send_client_envelope(&mut ws, &resync_envelope("c-000201", 0)).await;
+    let err = recv_client_envelope(&mut ws).await;
+    assert_eq!(err.kind, "conn.resync");
+    assert_eq!(err.r#ref.as_deref(), Some("c-000201"));
+    assert_eq!(err.error.expect("エラーのはず").code, ErrorCode::SeqTooOld);
+
+    // 未来の lastSeq も SEQ_TOO_OLD
+    send_client_envelope(&mut ws, &resync_envelope("c-000202", 99)).await;
+    let err2 = recv_client_envelope(&mut ws).await;
+    assert_eq!(err2.kind, "conn.resync");
+    assert_eq!(err2.r#ref.as_deref(), Some("c-000202"));
+    assert_eq!(err2.error.expect("エラーのはず").code, ErrorCode::SeqTooOld);
+}
+
+#[tokio::test]
+async fn ws_resync_with_invalid_data_returns_invalid_param() {
+    let srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+    let mut ws = connect_authenticated(&srv, "c-000300").await;
+
+    let invalid = Envelope {
+        v: PROTOCOL_VERSION,
+        id: "c-000301".to_string(),
+        kind: "conn.resync".to_string(),
+        r#ref: None,
+        seq: None,
+        data: serde_json::json!({}),
+        error: None,
+    };
+    send_client_envelope(&mut ws, &invalid).await;
+
+    let err = recv_client_envelope(&mut ws).await;
+    assert_eq!(err.kind, "conn.resync");
+    assert_eq!(err.r#ref.as_deref(), Some("c-000301"));
+    assert_eq!(
+        err.error.expect("エラーのはず").code,
+        ErrorCode::InvalidParam
+    );
+    expect_no_more_messages(&mut ws).await;
+}
+
+#[tokio::test]
+async fn ws_resync_never_duplicates_live_delivered_events() {
+    let srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+    let mut ws = connect_authenticated(&srv, "c-000400").await;
+
+    // クライアントが conn.resync を送った直後に ★ イベントがライブで発生した状況。
+    // 再送とライブ送信のどちらが先に処理されても、クライアントには 1 回だけ届くはず
+    send_client_envelope(&mut ws, &resync_envelope("c-000401", 0)).await;
+    srv.state
+        .journal_event("repo.changed", serde_json::json!({ "change": 1 }))
+        .await
+        .unwrap();
+
+    // 順序はどちらでも良い：再送が先なら再送で、ライブ送信が先ならライブで届き、
+    // もう片方は重複として捨てられる
+    let mut event_count = 0usize;
+    let mut done_count = 0usize;
+    for _ in 0..8 {
+        if event_count >= 1 && done_count >= 1 {
+            break;
+        }
+        let env = recv_client_envelope(&mut ws).await;
+        match env.kind.as_str() {
+            "repo.changed" => {
+                assert_eq!(env.seq, Some(1));
+                event_count += 1;
+            }
+            "conn.resync" => {
+                assert_eq!(env.r#ref.as_deref(), Some("c-000401"));
+                assert!(env.error.is_none());
+                done_count += 1;
+            }
+            other => panic!("想定外のメッセージが届きました: {other}"),
+        }
+    }
+    assert_eq!(event_count, 1, "★イベントは 1 回だけ届くはず");
+    assert_eq!(done_count, 1, "完了の応答は 1 回だけ届くはず");
+    expect_no_more_messages(&mut ws).await;
+}
+
+#[tokio::test]
+async fn ws_run_end_discards_chunk_buffer_and_resync_skips_finished_runs() {
+    let srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+    let mut ws = connect_authenticated(&srv, "c-000500").await;
+
+    // 実行 r-1 の chunk 2 件をライブで送り、chat.done で締める
+    for i in 1..=2 {
+        let delivered = srv
+            .state
+            .send_chunk("r-1", shell_chunk_envelope("r-1", &format!("chunk-{i}")))
+            .await;
+        assert!(
+            delivered,
+            "クライアント接続中なので chunk はライブで送られるはず"
+        );
+    }
+    srv.state
+        .journal_event(
+            "chat.done",
+            serde_json::json!({
+                "sessionId": "s-1", "runId": "r-1", "status": "completed",
+                "error": null, "usage": null, "truncated": false
+            }),
+        )
+        .await
+        .unwrap();
+    srv.state.finish_run("r-1");
+
+    // chunk 2 件 → chat.done の順に届く
+    for i in 1..=2 {
+        let chunk = recv_client_envelope(&mut ws).await;
+        assert_eq!(chunk.kind, "shell.chunk");
+        assert_eq!(chunk.data["data"], serde_json::json!(format!("chunk-{i}")));
+    }
+    let done_env = recv_client_envelope(&mut ws).await;
+    assert_eq!(done_env.kind, "chat.done");
+    assert_eq!(done_env.seq, Some(1));
+
+    // 再同期しても、すでに受け取った chat.done は再送されず、
+    // 終わった run の chunk も送られず、完了の応答だけが届く
+    send_client_envelope(&mut ws, &resync_envelope("c-000501", 0)).await;
+    let resync_done = recv_client_envelope(&mut ws).await;
+    assert_eq!(resync_done.kind, "conn.resync");
+    assert_eq!(resync_done.r#ref.as_deref(), Some("c-000501"));
+    expect_no_more_messages(&mut ws).await;
+}
+
+#[tokio::test]
+async fn chunk_buffer_cap_keeps_last_10mb_and_marks_truncated() {
+    let srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+
+    // 接続なしのまま 0.5MB の chunk を 24 件（合計 12MB 超）貯める
+    let body = "x".repeat(512 * 1024);
+    for i in 0..24 {
+        srv.state
+            .send_chunk("r-1", shell_chunk_envelope("r-1", &format!("{i}:{body}")))
+            .await;
+    }
+    // 上限を超えたので古い分が捨てられている
+    assert!(srv.state.run_chunks_truncated("r-1"));
+
+    let buffers = srv.state.snapshot_chunk_buffers();
+    let entries = buffers.get("r-1").expect("実行 r-1 の貯めがあるはず");
+
+    // 末尾 10MB 分だけが残る：件数は減り、通し番号は昇順のまま
+    assert!(
+        entries.len() < 24,
+        "上限を超えたので古い分が捨てられているはず"
+    );
+    assert!(entries.len() > 12, "末尾 10MB 分は残っているはず");
+    let total: usize = entries.iter().map(|e| e.bytes).sum();
+    assert!(total <= 10 * 1024 * 1024);
+
+    // 残った先頭は捨てた分の直後で、末尾は最新の chunk のまま
+    let first = entries.first().unwrap().envelope.data["data"]
+        .as_str()
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    let last = entries.last().unwrap().envelope.data["data"]
+        .as_str()
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    assert_eq!(first, 24 - entries.len());
+    assert_eq!(last, 23);
+
+    // 1 件だけの run では truncated にならない
+    srv.state
+        .send_chunk("r-2", shell_chunk_envelope("r-2", "small"))
+        .await;
+    assert!(!srv.state.run_chunks_truncated("r-2"));
 }

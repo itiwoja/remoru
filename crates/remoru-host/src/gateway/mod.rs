@@ -17,10 +17,11 @@ mod tests;
 #[cfg(test)]
 mod web_tests;
 
+use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use axum::Router;
@@ -34,7 +35,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tower_http::compression::CompressionLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 
+use crate::store::error::StoreError;
 use crate::store::handle::StoreHandle;
+use crate::store::model::JournalEntry;
 
 use config::{GatewayConfig, WS_PATH};
 use error::Result;
@@ -78,10 +81,50 @@ pub(super) enum InboundTrySend {
     Closed,
 }
 
+/// `chat.chunk` / `shell.chunk` の貯め 1 件ぶん（再同期の後に続きとして送る）。
+#[derive(Debug, Clone)]
+pub(super) struct ChunkBufferEntry {
+    /// 実行内での通し番号。再送とライブ送信の重複抑止に使う
+    index: u64,
+    envelope: Envelope,
+    /// `envelope` を JSON 化したときのバイト数（貯めの上限の勘定用）
+    bytes: usize,
+}
+
+/// 実行（`runId`）ごとの `chat.chunk` / `shell.chunk` の貯め。
+#[derive(Debug, Default)]
+struct RunChunkBuffer {
+    entries: VecDeque<ChunkBufferEntry>,
+    next_index: u64,
+    total_bytes: usize,
+    /// 上限を超えて古い分を捨てたことがあるか（`chat.done` / `shell.exit` の `truncated`）
+    truncated: bool,
+}
+
+/// chunk の貯めの上限（10MB）。超えたら古い分から捨てて末尾を残す。
+const CHUNK_BUFFER_MAX_BYTES: usize = 10 * 1024 * 1024;
+
+/// 送信チャネル（`outbound_tx`）に流すメッセージ。
+#[derive(Debug)]
+pub(super) enum OutboundMessage {
+    /// 通常のエンベロープ（★ イベントは `seq` 付き）。
+    Envelope(Envelope),
+    /// `chat.chunk` / `shell.chunk`（貯めへの記録済み）。
+    Chunk(ChunkDelivery),
+}
+
+/// チャネルに流す chunk 1 件ぶん。
+#[derive(Debug)]
+pub(super) struct ChunkDelivery {
+    run_id: String,
+    index: u64,
+    envelope: Envelope,
+}
+
 /// 現在接続中の 1 台のクライアントへの送信口と追い出し通知。
 struct ActiveConnection {
     id: u64,
-    outbound_tx: mpsc::Sender<Envelope>,
+    outbound_tx: mpsc::Sender<OutboundMessage>,
     supersede_tx: Option<oneshot::Sender<()>>,
 }
 
@@ -100,6 +143,7 @@ struct GatewayInner {
     next_msg_seq: AtomicU64,
     inbound_tx: mpsc::Sender<Envelope>,
     slot: Mutex<ConnectionSlot>,
+    chunk_buffers: Mutex<BTreeMap<String, RunChunkBuffer>>,
     status_changed_tx: watch::Sender<u64>,
 }
 
@@ -157,6 +201,7 @@ impl GatewayState {
                 latest_gen: 0,
                 active: None,
             }),
+            chunk_buffers: Mutex::new(BTreeMap::new()),
             status_changed_tx,
         });
         (Self { inner }, inbound_rx)
@@ -187,6 +232,34 @@ impl GatewayState {
     /// 接続が無い、または送信キューが満杯なら捨てて `false` を返す。
     pub fn try_send(&self, envelope: Envelope) -> bool {
         self.sender().try_send(envelope)
+    }
+
+    /// ★ イベントをジャーナルに記録し、現在のクライアントへ `seq` 付きで送る。
+    ///
+    /// 接続が無ければジャーナルへの記録だけを行い、再同期（`conn.resync`）で送る。
+    pub async fn journal_event(
+        &self,
+        event_type: &str,
+        data: serde_json::Value,
+    ) -> std::result::Result<JournalEntry, StoreError> {
+        self.sender().journal_event(event_type, data).await
+    }
+
+    /// `chat.chunk` / `shell.chunk` を実行ごとの貯めに記録し、現在のクライアントへ送る。
+    ///
+    /// 接続が無ければ貯めだけを行い、再同期の完了後に続きとして送る。
+    pub async fn send_chunk(&self, run_id: &str, envelope: Envelope) -> bool {
+        self.sender().send_chunk(run_id, envelope).await
+    }
+
+    /// chunk の貯めが上限を超えて古い分を捨てたか（`chat.done` / `shell.exit` の `truncated`）。
+    pub fn run_chunks_truncated(&self, run_id: &str) -> bool {
+        self.sender().run_chunks_truncated(run_id)
+    }
+
+    /// 実行の chunk 貯めを捨てる。`chat.done` / `shell.exit` を記録し終えたら呼ぶ。
+    pub fn finish_run(&self, run_id: &str) {
+        self.sender().finish_run(run_id)
     }
 
     /// ホスト側のメッセージ ID（`h-000001` 形式）を採番する。
@@ -257,7 +330,7 @@ impl GatewayState {
     /// 古い世代が新しい世代を上書きすることは起きない。
     pub(super) fn register_connection(
         &self,
-    ) -> (u64, mpsc::Receiver<Envelope>, oneshot::Receiver<()>) {
+    ) -> (u64, mpsc::Receiver<OutboundMessage>, oneshot::Receiver<()>) {
         let outbound_cap = self.inner.config.outbound_capacity.max(1);
         let (outbound_tx, outbound_rx) = mpsc::channel(outbound_cap);
         let (supersede_tx, supersede_rx) = oneshot::channel();
@@ -297,6 +370,59 @@ impl GatewayState {
         if guard.active.as_ref().is_some_and(|conn| conn.id == conn_id) {
             guard.active = None;
         }
+    }
+
+    /// 再同期で抜けていたイベントを、元の `type`・`seq`・`data` のまま流し直すエンベロープを作る。
+    pub(super) fn make_replayed_event(&self, entry: &JournalEntry) -> Envelope {
+        Envelope {
+            v: PROTOCOL_VERSION,
+            id: self.next_id(),
+            kind: entry.record.event_type.clone(),
+            r#ref: None,
+            seq: Some(entry.seq),
+            data: entry.record.data.clone(),
+            error: None,
+        }
+    }
+
+    /// `conn.resync` への応答（完了、またはエラー）を作る。
+    pub(super) fn make_resync_response(
+        &self,
+        ref_id: String,
+        error: Option<ErrorBody>,
+    ) -> Envelope {
+        Envelope {
+            v: PROTOCOL_VERSION,
+            id: self.next_id(),
+            kind: "conn.resync".to_string(),
+            r#ref: Some(ref_id),
+            seq: None,
+            data: serde_json::Value::Null,
+            error,
+        }
+    }
+
+    /// 実行ごとの chunk 貯めの内容を複製して返す（再同期の後に続きとして送る用）。
+    pub(super) fn snapshot_chunk_buffers(&self) -> BTreeMap<String, Vec<ChunkBufferEntry>> {
+        let guard = self
+            .inner
+            .chunk_buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .iter()
+            .map(|(run_id, buf)| (run_id.clone(), buf.entries.iter().cloned().collect()))
+            .collect()
+    }
+
+    /// 実行の chunk 貯めを捨てる（`chat.done` / `shell.exit` をこの接続へ送ったとき）。
+    pub(super) fn remove_run_buffer(&self, run_id: &str) {
+        let mut guard = self
+            .inner
+            .chunk_buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove(run_id);
     }
 
     pub(super) fn make_welcome(&self, ref_id: String, welcome: ConnWelcome) -> Envelope {
@@ -387,7 +513,7 @@ impl GatewaySender {
         let Some(tx) = tx else {
             return false;
         };
-        tx.send(envelope).await.is_ok()
+        tx.send(OutboundMessage::Envelope(envelope)).await.is_ok()
     }
 
     /// ノンブロッキングで現在のクライアントへ `Envelope` を送る。
@@ -401,7 +527,89 @@ impl GatewaySender {
         let Some(conn) = guard.active.as_ref() else {
             return false;
         };
-        conn.outbound_tx.try_send(envelope).is_ok()
+        conn.outbound_tx
+            .try_send(OutboundMessage::Envelope(envelope))
+            .is_ok()
+    }
+
+    /// `chat.chunk` / `shell.chunk` を実行ごとの貯めに記録してから、現在のクライアントへ送る。
+    ///
+    /// 接続が無ければ貯めだけを行い、再同期の完了後に続きとして送る。
+    /// 貯めが [`CHUNK_BUFFER_MAX_BYTES`] を超えたら古い分から捨てて末尾を残す。
+    pub async fn send_chunk(&self, run_id: &str, envelope: Envelope) -> bool {
+        let index = self.inner.buffer_chunk(run_id, envelope.clone());
+        let tx = {
+            let guard = self
+                .inner
+                .slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.active.as_ref().map(|conn| conn.outbound_tx.clone())
+        };
+        let Some(tx) = tx else {
+            return false;
+        };
+        tx.send(OutboundMessage::Chunk(ChunkDelivery {
+            run_id: run_id.to_string(),
+            index,
+            envelope,
+        }))
+        .await
+        .is_ok()
+    }
+
+    /// ★ イベントをジャーナルに記録し、現在のクライアントへ `seq` 付きで送る。
+    ///
+    /// 接続が無ければジャーナルへの記録だけを行い、再同期（`conn.resync`）で送る。
+    pub async fn journal_event(
+        &self,
+        event_type: &str,
+        data: serde_json::Value,
+    ) -> std::result::Result<JournalEntry, StoreError> {
+        let entry = self
+            .inner
+            .store
+            .append_journal(event_type.to_string(), data.clone(), now_epoch_ms())
+            .await?;
+        let delivered = self
+            .send(Envelope {
+                v: PROTOCOL_VERSION,
+                id: self.next_id(),
+                kind: event_type.to_string(),
+                r#ref: None,
+                seq: Some(entry.seq),
+                data,
+                error: None,
+            })
+            .await;
+        if !delivered {
+            tracing::debug!(
+                kind = event_type,
+                seq = entry.seq,
+                "クライアントが未接続のため ★ イベントをジャーナルにだけ記録しました"
+            );
+        }
+        Ok(entry)
+    }
+
+    /// chunk の貯めが上限を超えて古い分を捨てたか（`chat.done` / `shell.exit` の `truncated`）。
+    pub fn run_chunks_truncated(&self, run_id: &str) -> bool {
+        let guard = self
+            .inner
+            .chunk_buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.get(run_id).is_some_and(|buf| buf.truncated)
+    }
+
+    /// 実行の chunk 貯めを捨てる。`chat.done` / `shell.exit` を記録し終えたら呼ぶ。
+    pub fn finish_run(&self, run_id: &str) {
+        let mut guard = self
+            .inner
+            .chunk_buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove(run_id);
     }
 
     /// ホスト側のメッセージ ID（`h-000001` 形式）を採番する。
@@ -426,6 +634,50 @@ impl GatewaySender {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         u64::from(guard.active.is_some())
     }
+}
+
+impl GatewayInner {
+    /// chunk を実行ごとの貯めに記録し、実行内での通し番号を返す。
+    ///
+    /// 貯めの合計が [`CHUNK_BUFFER_MAX_BYTES`] を超えたら古い分から捨てて末尾を残し、
+    /// `truncated` を true にする（04_data.md のシェル出力と同じ方針）。
+    fn buffer_chunk(&self, run_id: &str, envelope: Envelope) -> u64 {
+        let mut guard = self
+            .chunk_buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let buf = guard.entry(run_id.to_string()).or_default();
+        let bytes = serde_json::to_string(&envelope)
+            .map(|json| json.len())
+            .unwrap_or(0);
+        let index = buf.next_index;
+        buf.next_index = buf.next_index.wrapping_add(1);
+        buf.entries.push_back(ChunkBufferEntry {
+            index,
+            envelope,
+            bytes,
+        });
+        buf.total_bytes += bytes;
+        while buf.total_bytes > CHUNK_BUFFER_MAX_BYTES {
+            match buf.entries.pop_front() {
+                Some(evicted) => buf.total_bytes = buf.total_bytes.saturating_sub(evicted.bytes),
+                None => {
+                    buf.total_bytes = 0;
+                    break;
+                }
+            }
+            buf.truncated = true;
+        }
+        index
+    }
+}
+
+/// 現在時刻（UTC epoch ミリ秒）。
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// `/remoru` の WebSocket と `/`・`/assets/*` の Web 配信をまとめたルーターを組み立てる。

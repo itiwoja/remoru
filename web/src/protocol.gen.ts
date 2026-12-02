@@ -73,7 +73,11 @@ export type ChatDone = { sessionId: string, runId: string, status: ChatStatus, e
 /**
  * 取れなければ null
  */
-usage: Usage | null, };
+usage: Usage | null, 
+/**
+ * 再同期のために貯めた `chat.chunk` を上限で省いたとき true
+ */
+truncated: boolean, };
 
 /**
  * `chat.send` の data。
