@@ -649,6 +649,18 @@ body.resizing .thread { pointer-events: none; }
 .skel-tree .skel-icon { width: 14px; height: 14px; border-radius: 4px; }
 @media (prefers-reduced-motion: reduce) { .skel-bar { animation: none; } }
 
+/* ---------- シェルモード拡張・中断・切り捨て案内（#10） ---------- */
+.composer.shell-mode .send { color: var(--bg); }
+.send.shell-abort {
+  width: auto; min-width: 32px; height: 32px; padding: 0 12px; border-radius: 999px;
+  background: var(--del); color: var(--accent-text); font-size: 12px; font-weight: 600;
+}
+.send.shell-abort:hover:not(:disabled) { background: var(--del); opacity: .9; }
+.shell-truncated {
+  padding: 6px 12px; border-top: 1px solid var(--border); background: var(--panel-2);
+  color: var(--text-2); font-size: 12px;
+}
+
 /* ---------- 履歴（SCR-004: hist.load / hist.more） ---------- */
 .hist-load-more-wrap { display: flex; justify-content: center; }
 .hist-load-more { font-size: 12.5px; }
