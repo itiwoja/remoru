@@ -4,6 +4,8 @@
 //! #8 は `repo.*` / `tree.*` を登録し、以降の #10（`shell.*`）・#11（`hist.*`）などは
 //! [`build_dispatcher`] にハンドラ登録を追記するだけで差し込める。
 
+mod shell;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -191,6 +193,8 @@ pub fn build_dispatcher(store: StoreHandle, gateway: GatewaySender) -> Dispatche
     dispatcher.register_prefix("tree.", gitops);
 
     // 後続のハンドラ登録（#10 shell.* / #11 hist.* など）はここに追記する
+    let shell_handler = Arc::new(shell::ShellHandler::new());
+    dispatcher.register_prefix("shell.", shell_handler);
 
     dispatcher
 }
