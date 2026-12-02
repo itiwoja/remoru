@@ -1,0 +1,325 @@
+:root {
+  --bg: #f6efe4;
+  --sidebar: #efe6d8;
+  --panel: #fcf8f1;
+  --panel-2: #ece2d3;
+  --border: #e2d5c2;
+  --border-strong: #d2c2ab;
+  --text: #1f1a17;
+  --text-2: #5f5650;
+  --text-3: #a0958d;
+  --accent: #e85a20;
+  --accent-hover: #cf4a14;
+  --accent-text: #ffffff;
+  --accent-soft: #fadfcc;
+  --accent-line: #f2b892;
+  --ok: #22a55a;
+  --del: #d33a2c;
+  --shadow: 0 1px 2px rgba(60, 30, 15, 0.05), 0 6px 20px rgba(60, 30, 15, 0.06);
+  --radius: 12px;
+  --sans: "M PLUS 2", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  --mono: "M PLUS 1 Code", ui-monospace, Menlo, Consolas, monospace;
+}
+
+:root[data-theme="dark"] {
+  --bg: #201b17;
+  --sidebar: #262019;
+  --panel: #2b251f;
+  --panel-2: #38302a;
+  --border: #403832;
+  --border-strong: #575046;
+  --text: #ece3d8;
+  --text-2: #b8ab9e;
+  --text-3: #877c71;
+  --accent-soft: #4a2c1c;
+  --accent-line: #7a4527;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px / 1.6 var(--sans);
+}
+
+.conn-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  width: 100%;
+}
+
+/* 平文 HTTP の案内バー */
+.http-warning {
+  padding: 8px 16px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--accent-line);
+  color: var(--text);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* SCR-015 切断・置き換え済みバナー（モーダルではなくインライン表示） */
+.conn-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.http-warning[hidden],
+.conn-banner[hidden],
+.conn-reloading[hidden],
+.conn-reconnect-btn[hidden],
+.connect-screen[hidden] {
+  display: none;
+}
+
+.conn-banner.superseded {
+  background: var(--accent-soft);
+  border-bottom-color: var(--accent-line);
+}
+
+.conn-reloading {
+  padding: 6px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+/* SCR-002 初回接続画面 */
+.connect-screen {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.connect-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.connect-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.connect-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.connect-lang {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+
+.connect-lang-btn {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: 600 11.5px var(--sans);
+  cursor: pointer;
+}
+
+.connect-lang-btn[aria-pressed="true"] {
+  background: var(--panel);
+  color: var(--accent-hover);
+}
+
+.connect-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.connect-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.connect-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.connect-label {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.connect-input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px var(--mono);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.connect-input:focus {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+.connect-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.btn {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 0;
+  font: 500 13.5px var(--sans);
+  cursor: pointer;
+}
+
+.btn:focus-visible,
+.connect-lang-btn:focus-visible,
+.connect-check input:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.connect-submit {
+  width: 100%;
+}
+
+.connect-status {
+  margin: 0;
+  min-height: 20px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.connect-status.error {
+  color: var(--del);
+}
+
+/* 接続状態インジケータ（ui/mock/client.html の .conn 準拠） */
+.conn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.conn-dot {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.conn-dot::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.conn-dot::after {
+  content: "";
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  opacity: 0.45;
+  animation: conn-pulse 2s ease-out infinite;
+}
+
+@keyframes conn-pulse {
+  from {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  to {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.conn.off {
+  color: var(--text-3);
+}
+
+.conn.off .conn-dot::before {
+  background: var(--del);
+}
+
+.conn.off .conn-dot::after {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conn-dot::after {
+    animation: none;
+    display: none;
+  }
+}
