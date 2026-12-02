@@ -86,6 +86,55 @@ pub fn load_or_create_token(data_dir: &Path) -> Result<PairingToken> {
     }
 }
 
+/// `conn.hello` ごとに候補を照合するトークンの照合源。
+///
+/// 本番の `serve` は [`TokenFileSource`]（ファイルを都度読み直す）を使う。
+/// テストや CLI は [`PairingToken`] の実装をそのまま使える。
+pub trait PairingTokenSource: Send + Sync {
+    /// 候補文字列を照合する。失効済みなど全拒否すべきときは `false` を返す。
+    fn verify(&self, candidate: &str) -> bool;
+}
+
+impl PairingTokenSource for PairingToken {
+    fn verify(&self, candidate: &str) -> bool {
+        PairingToken::verify(self, candidate)
+    }
+}
+
+/// データディレクトリのトークンファイルを `conn.hello` のたびに読み直す照合源。
+///
+/// `remoru host token --reissue` / `--revoke` の結果が稼働中の `serve` にも即座に効く。
+/// 空のファイル（失効済み）や読み込みに失敗した場合はすべての接続を拒否する。
+pub struct TokenFileSource {
+    data_dir: PathBuf,
+}
+
+impl TokenFileSource {
+    /// 照合に使うデータディレクトリを指定して作る。
+    pub fn new(data_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+        }
+    }
+}
+
+impl PairingTokenSource for TokenFileSource {
+    fn verify(&self, candidate: &str) -> bool {
+        match load_token(&self.data_dir) {
+            Ok(token) => token.verify(candidate),
+            Err(source) => {
+                // 失効済みで意図どおりのことも多いので warn に留める
+                tracing::warn!(
+                    data_dir = %self.data_dir.display(),
+                    error = %source,
+                    "トークンファイルを読めないため接続を拒否します（remoru host token --reissue で復帰）"
+                );
+                false
+            }
+        }
+    }
+}
+
 /// 既存の `<data_dir>/token` を読み込む。
 ///
 /// Unix ではデータディレクトリとトークンファイルの所有者が実行ユーザー本人であることを検証し、
@@ -569,5 +618,145 @@ fn write_token_file_direct(path: &Path, token: &PairingToken) -> Result<()> {
         path: path.to_path_buf(),
         source,
     })?;
+    Ok(())
+}
+
+/// トークンファイルを新しいトークンに原子的に置き換える（`remoru host token --reissue`）。
+///
+/// 一時ファイルに書いてから `rename` で置き換えるため、読み込み側が途中の内容を見ない。
+/// 稼働中の `serve` は [`TokenFileSource`] が次の `conn.hello` から新しい値を使う。
+pub fn replace_token(data_dir: &Path, token: &PairingToken) -> Result<()> {
+    replace_token_contents(data_dir, Some(token.as_str()))
+}
+
+/// トークンファイルを空にして失効状態にする（`remoru host token --revoke`）。
+///
+/// ファイルを削除すると [`load_or_create_token`] が勝手に新しく作ってしまうため、
+/// 失効には空ファイルを使う。復帰は `replace_token`（`--reissue`）。
+pub fn revoke_token(data_dir: &Path) -> Result<()> {
+    replace_token_contents(data_dir, None)
+}
+
+fn replace_token_contents(data_dir: &Path, contents: Option<&str>) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let dir_file = ensure_and_open_data_dir_for_uid(data_dir, current_uid())?;
+        replace_token_file_in_dir(&dir_file, data_dir, contents)
+    }
+    #[cfg(not(unix))]
+    {
+        if !data_dir.exists() {
+            create_data_dir(data_dir)?;
+        }
+        replace_token_file_basic(&token_path(data_dir), contents)
+    }
+}
+
+/// 検証済みディレクトリ FD 内に一時ファイルを 0600 で作り、`rename` で原子的に置き換える。
+#[cfg(unix)]
+fn replace_token_file_in_dir(
+    dir_file: &File,
+    data_dir: &Path,
+    contents: Option<&str>,
+) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    use nix::fcntl::{OFlag, openat};
+    use nix::sys::stat::Mode;
+    use nix::unistd::{UnlinkatFlags, unlinkat};
+
+    let mut suffix_bytes = [0u8; 8];
+    getrandom::fill(&mut suffix_bytes).map_err(|e| GatewayError::Random(e.to_string()))?;
+    let tmp_name = format!(".token.tmp.{}", URL_SAFE_NO_PAD.encode(suffix_bytes));
+    let tmp_path = data_dir.join(&tmp_name);
+    let path = token_path(data_dir);
+
+    let write_res = (|| -> Result<()> {
+        let fd = openat(
+            dir_file,
+            tmp_name.as_str(),
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::from_bits_truncate(0o600),
+        )
+        .map_err(|errno| GatewayError::IoPath {
+            path: tmp_path.clone(),
+            source: std::io::Error::from(errno),
+        })?;
+        let mut file = File::from(fd);
+
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|source| GatewayError::IoPath {
+                path: tmp_path.clone(),
+                source,
+            })?;
+        if let Some(contents) = contents {
+            writeln!(file, "{contents}").map_err(|source| GatewayError::IoPath {
+                path: tmp_path.clone(),
+                source,
+            })?;
+        }
+        file.sync_all().map_err(|source| GatewayError::IoPath {
+            path: tmp_path.clone(),
+            source,
+        })?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = unlinkat(dir_file, tmp_name.as_str(), UnlinkatFlags::NoRemoveDir);
+        return Err(err);
+    }
+
+    // 同じファイルシステム内の rename は原子的で、読み込み側が途中の内容を見ない
+    if let Err(source) = fs::rename(&tmp_path, &path) {
+        let _ = unlinkat(dir_file, tmp_name.as_str(), UnlinkatFlags::NoRemoveDir);
+        return Err(GatewayError::IoPath { path, source });
+    }
+    Ok(())
+}
+
+/// 一時ファイルへ書き出してから `fs::rename` で原子的に置き換える（非 Unix 向け）。
+#[cfg(not(unix))]
+fn replace_token_file_basic(path: &Path, contents: Option<&str>) -> Result<()> {
+    let data_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut suffix_bytes = [0u8; 8];
+    getrandom::fill(&mut suffix_bytes).map_err(|e| GatewayError::Random(e.to_string()))?;
+    let tmp_name = format!(".token.tmp.{}", URL_SAFE_NO_PAD.encode(suffix_bytes));
+    let tmp_path = data_dir.join(&tmp_name);
+
+    let write_res = (|| -> Result<()> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        let mut file = opts
+            .open(&tmp_path)
+            .map_err(|source| GatewayError::IoPath {
+                path: tmp_path.clone(),
+                source,
+            })?;
+        if let Some(contents) = contents {
+            writeln!(file, "{contents}").map_err(|source| GatewayError::IoPath {
+                path: tmp_path.clone(),
+                source,
+            })?;
+        }
+        file.sync_all().map_err(|source| GatewayError::IoPath {
+            path: tmp_path.clone(),
+            source,
+        })?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(source) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(GatewayError::IoPath {
+            path: path.to_path_buf(),
+            source,
+        });
+    }
     Ok(())
 }

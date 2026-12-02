@@ -114,3 +114,4 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 - 認証はしない。操作はすべて WebSocket の `conn.hello` のあと
 - ヘッダ：`Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' data:`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`
 - gzip / br で圧縮して返す
+- 実機確認（2026-12-02、tailscale 1.104.7）：`tailscale serve --bg <port>` で `https://<マシン名>.<tailnet>.ts.net` を `http://127.0.0.1:<port>` にプロキシした経路で `wss://…/remoru` の WebSocket がつながり、`conn.hello` → `conn.welcome` まで届くことを確認。WebSocket のアップグレードは tailscale 側で特別な設定なしに透過的に通る

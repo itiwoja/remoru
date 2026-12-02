@@ -16,6 +16,9 @@ pub const ENV_PORT: &str = "REMORU_PORT";
 /// データディレクトリの環境変数名。
 pub const ENV_DATA_DIR: &str = "REMORU_DATA_DIR";
 
+/// データディレクトリ内の DB ファイル名（`<data_dir>/remoru.redb`）。
+pub const DB_FILE_NAME: &str = "remoru.redb";
+
 /// 既定の待ち受けポート。
 pub const DEFAULT_PORT: u16 = 4649;
 

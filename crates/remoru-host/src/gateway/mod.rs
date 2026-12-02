@@ -1,4 +1,4 @@
-#![allow(dead_code)] // 呼び出し側（#6）ができたら外す
+#![allow(dead_code)] // 呼び出し側（#15 の session）ができたら外す
 
 //! WebSocket の受付・Origin 検査・トークン認証・同時接続 1 台の管理を行うゲートウェイ層。
 //!
@@ -9,10 +9,13 @@ pub mod config;
 pub mod error;
 pub mod origin;
 pub mod token;
+pub mod web;
 mod ws;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod web_tests;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -22,11 +25,15 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use axum::Router;
+use axum::http::{HeaderValue, header};
 use axum::routing::get;
 use remoru_protocol::conn::{ActiveRun, ConnWelcome, HostStatus};
 use remoru_protocol::{Envelope, ErrorBody, ErrorCode, HarnessKind, PROTOCOL_VERSION};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, watch};
+
+use tower_http::compression::CompressionLayer;
+use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::store::error::StoreError;
 use crate::store::handle::StoreHandle;
@@ -34,7 +41,8 @@ use crate::store::model::JournalEntry;
 
 use config::{GatewayConfig, WS_PATH};
 use error::Result;
-use token::PairingToken;
+use token::{PairingToken, PairingTokenSource};
+use web::SharedWebSource;
 
 /// `conn.welcome` と `host.status` に載せるホストの動的情報を外から渡すためのトレイト。
 #[async_trait]
@@ -128,7 +136,7 @@ struct ConnectionSlot {
 
 struct GatewayInner {
     store: StoreHandle,
-    token: PairingToken,
+    token: Arc<dyn PairingTokenSource>,
     config: GatewayConfig,
     info_provider: Arc<dyn HostInfoProvider>,
     started_at: Instant,
@@ -162,6 +170,19 @@ impl GatewayState {
     pub fn new(
         store: StoreHandle,
         token: PairingToken,
+        config: GatewayConfig,
+        info_provider: Arc<dyn HostInfoProvider>,
+    ) -> (Self, mpsc::Receiver<Envelope>) {
+        Self::with_token_source(store, Arc::new(token), config, info_provider)
+    }
+
+    /// トークンの照合源を差し替えられる版。
+    ///
+    /// 本番の `serve` は [`token::TokenFileSource`]（`conn.hello` ごとにファイルを読み直す）を渡し、
+    /// 稼働中の `remoru host token --reissue / --revoke` が即座に効くようにする。
+    pub fn with_token_source(
+        store: StoreHandle,
+        token: Arc<dyn PairingTokenSource>,
         config: GatewayConfig,
         info_provider: Arc<dyn HostInfoProvider>,
     ) -> (Self, mpsc::Receiver<Envelope>) {
@@ -659,11 +680,43 @@ fn now_epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// `/remoru` で WebSocket を受け付ける [`axum::Router`] を組み立てる。
-pub fn router(state: GatewayState) -> Router {
-    Router::new()
+/// `/remoru` の WebSocket と `/`・`/assets/*` の Web 配信をまとめたルーターを組み立てる。
+///
+/// - WebSocket 以外の未知のパスは 404
+/// - 全レスポンスに CSP・`X-Content-Type-Options`・`Referrer-Policy` を付ける
+///   （docs/design/05_api.md「HTTP（Web の配信）」）
+/// - 静的ファイルは `Accept-Encoding` に応じて gzip / br で圧縮する
+pub fn router(state: GatewayState, web: SharedWebSource) -> Router {
+    let ws_router: Router<()> = Router::new()
         .route(WS_PATH, get(ws::ws_handler))
-        .with_state(state)
+        .with_state(state);
+
+    let web_router: Router<()> = Router::new()
+        .route("/", get(web::index))
+        .route(web::ASSETS_ROUTE, get(web::asset))
+        .fallback(web::not_found)
+        .route_layer(CompressionLayer::new())
+        .route_layer(SetResponseHeaderLayer::appending(
+            header::VARY,
+            HeaderValue::from_static("Accept-Encoding"),
+        ))
+        .with_state(web);
+
+    Router::new()
+        .merge(ws_router)
+        .merge(web_router)
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(web::CSP),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        ))
 }
 
 /// 指定ポートの `0.0.0.0:<port>` で TCP リスナーを開く。
@@ -674,7 +727,7 @@ pub async fn bind_listener(port: u16) -> Result<TcpListener> {
 }
 
 /// 渡されたリスナーでゲートウェイのルーターを待ち受ける。
-pub async fn serve(listener: TcpListener, state: GatewayState) -> Result<()> {
-    axum::serve(listener, router(state)).await?;
+pub async fn serve(listener: TcpListener, state: GatewayState, web: SharedWebSource) -> Result<()> {
+    axum::serve(listener, router(state, web)).await?;
     Ok(())
 }
