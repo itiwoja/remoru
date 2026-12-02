@@ -1,0 +1,11 @@
+[package]
+name = "remoru-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+remoru-protocol = { version = "0.1.0", path = "../remoru-protocol" }
+
+[lints]
+workspace = true

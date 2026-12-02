@@ -1,0 +1,6 @@
+{
+  "app.name": "Remoru",
+  "chat.empty": "What shall we do?",
+  "chat.send": "Send",
+  "conn.disconnected": "Connection lost. Reconnecting…"
+}

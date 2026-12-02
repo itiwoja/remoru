@@ -3,7 +3,7 @@
 ## 共通
 
 - 接続先：exe は `ws://<host>:4649/remoru`。Web はページと同じオリジンの `/remoru`（HTTPS なら `wss://`）。暗号化は Tailscale に任せる
-- Origin 検査：`Origin` ヘッダがあれば、`Host` と同じオリジンのときだけ受け付ける。ないとき（exe）は受け付ける。拒否は HTTP 403
+- Origin 検査：`Origin` ヘッダがあれば、Origin のホスト名とポートが `Host` ヘッダと一致するときだけ受け付ける。スキームは比べない（`tailscale serve` 経由だと Origin は `https://`、ホストへは http で届くため。`Host` は ts.net の名前のまま届くことを確認済み）。ないとき（exe）は受け付ける。拒否は HTTP 403
 - JSON（UTF-8）。1メッセージを1テキストフレームで送る。フィールド名は camelCase、`type` は `ドメイン.動詞`、日時は ISO 8601（UTC）
 - keepalive：ホストが 30 秒ごとに ping を送る。2回続けて pong がなければ切断とみなす
 - 同時接続は1台（exe と Web を合わせて数える）。正しいトークンで新しい `conn.hello` が来たら、古い接続に `conn.deny`（`SUPERSEDED`）を送って切る
@@ -29,11 +29,11 @@
 | `AUTH_FAILED` | トークンが違う（`conn.deny`） |
 | `PROTOCOL_VERSION_MISMATCH` | `v` が違う（`conn.deny`） |
 | `SUPERSEDED` | 別の端末が接続した（`conn.deny`）。自動で再接続しない |
-| `INVALID_PARAM` | パラメータが不正。バイナリファイルの読み込み、サインイン URL の期限切れも含む |
+| `INVALID_PARAM` | パラメータが不正。バイナリや 2MB を超えるファイルの読み込み、サインイン URL の期限切れも含む |
 | `NOT_FOUND` | 対象がない |
 | `CLONE_FAILED` | clone の失敗。理由を付ける |
 | `HARNESS_NOT_SIGNED_IN` | サインインしていないハーネスを使った |
-| `HARNESS_UNAVAILABLE` | ハーネスが使えない（認証・規約エラー、異常終了） |
+| `HARNESS_UNAVAILABLE` | ハーネスが使えない（CLI が見つからない、認証・規約エラー、異常終了） |
 | `FILE_CONFLICT` | 保存時に `baseRev` が合わない。`details` に `currentRev` と `currentContent` |
 | `SESSION_EXISTS` | 同じブランチのワークツリーがある。`details.sessionId` |
 | `SEQ_TOO_OLD` | 再同期の起点がジャーナルより古い |
@@ -72,12 +72,12 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 
 | type | 向き | data |
 |---|---|---|
-| `ai.models` | C→H | `harness`。応答：`models[]`（`id`・`efforts[]`） |
-| `ai.signin.begin` | C→H | `harness`。応答：`authUrl`、`expiresIn` |
-| `ai.signin.token` | C→H | `harness`、`token` |
-| `ai.signin.status` ★ | H→C | `statuses[]`（`harness`・`signedIn`）。begin / token の応答も同じ形 |
-| `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`。応答：`runId` |
-| `chat.chunk` | H→C | `sessionId`、`runId`、`delta` |
+| `ai.models` | C→H | `harness`（`pi` / `opencode` / `claude-code`）。応答：`models[]`（`id`・`efforts[]`・`defaultEffort`）。`efforts[]` はハーネスの段階名そのまま（対応しなければ空） |
+| `ai.signin.begin` | C→H | `harness`、`provider`（Pi のときだけ。`anthropic`・`opencode-go` など）。応答：`authUrl`、`userCode`（デバイスコード方式のとき）、`expiresIn` |
+| `ai.signin.token` | C→H | `harness`、`provider`（Pi のときだけ）、`token`（API キーかトークン）。ホストが各 CLI の保存先に登録する |
+| `ai.signin.status` ★ | H→C | `statuses[]`（`harness`・`provider`（Pi のときだけ）・`signedIn`）。begin / token の応答も同じ形 |
+| `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`。応答：`runId`、`harnessContextFresh`（このハーネスがこのスレッドで初めて使われ、それまでの会話を知らないとき true） |
+| `chat.chunk` | H→C | `sessionId`、`runId`、`part`。`part` は `{ kind: "text", text }`（本文の追加分）/ `{ kind: "tool", toolId, name, summary, state }`（作業の行。同じ `toolId` は上書き）/ `{ kind: "file_edit", path, added, removed }`。形は [04 のパート](04_data.md) と同じ |
 | `chat.done` ★ | H→C | `sessionId`、`runId`、`status`（`completed` / `aborted` / `failed`）、`error`、`usage` |
 | `chat.abort` | C→H | `runId` |
 | `shell.exec` | C→H | `sessionId`、`command`。応答：`runId` |
@@ -93,10 +93,10 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | type | 向き | data |
 |---|---|---|
 | `file.list` | C→H | `sessionId`、`path`。1階層ずつ返す（`entries[]`：`name`・`kind`） |
-| `file.read` | C→H | `sessionId`、`path`。応答：`path`、`rev`、`content` |
+| `file.read` | C→H | `sessionId`、`path`。応答：`path`、`rev`、`content`。`rev` は内容の SHA-256（16進）。2MB を超えるファイルは `INVALID_PARAM` |
 | `file.save` | C→H | `sessionId`、`path`、`baseRev`、`content` |
 | `file.changed` ★ | H→C | `sessionId`、`changes[]`（`path`・`rev`）。AI・シェルの実行が終わったときに、変わったパスをまとめて1回送る |
-| `hist.load` | C→H | `sessionId`。応答：直近 500 件の `messages[]`、`oldestSeq`、`hasMore` |
+| `hist.load` | C→H | `sessionId`。応答：直近 500 件の `messages[]`（assistant の chat は `parts[]` 付き）、`oldestSeq`、`hasMore` |
 | `hist.more` | C→H | `sessionId`、`beforeSeq`、`limit` |
 
 ## 再接続と再同期

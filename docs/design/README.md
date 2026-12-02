@@ -10,16 +10,16 @@
 | [04_data.md](04_data.md) | 保存（redb） |
 | [05_api.md](05_api.md) | 通信（WebSocket） |
 
-UI の見た目の正はリポジトリ直下の `client.html`（モック）。`host.html` は使わない。
+UI の見た目の正は `ui/mock/client.html`（モック）。`ui/mock/host.html` は使わない。
 
 ## 概要
 
-- **ホスト**：Linux または WSL2（systemd 有効）で常駐する単一バイナリ `remoru`。リポジトリ・ワークツリー・AI・シェル・履歴をすべて持つ
+- **ホスト**：Linux または WSL2（systemd 有効）で常駐する単一バイナリ `remoru`。`install` を実行した本人のユーザーとして動く。リポジトリ・ワークツリー・AI・シェル・履歴をすべて持つ
 - **クライアント**：表示と操作だけを行う。次の2種類で、機能は同じ
   - exe `remoru-client`：Slint 製。Windows / Linux
   - Web：ホストが配信する。ブラウザで `https://<マシン名>.<tailnet>.ts.net/` を開く
 - **接続**：Tailscale（LAN 内は IP 直結も可）
-- **AI**：Claude Code（公式 CLI・サブスク枠でサインイン）と OpenCode（API キー）
+- **AI**：ハーネスを選んで使う。Pi（既定）・OpenCode・Claude Code。どれもホストに入っている CLI を、ホストのユーザーの設定と認証のまま動かす
 - **利用者**：1ホスト1ユーザー。友人は自分のホストを立てて使う
 
 ## 目標
@@ -34,7 +34,7 @@ UI の見た目の正はリポジトリ直下の `client.html`（モック）。
 - Web クライアントのインターネット公開（Tailscale Funnel 等）
 - リレーサーバー・NAT 越えの自前実装
 - マルチユーザー・権限管理
-- ハーネス pi / codex / deepseek
+- ハーネス codex / deepseek
 - 1ワークツリーで複数セッション
 - モバイル幅（800px 以下）の UI
 - ファイルプレビュー（md / mermaid / html / 画像）
@@ -46,7 +46,7 @@ UI の見た目の正はリポジトリ直下の `client.html`（モック）。
 
 | 用語 | 意味 |
 |---|---|
-| ハーネス | ホスト上で AI コーディングを行う実行系（Claude Code / OpenCode） |
+| ハーネス | ホスト上で AI コーディングを行う実行系（Pi / OpenCode / Claude Code） |
 | ワークツリー | ブランチごとの作業コピー。1ブランチに1つ |
 | セッション | ワークツリーに1つだけ紐づく会話。1セッション＝1スレッド |
 | ペアリングトークン | クライアントがホストに接続するための秘密の文字列。ホストが発行する |
