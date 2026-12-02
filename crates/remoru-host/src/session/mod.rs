@@ -191,6 +191,10 @@ pub fn build_dispatcher(store: StoreHandle, gateway: GatewaySender) -> Dispatche
     dispatcher.register_prefix("tree.", gitops);
 
     // 後続のハンドラ登録（#10 shell.* / #11 hist.* など）はここに追記する
+    let hist = Arc::new(hist::HistHandler::new(dispatcher.ctx.store().clone()));
+    dispatcher.register_prefix("hist.", hist);
 
     dispatcher
 }
+
+mod hist;
