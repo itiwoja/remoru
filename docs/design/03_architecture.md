@@ -39,9 +39,9 @@ flowchart LR
 | 保存 | redb |
 | git | git CLI を子プロセスで呼ぶ（clone・worktree） |
 | ハーネス共通 | trait `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、サインイン状態。ハーネスを足すときはこれを1つ実装する |
-| Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の JSON で話す。モデルは `--list-models`、effort は `--thinking` の段階 |
-| OpenCode | OpenCode のサーバー（`opencode serve`）を子プロセスで起動し、localhost の HTTP と SSE で話す（reqwest）。OpenCode Go などの認証は OpenCode に任せる |
-| Claude Code | 公式 CLI を起動し、ストリーミング JSON（`--output-format stream-json`）で読む |
+| Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`、effort は `--thinking`（モデルの `thinkingLevelMap`） |
+| OpenCode | `opencode serve --hostname 127.0.0.1 --port <空き>` を子プロセスで起動し、パスワード付きの HTTP と SSE（`/api/event`）で話す（reqwest）。OpenCode Go などの認証は OpenCode に任せる |
+| Claude Code | `claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode bypassPermissions` を実行ごとに起動して読む。続きは `--resume <会話 ID>` |
 | ハーネスの中断 | SIGTERM のあと、5 秒待って SIGKILL |
 | シェル | tokio::process。プロセスグループで起動する |
 | ファイル監視 | notify。ワークツリーの中だけ |

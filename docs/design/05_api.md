@@ -73,10 +73,10 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | type | 向き | data |
 |---|---|---|
 | `ai.models` | C→H | `harness`（`pi` / `opencode` / `claude-code`）。応答：`models[]`（`id`・`efforts[]`・`defaultEffort`）。`efforts[]` はハーネスの段階名そのまま（対応しなければ空） |
-| `ai.signin.begin` | C→H | `harness`。応答：`authUrl`、`expiresIn` |
-| `ai.signin.token` | C→H | `harness`、`token`（API キーかトークン）。ホストが各 CLI の保存先に登録する |
-| `ai.signin.status` ★ | H→C | `statuses[]`（`harness`・`signedIn`）。begin / token の応答も同じ形 |
-| `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`。応答：`runId` |
+| `ai.signin.begin` | C→H | `harness`、`provider`（Pi のときだけ。`anthropic`・`opencode-go` など）。応答：`authUrl`、`userCode`（デバイスコード方式のとき）、`expiresIn` |
+| `ai.signin.token` | C→H | `harness`、`provider`（Pi のときだけ）、`token`（API キーかトークン）。ホストが各 CLI の保存先に登録する |
+| `ai.signin.status` ★ | H→C | `statuses[]`（`harness`・`provider`（Pi のときだけ）・`signedIn`）。begin / token の応答も同じ形 |
+| `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`。応答：`runId`、`harnessContextFresh`（このハーネスがこのスレッドで初めて使われ、それまでの会話を知らないとき true） |
 | `chat.chunk` | H→C | `sessionId`、`runId`、`part`。`part` は `{ kind: "text", text }`（本文の追加分）/ `{ kind: "tool", toolId, name, summary, state }`（作業の行。同じ `toolId` は上書き）/ `{ kind: "file_edit", path, added, removed }`。形は [04 のパート](04_data.md) と同じ |
 | `chat.done` ★ | H→C | `sessionId`、`runId`、`status`（`completed` / `aborted` / `failed`）、`error`、`usage` |
 | `chat.abort` | C→H | `runId` |

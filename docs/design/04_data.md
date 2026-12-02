@@ -26,7 +26,7 @@ DB に置かないもの：
 | `meta/schema_version` | スキーマの版（u32） |
 | `repo/{repo_id}` | `name`・`remote_url`・`path`（メインワークツリー）・`default_harness`（`pi` / `opencode` / `claude-code`。既定は `pi`）・`clone_state`（`cloning` / `ready` / `failed`）・`created_at` |
 | `wt/{repo_id}/{branch}` | `path`・`session_id`・`created_at`。キーが一意なので、同じブランチのワークツリーは2つ作れない |
-| `sess/{repo_id}/{session_id}` | `branch`・`worktree_path`・`last_seq`・`created_at`・`last_activity_at`（スレッド一覧の並び順） |
+| `sess/{repo_id}/{session_id}` | `branch`・`worktree_path`・`last_seq`・`created_at`・`last_activity_at`（スレッド一覧の並び順）・`harness_sessions`（ハーネスごとの会話 ID。`{ "pi": "…", "claude-code": "…" }`。続きから再開するのに使う） |
 | `msg/{session_id}/{seq}` | 下の表 |
 | `part/{session_id}/{seq}/{part_no}` | AI の応答の中身。下の「パート」 |
 | `shout/{session_id}/{seq}/{chunk_no}` | シェル出力。1チャンク 64KB |
