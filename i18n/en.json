@@ -96,6 +96,8 @@
   "settings.title": "Settings",
   "settings.language": "Language",
   "settings.languageDesc": "Choose the language shown in the UI",
+  "settings.languageJa": "日本語",
+  "settings.languageEn": "English",
   "settings.fontSize": "Font size",
   "settings.fontSizeDesc": "Change the text size of the thread and composer",
   "settings.fontSizeSmall": "Small",
