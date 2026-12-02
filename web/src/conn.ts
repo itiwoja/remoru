@@ -70,7 +70,11 @@ export interface ConnClientOptions {
   userAgent?: string | null;
   activeSessionId?: string | null;
   onMessage?: (env: Envelope) => void;
-  onHistoryReload?: (sessionId: string | null, reason: HistoryReloadReason) => void;
+  onHistoryReload?: (
+    sessionId: string | null,
+    reason: HistoryReloadReason,
+    requestId: string | null,
+  ) => void;
   onSeqTooOld?: () => void;
 }
 
@@ -162,7 +166,10 @@ export function loadSavedLang(storage: StorageLike): Lang | null {
   const raw = storage.getItem(UI_STORAGE_KEY);
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as { language?: unknown };
+    const parsed = JSON.parse(raw) as { lang?: unknown; language?: unknown };
+    if (parsed.lang === "ja" || parsed.lang === "en") {
+      return parsed.lang;
+    }
     if (parsed.language === "ja" || parsed.language === "en") {
       return parsed.language;
     }
@@ -185,7 +192,8 @@ export function saveLang(lang: Lang, storage: StorageLike): void {
       current = {};
     }
   }
-  current.language = lang;
+  current.lang = lang;
+  delete current.language;
   storage.setItem(UI_STORAGE_KEY, JSON.stringify(current));
 }
 
@@ -234,7 +242,7 @@ export class ConnClient {
 
   private readonly messageListeners = new Set<(env: Envelope) => void>();
   private readonly historyReloadListeners = new Set<
-    (sessionId: string | null, reason: HistoryReloadReason) => void
+    (sessionId: string | null, reason: HistoryReloadReason, requestId: string | null) => void
   >();
   private readonly seqTooOldListeners = new Set<() => void>();
 
@@ -394,7 +402,11 @@ export class ConnClient {
   }
 
   onHistoryReload(
-    listener: (sessionId: string | null, reason: HistoryReloadReason) => void,
+    listener: (
+      sessionId: string | null,
+      reason: HistoryReloadReason,
+      requestId: string | null,
+    ) => void,
   ): () => void {
     this.historyReloadListeners.add(listener);
     return () => {
@@ -596,9 +608,10 @@ export class ConnClient {
   }
 
   private requestHistoryReload(reason: HistoryReloadReason): void {
+    let reqId: string | null = null;
     if (this.activeSessionId) {
       const payload: HistLoad = { sessionId: this.activeSessionId };
-      const reqId = this.send("hist.load", payload);
+      reqId = this.send("hist.load", payload);
       this.pendingHistLoadId = reqId;
       this.store.update({ reloadingHistory: reqId !== null });
     } else {
@@ -608,7 +621,7 @@ export class ConnClient {
       }
     }
     for (const listener of this.historyReloadListeners) {
-      listener(this.activeSessionId, reason);
+      listener(this.activeSessionId, reason, reqId);
     }
   }
 
