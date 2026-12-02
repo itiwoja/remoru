@@ -65,7 +65,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `repo.setHarness` | C→H | `repoId`、`harness` |
 | `repo.delete` | C→H | `repoId`。clone 中なら断る |
 | `tree.list` | C→H | `repoId`。応答：`worktrees[]`（`branch`・`isMain`・`sessionId`） |
-| `tree.create` | C→H | `repoId`、`branch`、`baseBranch` |
+| `tree.create` | C→H | `repoId`、`branch`、`baseBranch`。応答：`tree.list` の `worktrees[]` の1件（`branch`・`isMain: false`・`sessionId`）。同じブランチがあれば `SESSION_EXISTS`（`details.sessionId`） |
 | `tree.delete` | C→H | `sessionId` |
 
 ### AI・チャット・シェル
