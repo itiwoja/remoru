@@ -2259,3 +2259,182 @@ async fn chunk_buffer_cap_keeps_last_10mb_and_marks_truncated() {
         .await;
     assert!(!srv.state.run_chunks_truncated("r-2"));
 }
+
+#[tokio::test]
+async fn ws_resync_replays_missed_events_even_after_newer_live_event() {
+    let srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+    let now = now_epoch_ms();
+    // クライアントは seq 2 まで受け取り済み
+    for i in 1..=2u64 {
+        srv.store
+            .append_journal(
+                "repo.changed".to_string(),
+                serde_json::json!({ "change": i }),
+                now,
+            )
+            .await
+            .unwrap();
+    }
+    let mut ws = connect_authenticated(&srv, "c-000600").await;
+
+    // 切断中に起きて送られていない seq 3・4
+    for i in 3..=4u64 {
+        srv.store
+            .append_journal(
+                "repo.changed".to_string(),
+                serde_json::json!({ "change": i }),
+                now,
+            )
+            .await
+            .unwrap();
+    }
+    // welcome の後・resync の前に seq 5 がライブで届く
+    srv.state
+        .journal_event("repo.changed", serde_json::json!({ "change": 5 }))
+        .await
+        .unwrap();
+    let live = recv_client_envelope(&mut ws).await;
+    assert_eq!(live.seq, Some(5));
+
+    // lastSeq=2 で再同期すると、ライブで届いた 5 を除いた 3・4 が再送される
+    send_client_envelope(&mut ws, &resync_envelope("c-000601", 2)).await;
+    for i in 3..=4u64 {
+        let env = recv_client_envelope(&mut ws).await;
+        assert_eq!(env.kind, "repo.changed");
+        assert_eq!(env.seq, Some(i), "取りこぼした seq が再送されるはず");
+    }
+    let done = recv_client_envelope(&mut ws).await;
+    assert_eq!(done.kind, "conn.resync");
+    assert_eq!(done.r#ref.as_deref(), Some("c-000601"));
+    expect_no_more_messages(&mut ws).await;
+
+    // 再同期の後のライブ送信は通常どおり届く
+    srv.state
+        .journal_event("repo.changed", serde_json::json!({ "change": 6 }))
+        .await
+        .unwrap();
+    assert_eq!(recv_client_envelope(&mut ws).await.seq, Some(6));
+}
+
+#[tokio::test]
+async fn concurrent_journal_events_arrive_in_seq_order_without_loss() {
+    let srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+    let mut ws = connect_authenticated(&srv, "c-000700").await;
+
+    const N: u64 = 40;
+    let mut tasks = Vec::new();
+    for i in 0..N {
+        let sender = srv.state.sender();
+        tasks.push(tokio::spawn(async move {
+            sender
+                .journal_event("repo.changed", serde_json::json!({ "change": i }))
+                .await
+                .unwrap()
+        }));
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+
+    // 並行に呼んでも seq の昇順に、1 件も捨てられずに届く
+    for expected in 1..=N {
+        let env = recv_client_envelope(&mut ws).await;
+        assert_eq!(env.kind, "repo.changed");
+        assert_eq!(env.seq, Some(expected));
+    }
+    expect_no_more_messages(&mut ws).await;
+}
+
+#[tokio::test]
+async fn chunk_buffer_total_cap_evicts_oldest_run_first() {
+    let srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+    let inner = &srv.state.inner;
+    let one = |run: &str, i: usize| {
+        Arc::new(shell_chunk_envelope(
+            run,
+            &format!("{i}:{}", "x".repeat(1000)),
+        ))
+    };
+    let size = serde_json::to_string(&*one("r-a", 0)).unwrap().len();
+
+    // 実行ごとの上限は大きく、全体の上限は 6 件ぶん
+    let total_cap = size * 6;
+    for i in 0..4 {
+        inner.buffer_chunk_with_limits("r-a", one("r-a", i), usize::MAX, total_cap);
+    }
+    for i in 0..4 {
+        inner.buffer_chunk_with_limits("r-b", one("r-b", i), usize::MAX, total_cap);
+    }
+
+    // 合計 8 件 → 古い実行 r-a の先頭 2 件が捨てられる
+    let buffers = srv.state.snapshot_chunk_buffers();
+    assert_eq!(buffers["r-a"].len(), 2);
+    assert_eq!(buffers["r-a"][0].index, 2);
+    assert_eq!(buffers["r-b"].len(), 4);
+    assert!(srv.state.run_chunks_truncated("r-a"));
+    assert!(!srv.state.run_chunks_truncated("r-b"));
+    {
+        let guard = inner.chunk_buffers.lock().unwrap();
+        assert!(guard.total_bytes <= total_cap);
+        let sum: usize = guard.runs.values().map(|b| b.total_bytes).sum();
+        assert_eq!(guard.total_bytes, sum);
+    }
+
+    // finish_run で合計も減る
+    srv.state.finish_run("r-a");
+    let guard = inner.chunk_buffers.lock().unwrap();
+    assert_eq!(guard.total_bytes, size * 4);
+}
+
+#[tokio::test]
+async fn run_guard_discards_chunk_buffer_on_drop() {
+    let srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+    {
+        let guard = srv.state.run_guard("r-1");
+        assert_eq!(guard.run_id(), "r-1");
+        srv.state
+            .send_chunk("r-1", shell_chunk_envelope("r-1", "a"))
+            .await;
+        assert!(srv.state.snapshot_chunk_buffers().contains_key("r-1"));
+    }
+    assert!(!srv.state.snapshot_chunk_buffers().contains_key("r-1"));
+    assert_eq!(srv.state.inner.chunk_buffers.lock().unwrap().total_bytes, 0);
+}
+
+#[tokio::test]
+async fn ws_rejects_connections_over_pending_auth_limit() {
+    let config = GatewayConfig {
+        max_pending_auth: 1,
+        ..GatewayConfig::default()
+    };
+    let srv = TestServer::start(config, Arc::new(DefaultHostInfo)).await;
+
+    // 1 本目は conn.hello を送らずに枠を占有する
+    let _first = connect_ws(&srv.ws_url(), None).await.unwrap();
+    // 2 本目は認証前の上限を超えるので断られる
+    assert!(connect_ws(&srv.ws_url(), None).await.is_err());
+}
+
+#[tokio::test]
+async fn ws_rejects_oversized_message() {
+    let srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+    let mut ws = connect_ws(&srv.ws_url(), None).await.unwrap();
+    let big = "x".repeat(super::config::MAX_MESSAGE_SIZE + 1);
+    let _ = ws.send(ClientMessage::Text(big.into())).await;
+    assert_ws_closed(&mut ws).await;
+}
+
+#[test]
+fn limit_kind_truncates_to_128_chars() {
+    let mut env = Envelope {
+        v: PROTOCOL_VERSION,
+        id: "c-1".to_string(),
+        kind: "あ".repeat(300),
+        r#ref: None,
+        seq: None,
+        data: serde_json::Value::Null,
+        error: None,
+    };
+    super::ws::limit_kind(&mut env);
+    assert_eq!(env.kind.chars().count(), 128);
+}

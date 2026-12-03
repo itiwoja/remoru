@@ -46,6 +46,18 @@ pub const DEFAULT_INBOUND_CAPACITY: usize = 256;
 /// 送信チャネルの既定バッファサイズ。
 pub const DEFAULT_OUTBOUND_CAPACITY: usize = 256;
 
+/// ホストからの送信キューが詰まっているときに待つ上限（既定 5 秒）。超えたらその接続を切る。
+pub const DEFAULT_ENQUEUE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 認証前（`conn.hello` 待ち）の同時接続数の既定上限。
+pub const DEFAULT_MAX_PENDING_AUTH: usize = 16;
+
+/// WebSocket で受け取る 1 メッセージの上限（4MB）。
+pub const MAX_MESSAGE_SIZE: usize = 4 * 1024 * 1024;
+
+/// WebSocket で受け取る 1 フレームの上限（1MB）。
+pub const MAX_FRAME_SIZE: usize = 1024 * 1024;
+
 /// ゲートウェイの動作設定。
 ///
 /// テストで短い待ち時間を指定できるよう、各種タイムアウト・間隔を構造体で保持する。
@@ -67,6 +79,10 @@ pub struct GatewayConfig {
     pub inbound_capacity: usize,
     /// ホストから現在のクライアントへ送るチャネル容量
     pub outbound_capacity: usize,
+    /// 送信キューが詰まっているときに待つ上限時間（既定 5 秒）。超えたらその接続を切る
+    pub enqueue_timeout: Duration,
+    /// 認証前（`conn.hello` 待ち）の同時接続数の上限（既定 16）。超えたら即座に断る
+    pub max_pending_auth: usize,
 }
 
 impl Default for GatewayConfig {
@@ -80,6 +96,8 @@ impl Default for GatewayConfig {
             inbound_send_timeout: DEFAULT_INBOUND_SEND_TIMEOUT,
             inbound_capacity: DEFAULT_INBOUND_CAPACITY,
             outbound_capacity: DEFAULT_OUTBOUND_CAPACITY,
+            enqueue_timeout: DEFAULT_ENQUEUE_TIMEOUT,
+            max_pending_auth: DEFAULT_MAX_PENDING_AUTH,
         }
     }
 }

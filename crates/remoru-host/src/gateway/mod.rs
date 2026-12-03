@@ -30,7 +30,7 @@ use axum::routing::get;
 use remoru_protocol::conn::{ActiveRun, ConnWelcome, HostStatus};
 use remoru_protocol::{Envelope, ErrorBody, ErrorCode, HarnessKind, PROTOCOL_VERSION};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 
 use tower_http::compression::CompressionLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -86,7 +86,8 @@ pub(super) enum InboundTrySend {
 pub(super) struct ChunkBufferEntry {
     /// 実行内での通し番号。再送とライブ送信の重複抑止に使う
     index: u64,
-    envelope: Envelope,
+    /// 再同期のたびに複製しないよう `Arc` で共有する
+    envelope: Arc<Envelope>,
     /// `envelope` を JSON 化したときのバイト数（貯めの上限の勘定用）
     bytes: usize,
 }
@@ -94,15 +95,57 @@ pub(super) struct ChunkBufferEntry {
 /// 実行（`runId`）ごとの `chat.chunk` / `shell.chunk` の貯め。
 #[derive(Debug, Default)]
 struct RunChunkBuffer {
-    entries: VecDeque<ChunkBufferEntry>,
+    entries: VecDeque<Arc<ChunkBufferEntry>>,
+    /// 貯めを作った順番（全体の上限を超えたとき、小さい＝古い実行から捨てる）
+    order: u64,
     next_index: u64,
     total_bytes: usize,
     /// 上限を超えて古い分を捨てたことがあるか（`chat.done` / `shell.exit` の `truncated`）
     truncated: bool,
 }
 
-/// chunk の貯めの上限（10MB）。超えたら古い分から捨てて末尾を残す。
+/// 全実行の chunk 貯め。
+#[derive(Debug, Default)]
+struct ChunkBuffers {
+    runs: BTreeMap<String, RunChunkBuffer>,
+    /// 全実行の貯めの合計バイト数
+    total_bytes: usize,
+    next_order: u64,
+}
+
+impl ChunkBuffers {
+    fn remove(&mut self, run_id: &str) {
+        if let Some(buf) = self.runs.remove(run_id) {
+            self.total_bytes = self.total_bytes.saturating_sub(buf.total_bytes);
+        }
+    }
+
+    /// 合計が `max_total` 以下になるまで、最も古い実行の先頭から捨てる。
+    fn evict_to(&mut self, max_total: usize) {
+        while self.total_bytes > max_total {
+            let Some(buf) = self
+                .runs
+                .values_mut()
+                .filter(|buf| !buf.entries.is_empty())
+                .min_by_key(|buf| buf.order)
+            else {
+                self.total_bytes = 0;
+                break;
+            };
+            if let Some(evicted) = buf.entries.pop_front() {
+                buf.total_bytes = buf.total_bytes.saturating_sub(evicted.bytes);
+                self.total_bytes = self.total_bytes.saturating_sub(evicted.bytes);
+                buf.truncated = true;
+            }
+        }
+    }
+}
+
+/// 実行ごとの chunk の貯めの上限（10MB）。超えたら古い分から捨てて末尾を残す。
 const CHUNK_BUFFER_MAX_BYTES: usize = 10 * 1024 * 1024;
+
+/// 全実行を合わせた chunk の貯めの上限（64MB）。超えたら最も古い実行の先頭から捨てる。
+const CHUNK_BUFFER_TOTAL_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// 送信チャネル（`outbound_tx`）に流すメッセージ。
 #[derive(Debug)]
@@ -118,7 +161,7 @@ pub(super) enum OutboundMessage {
 pub(super) struct ChunkDelivery {
     run_id: String,
     index: u64,
-    envelope: Envelope,
+    envelope: Arc<Envelope>,
 }
 
 /// 現在接続中の 1 台のクライアントへの送信口と追い出し通知。
@@ -143,8 +186,14 @@ struct GatewayInner {
     next_msg_seq: AtomicU64,
     inbound_tx: mpsc::Sender<Envelope>,
     slot: Mutex<ConnectionSlot>,
-    chunk_buffers: Mutex<BTreeMap<String, RunChunkBuffer>>,
+    chunk_buffers: Mutex<ChunkBuffers>,
     status_changed_tx: watch::Sender<u64>,
+    /// ★ イベントの「ジャーナル追記 → 送信キュー投入」を直列化し、seq の昇順で送る
+    journal_lock: tokio::sync::Mutex<()>,
+    /// 認証前（`conn.hello` 待ち）の接続数の上限
+    pending_auth: Arc<Semaphore>,
+    /// 送信キューが詰まって切った接続の世代番号（切断理由の判定用）
+    stalled_conn: AtomicU64,
 }
 
 /// ゲートウェイの共有状態。
@@ -189,6 +238,7 @@ impl GatewayState {
         let inbound_cap = config.inbound_capacity.max(1);
         let (inbound_tx, inbound_rx) = mpsc::channel(inbound_cap);
         let (status_changed_tx, _status_changed_rx) = watch::channel(0u64);
+        let pending_auth = Arc::new(Semaphore::new(config.max_pending_auth.max(1)));
         let inner = Arc::new(GatewayInner {
             store,
             token,
@@ -201,8 +251,11 @@ impl GatewayState {
                 latest_gen: 0,
                 active: None,
             }),
-            chunk_buffers: Mutex::new(BTreeMap::new()),
+            chunk_buffers: Mutex::new(ChunkBuffers::default()),
             status_changed_tx,
+            journal_lock: tokio::sync::Mutex::new(()),
+            pending_auth,
+            stalled_conn: AtomicU64::new(0),
         });
         (Self { inner }, inbound_rx)
     }
@@ -262,6 +315,11 @@ impl GatewayState {
         self.sender().finish_run(run_id)
     }
 
+    /// drop したときに [`Self::finish_run`] 相当を行うガードを返す（`finish_run` の呼び忘れ対策）。
+    pub fn run_guard(&self, run_id: &str) -> RunChunkGuard {
+        self.sender().run_guard(run_id)
+    }
+
     /// ホスト側のメッセージ ID（`h-000001` 形式）を採番する。
     pub fn next_id(&self) -> String {
         let seq = self.inner.next_msg_seq.fetch_add(1, Ordering::Relaxed);
@@ -300,6 +358,18 @@ impl GatewayState {
 
     pub(super) fn info_provider(&self) -> &dyn HostInfoProvider {
         self.inner.info_provider.as_ref()
+    }
+
+    /// 認証前の接続枠を 1 つ取る。上限に達していれば `None`。
+    pub(super) fn try_acquire_pending_auth(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        Arc::clone(&self.inner.pending_auth)
+            .try_acquire_owned()
+            .ok()
+    }
+
+    /// この世代の接続が送信キューの詰まりで切られたか（切断理由の判定用）。
+    pub(super) fn was_stalled(&self, conn_id: u64) -> bool {
+        self.inner.stalled_conn.load(Ordering::Acquire) == conn_id
     }
 
     pub(super) fn verify_token(&self, candidate: &str) -> bool {
@@ -402,14 +472,17 @@ impl GatewayState {
         }
     }
 
-    /// 実行ごとの chunk 貯めの内容を複製して返す（再同期の後に続きとして送る用）。
-    pub(super) fn snapshot_chunk_buffers(&self) -> BTreeMap<String, Vec<ChunkBufferEntry>> {
+    /// 実行ごとの chunk 貯めの内容を返す（再同期の後に続きとして送る用）。
+    ///
+    /// 中身は `Arc` で共有し、エンベロープ自体は複製しない。
+    pub(super) fn snapshot_chunk_buffers(&self) -> BTreeMap<String, Vec<Arc<ChunkBufferEntry>>> {
         let guard = self
             .inner
             .chunk_buffers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard
+            .runs
             .iter()
             .map(|(run_id, buf)| (run_id.clone(), buf.entries.iter().cloned().collect()))
             .collect()
@@ -500,20 +573,47 @@ impl std::fmt::Debug for GatewaySender {
 }
 
 impl GatewaySender {
+    /// 現在の接続の世代番号と送信口を返す。
+    fn active_tx(&self) -> Option<(u64, mpsc::Sender<OutboundMessage>)> {
+        let guard = self
+            .inner
+            .slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .active
+            .as_ref()
+            .map(|conn| (conn.id, conn.outbound_tx.clone()))
+    }
+
+    /// 送信キューに積む。[`GatewayConfig::enqueue_timeout`] を超えて詰まっていたら
+    /// その接続を切り（再接続と再同期で取り戻させる）、`false` を返す。
+    async fn enqueue(
+        &self,
+        conn_id: u64,
+        tx: &mpsc::Sender<OutboundMessage>,
+        message: OutboundMessage,
+    ) -> bool {
+        match tokio::time::timeout(self.inner.config.enqueue_timeout, tx.send(message)).await {
+            Ok(Ok(())) => true,
+            Ok(Err(_)) => false,
+            Err(_) => {
+                tracing::warn!(conn_id, "送信キューが詰まったままのため接続を切ります");
+                self.inner.kick_stalled(conn_id);
+                false
+            }
+        }
+    }
+
     /// 現在のクライアントへ `Envelope` を送る。接続が無ければ捨てて `false` を返す。
+    ///
+    /// 送信キューが [`GatewayConfig::enqueue_timeout`] を超えて詰まっていたら、その接続を切って `false` を返す。
     pub async fn send(&self, envelope: Envelope) -> bool {
-        let tx = {
-            let guard = self
-                .inner
-                .slot
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.active.as_ref().map(|conn| conn.outbound_tx.clone())
-        };
-        let Some(tx) = tx else {
+        let Some((conn_id, tx)) = self.active_tx() else {
             return false;
         };
-        tx.send(OutboundMessage::Envelope(envelope)).await.is_ok()
+        self.enqueue(conn_id, &tx, OutboundMessage::Envelope(envelope))
+            .await
     }
 
     /// ノンブロッキングで現在のクライアントへ `Envelope` を送る。
@@ -536,36 +636,43 @@ impl GatewaySender {
     ///
     /// 接続が無ければ貯めだけを行い、再同期の完了後に続きとして送る。
     /// 貯めが [`CHUNK_BUFFER_MAX_BYTES`] を超えたら古い分から捨てて末尾を残す。
+    /// 送信は待たない。送信キューが満杯なら chunk を捨てて接続を切り、
+    /// 再接続後の再同期で貯めから続きを送り直させる（抜けたまま進めない）。
     pub async fn send_chunk(&self, run_id: &str, envelope: Envelope) -> bool {
-        let index = self.inner.buffer_chunk(run_id, envelope.clone());
-        let tx = {
-            let guard = self
-                .inner
-                .slot
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.active.as_ref().map(|conn| conn.outbound_tx.clone())
-        };
-        let Some(tx) = tx else {
+        let envelope = Arc::new(envelope);
+        let index = self.inner.buffer_chunk(run_id, Arc::clone(&envelope));
+        let Some((conn_id, tx)) = self.active_tx() else {
             return false;
         };
-        tx.send(OutboundMessage::Chunk(ChunkDelivery {
+        match tx.try_send(OutboundMessage::Chunk(ChunkDelivery {
             run_id: run_id.to_string(),
             index,
             envelope,
-        }))
-        .await
-        .is_ok()
+        })) {
+            Ok(()) => true,
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                tracing::warn!(
+                    conn_id,
+                    run = run_id,
+                    "送信キューが満杯のため chunk を捨てて接続を切ります（再同期で送り直す）"
+                );
+                self.inner.kick_stalled(conn_id);
+                false
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => false,
+        }
     }
 
     /// ★ イベントをジャーナルに記録し、現在のクライアントへ `seq` 付きで送る。
     ///
     /// 接続が無ければジャーナルへの記録だけを行い、再同期（`conn.resync`）で送る。
+    /// 追記と送信キューへの投入を同じロックの中で行うため、並行に呼んでも seq の昇順で届く。
     pub async fn journal_event(
         &self,
         event_type: &str,
         data: serde_json::Value,
     ) -> std::result::Result<JournalEntry, StoreError> {
+        let _order = self.inner.journal_lock.lock().await;
         let entry = self
             .inner
             .store
@@ -586,7 +693,7 @@ impl GatewaySender {
             tracing::debug!(
                 kind = event_type,
                 seq = entry.seq,
-                "クライアントが未接続のため ★ イベントをジャーナルにだけ記録しました"
+                "クライアントへ送れなかったため ★ イベントをジャーナルにだけ記録しました"
             );
         }
         Ok(entry)
@@ -599,7 +706,7 @@ impl GatewaySender {
             .chunk_buffers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.get(run_id).is_some_and(|buf| buf.truncated)
+        guard.runs.get(run_id).is_some_and(|buf| buf.truncated)
     }
 
     /// 実行の chunk 貯めを捨てる。`chat.done` / `shell.exit` を記録し終えたら呼ぶ。
@@ -610,6 +717,17 @@ impl GatewaySender {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard.remove(run_id);
+    }
+
+    /// drop したときに [`Self::finish_run`] 相当を行うガードを返す。
+    ///
+    /// 実行の開始時に作って実行のタスクに持たせておけば、エラーや panic で
+    /// `finish_run` を呼び損ねても貯めが残り続けない。
+    pub fn run_guard(&self, run_id: &str) -> RunChunkGuard {
+        RunChunkGuard {
+            sender: self.clone(),
+            run_id: run_id.to_string(),
+        }
     }
 
     /// ホスト側のメッセージ ID（`h-000001` 形式）を採番する。
@@ -636,39 +754,111 @@ impl GatewaySender {
     }
 }
 
+/// drop したときに実行の chunk 貯めを捨てるガード（[`GatewaySender::run_guard`]）。
+#[derive(Debug)]
+pub struct RunChunkGuard {
+    sender: GatewaySender,
+    run_id: String,
+}
+
+impl RunChunkGuard {
+    /// 対象の実行 ID。
+    pub fn run_id(&self) -> &str {
+        &self.run_id
+    }
+}
+
+impl Drop for RunChunkGuard {
+    fn drop(&mut self) {
+        self.sender.finish_run(&self.run_id);
+    }
+}
+
 impl GatewayInner {
     /// chunk を実行ごとの貯めに記録し、実行内での通し番号を返す。
     ///
-    /// 貯めの合計が [`CHUNK_BUFFER_MAX_BYTES`] を超えたら古い分から捨てて末尾を残し、
+    /// 実行の貯めが [`CHUNK_BUFFER_MAX_BYTES`] を超えたら古い分から捨てて末尾を残し、
     /// `truncated` を true にする（04_data.md のシェル出力と同じ方針）。
-    fn buffer_chunk(&self, run_id: &str, envelope: Envelope) -> u64 {
+    /// 全実行の合計が [`CHUNK_BUFFER_TOTAL_MAX_BYTES`] を超えたら、最も古い実行の先頭から捨てる。
+    fn buffer_chunk(&self, run_id: &str, envelope: Arc<Envelope>) -> u64 {
+        self.buffer_chunk_with_limits(
+            run_id,
+            envelope,
+            CHUNK_BUFFER_MAX_BYTES,
+            CHUNK_BUFFER_TOTAL_MAX_BYTES,
+        )
+    }
+
+    fn buffer_chunk_with_limits(
+        &self,
+        run_id: &str,
+        envelope: Arc<Envelope>,
+        max_run_bytes: usize,
+        max_total_bytes: usize,
+    ) -> u64 {
+        let bytes = serde_json::to_string(&*envelope)
+            .map(|json| json.len())
+            .unwrap_or(0);
         let mut guard = self
             .chunk_buffers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let buf = guard.entry(run_id.to_string()).or_default();
-        let bytes = serde_json::to_string(&envelope)
-            .map(|json| json.len())
-            .unwrap_or(0);
+        let bufs = &mut *guard;
+        let order = bufs.next_order;
+        let buf = bufs.runs.entry(run_id.to_string()).or_insert_with(|| {
+            bufs.next_order = bufs.next_order.wrapping_add(1);
+            RunChunkBuffer {
+                order,
+                ..RunChunkBuffer::default()
+            }
+        });
         let index = buf.next_index;
         buf.next_index = buf.next_index.wrapping_add(1);
-        buf.entries.push_back(ChunkBufferEntry {
+        buf.entries.push_back(Arc::new(ChunkBufferEntry {
             index,
             envelope,
             bytes,
-        });
+        }));
         buf.total_bytes += bytes;
-        while buf.total_bytes > CHUNK_BUFFER_MAX_BYTES {
+        bufs.total_bytes += bytes;
+        while buf.total_bytes > max_run_bytes {
             match buf.entries.pop_front() {
-                Some(evicted) => buf.total_bytes = buf.total_bytes.saturating_sub(evicted.bytes),
+                Some(evicted) => {
+                    buf.total_bytes = buf.total_bytes.saturating_sub(evicted.bytes);
+                    bufs.total_bytes = bufs.total_bytes.saturating_sub(evicted.bytes);
+                }
                 None => {
+                    bufs.total_bytes = bufs.total_bytes.saturating_sub(buf.total_bytes);
                     buf.total_bytes = 0;
                     break;
                 }
             }
             buf.truncated = true;
         }
+        bufs.evict_to(max_total_bytes);
         index
+    }
+
+    /// 送信キューが詰まった接続を切る。接続ループには追い出しと同じ通知で知らせ、
+    /// `stalled_conn` で理由を区別させる。
+    fn kick_stalled(&self, conn_id: u64) {
+        let old = {
+            let mut guard = self
+                .slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.active.as_ref().is_some_and(|conn| conn.id == conn_id) {
+                self.stalled_conn.store(conn_id, Ordering::Release);
+                guard.active.take()
+            } else {
+                None
+            }
+        };
+        if let Some(mut old) = old
+            && let Some(tx) = old.supersede_tx.take()
+        {
+            let _ = tx.send(());
+        }
     }
 }
 
