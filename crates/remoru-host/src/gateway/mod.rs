@@ -909,15 +909,52 @@ pub fn router(state: GatewayState, web: SharedWebSource) -> Router {
         ))
 }
 
-/// 指定ポートの `0.0.0.0:<port>` で TCP リスナーを開く。
-pub async fn bind_listener(port: u16) -> Result<TcpListener> {
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
-    let listener = TcpListener::bind(addr).await?;
-    Ok(listener)
+/// ループバック（`tailscale serve` の転送先）と Tailscale の IPv4 アドレスだけで待ち受ける。
+///
+/// `0.0.0.0` では開かない。LAN・公衆側のインターフェースからは届かない。
+pub async fn bind_listeners(port: u16) -> Result<Vec<TcpListener>> {
+    let mut addrs = vec![IpAddr::V4(Ipv4Addr::LOCALHOST)];
+    addrs.extend(tailscale_ipv4s());
+    let mut listeners = Vec::new();
+    for ip in addrs {
+        listeners.push(TcpListener::bind(SocketAddr::new(ip, port)).await?);
+    }
+    Ok(listeners)
 }
 
-/// 渡されたリスナーでゲートウェイのルーターを待ち受ける。
-pub async fn serve(listener: TcpListener, state: GatewayState, web: SharedWebSource) -> Result<()> {
-    axum::serve(listener, router(state, web)).await?;
+/// `tailscale ip -4` の結果（100.64.0.0/10 のものだけ）。tailscale が無ければ空。
+fn tailscale_ipv4s() -> Vec<IpAddr> {
+    let Ok(out) = std::process::Command::new("tailscale")
+        .args(["ip", "-4"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.trim().parse::<Ipv4Addr>().ok())
+        .filter(|ip| ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))
+        .map(IpAddr::V4)
+        .collect()
+}
+
+/// 渡されたリスナーすべてでゲートウェイのルーターを待ち受ける。
+pub async fn serve(
+    listeners: Vec<TcpListener>,
+    state: GatewayState,
+    web: SharedWebSource,
+) -> Result<()> {
+    let app = router(state, web);
+    let mut set = tokio::task::JoinSet::new();
+    for l in listeners {
+        let app = app.clone();
+        set.spawn(async move { axum::serve(l, app).await });
+    }
+    while let Some(r) = set.join_next().await {
+        r.map_err(std::io::Error::other)??;
+    }
     Ok(())
 }
