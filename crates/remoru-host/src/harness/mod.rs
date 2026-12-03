@@ -1,5 +1,3 @@
-#![allow(dead_code)] // 呼び出し側（#15）ができたら外す
-
 //! AI コーディングの実行系（Pi / OpenCode / Claude Code）を共通に扱うハーネス層。
 //! 仕様は docs/design/03_architecture.md「ハーネス共通」と 05_api.md の `ai.*`・`chat.*`。
 
@@ -8,6 +6,7 @@ pub mod io;
 pub mod opencode;
 pub mod pi;
 pub mod process;
+pub mod registry;
 
 use std::path::PathBuf;
 
@@ -27,6 +26,7 @@ pub trait Harness: Send + Sync {
     fn kind(&self) -> HarnessKind;
 
     /// 利用可能なモデルと effort 段階の一覧を返す。
+    #[cfg_attr(not(test), allow(dead_code))] // #16 (ai.models) から呼ぶ
     async fn models(&self) -> Result<Vec<AiModel>, HarnessError>;
 
     /// サインイン状態を返す（Pi はプロバイダごとに 1 件ずつ）。
@@ -118,6 +118,7 @@ impl AbortHandle {
     }
 
     /// すでに中断が要求されているか返す。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn is_aborted(&self) -> bool {
         *self.tx.borrow()
     }
@@ -171,13 +172,9 @@ impl Run {
     }
 
     /// 実行を中断する。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn abort(&self) {
         self.abort.abort();
-    }
-
-    /// 中断ハンドルの複製を返す。
-    pub fn abort_handle(&self) -> AbortHandle {
-        self.abort.clone()
     }
 
     /// イベント受信側と中断ハンドルに分解する。
@@ -194,6 +191,7 @@ pub enum HarnessError {
     CliNotFound { command: String },
 
     /// サインインしていないため実行できない
+    #[cfg_attr(not(test), allow(dead_code))]
     #[error("ハーネスにサインインしていません: {0}")]
     NotSignedIn(String),
 

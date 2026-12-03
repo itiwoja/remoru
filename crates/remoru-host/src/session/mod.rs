@@ -4,10 +4,13 @@
 //! #8 は `repo.*` / `tree.*` を登録し、以降の #10（`shell.*`）・#11（`hist.*`）などは
 //! [`build_dispatcher`] にハンドラ登録を追記するだけで差し込める。
 //!
-//! `repo.*` / `tree.*`（git を長く待ちうる操作）は専用キューと 1 本のワーカータスクで順に処理し、
-//! それ以外（`shell.*` / `hist.*` など）は受信ループのその場で処理する。
-//! git が詰まっても `shell.abort` などは止まらない。
+//! `repo.*` / `tree.*`（git を長く待ちうる操作）と `chat.send`（サインイン確認〜実行登録までを
+//! 削除と直列化する必要がある操作）は専用キューと 1 本のワーカータスクで順に処理し、
+//! それ以外（`chat.abort` / `shell.*` / `hist.*` など）は受信ループのその場で処理する。
+//! git やサインイン確認が詰まっても `chat.abort` / `shell.abort` などは止まらない。
 
+mod chat;
+mod hist;
 mod shell;
 
 use std::collections::HashMap;
@@ -22,12 +25,19 @@ use remoru_protocol::{
 use tokio::sync::mpsc;
 
 use crate::gateway::{GatewaySender, HostInfoProvider};
+use crate::harness::registry::HarnessRegistry;
 use crate::store::error::StoreError;
 use crate::store::handle::StoreHandle;
 use crate::store::model::JournalEntry;
 
 /// 専用キューで順に処理する `Envelope.kind` のプレフィックス（git を待つ操作）。
-const SERIAL_PREFIXES: &[&str] = &["repo.", "tree."];
+const SERIAL_KIND_PREFIXES: &[&str] = &["repo.", "tree."];
+
+/// 専用キューで順に処理する完全一致の `Envelope.kind`。
+///
+/// `chat.send` は `signin_status()` の待ちから `active_runs` 登録までを `tree.delete` / `repo.delete` と
+/// 直列化し、削除中の中断対象から漏れないようにする。`chat.abort` は即時処理のまま維持する。
+const SERIAL_EXACT_KINDS: &[&str] = &["chat.send"];
 
 /// 専用キューに積める件数の上限。超えたら INTERNAL を返して捨てる。
 const SERIAL_QUEUE_CAPACITY: usize = 256;
@@ -254,9 +264,10 @@ impl Dispatcher {
 
     /// `inbound_rx` が閉じるまで受信メッセージを振り分け続ける。
     ///
-    /// `repo.*` / `tree.*` は専用キューへ積み、1 本のワーカーが受信順に処理する。
-    /// それ以外はこのループのその場で処理する。受信口が閉じる（またはこの future が
-    /// drop される）とキューの送信側が閉じ、ワーカーは積まれた分を処理して終わる。
+    /// `repo.*` / `tree.*` と `chat.send` は専用キューへ積み、1 本のワーカーが受信順に処理する。
+    /// それ以外（`chat.abort` / `shell.*` / `hist.*` など）はこのループのその場で処理する。
+    /// 受信口が閉じる（またはこの future が drop される）とキューの送信側が閉じ、
+    /// ワーカーは積まれた分を処理して終わる。
     pub async fn run(self, mut inbound_rx: mpsc::Receiver<Envelope>) {
         let (serial_tx, serial_rx) = mpsc::channel(SERIAL_QUEUE_CAPACITY);
         tokio::spawn(run_serial_worker(self.ctx.clone(), serial_rx));
@@ -273,23 +284,23 @@ impl Dispatcher {
             match serial_tx.try_send((handler, envelope)) {
                 Ok(()) => {}
                 Err(mpsc::error::TrySendError::Full((_, envelope))) => {
-                    tracing::warn!(kind = %envelope.kind, "git 操作の待ち行列があふれました");
+                    tracing::warn!(kind = %envelope.kind, "直列処理の待ち行列があふれました");
                     self.ctx
                         .reply_error(
                             &envelope,
                             ErrorCode::Internal,
-                            "git 操作の待ち行列があふれました",
+                            "直列処理の待ち行列があふれました",
                             None,
                         )
                         .await;
                 }
                 Err(mpsc::error::TrySendError::Closed((_, envelope))) => {
-                    tracing::warn!(kind = %envelope.kind, "git 操作のワーカーが止まっています");
+                    tracing::warn!(kind = %envelope.kind, "直列処理のワーカーが止まっています");
                     self.ctx
                         .reply_error(
                             &envelope,
                             ErrorCode::Internal,
-                            "git 操作のワーカーが止まっています",
+                            "直列処理のワーカーが止まっています",
                             None,
                         )
                         .await;
@@ -299,8 +310,11 @@ impl Dispatcher {
     }
 }
 
+/// 専用キューで順に処理すべき `Envelope.kind` かどうかを返す。
+///
+/// `repo.*` / `tree.*` と `chat.send` を専用キューへ載せ、`chat.abort` などは即時処理する。
 fn is_serial_kind(kind: &str) -> bool {
-    SERIAL_PREFIXES.iter().any(|p| kind.starts_with(p))
+    SERIAL_KIND_PREFIXES.iter().any(|p| kind.starts_with(p)) || SERIAL_EXACT_KINDS.contains(&kind)
 }
 
 /// 専用キューの要求を 1 件ずつ順に処理する。
@@ -323,7 +337,7 @@ async fn run_serial_worker(
                 kind = %envelope.kind,
                 id = %envelope.id,
                 error = %err,
-                "git 操作のハンドラが異常終了しました"
+                "直列処理のハンドラが異常終了しました"
             );
             ctx.reply_error(
                 &envelope,
@@ -338,53 +352,75 @@ async fn run_serial_worker(
 
 /// 本番ランタイム用の [`HostInfoProvider`]。
 ///
-/// 実行中のシェル一覧を [`shell::ShellHandler`] から直接参照して返す。
+/// 実行中のシェル・チャット一覧と利用可能なハーネス一覧を各ハンドラ・レジストリから直接参照して返す。
 pub struct RuntimeHostInfo {
     shell_handler: Arc<shell::ShellHandler>,
+    chat_handler: Arc<chat::ChatHandler>,
+    registry: HarnessRegistry,
 }
 
 #[async_trait]
 impl HostInfoProvider for RuntimeHostInfo {
     async fn capabilities(&self) -> Vec<HarnessKind> {
-        Vec::new()
+        self.registry.kinds()
     }
 
     async fn active_runs(&self) -> Vec<ActiveRun> {
-        self.shell_handler.active_runs()
+        let mut runs = self.shell_handler.active_runs();
+        runs.extend(self.chat_handler.active_runs());
+        runs
     }
 }
 
-/// [`GatewayState`] と [`Dispatcher`] で同じシェル実行状態を共有するための [`RuntimeHostInfo`] を作る。
-pub fn build_runtime_host_info() -> Arc<RuntimeHostInfo> {
+fn new_runtime_host_info(registry: HarnessRegistry) -> Arc<RuntimeHostInfo> {
+    let chat_handler = Arc::new(chat::ChatHandler::new(registry.clone()));
     Arc::new(RuntimeHostInfo {
         shell_handler: Arc::new(shell::ShellHandler::new()),
+        chat_handler,
+        registry,
     })
 }
 
-/// 既定のディスパッチャを組み立てる。
-///
-/// 後続の #10（`shell.*`）・#11（`hist.*`）などはここにハンドラ登録を追記する。
-#[allow(dead_code)]
-pub fn build_dispatcher(store: StoreHandle, gateway: GatewaySender) -> Dispatcher {
-    build_dispatcher_with_shell(store, gateway, Arc::new(shell::ShellHandler::new()))
+/// [`GatewayState`] と [`Dispatcher`] で同じ実行状態を共有するための [`RuntimeHostInfo`] を作る。
+pub fn build_runtime_host_info() -> Arc<RuntimeHostInfo> {
+    new_runtime_host_info(HarnessRegistry::default_registry())
 }
 
-/// [`RuntimeHostInfo`] と同じ `ShellHandler` を共有するディスパッチャを組み立てる。
+/// テスト用に任意の [`HarnessRegistry`] を差し込んだ [`RuntimeHostInfo`] を作る。
+#[cfg(test)]
+pub(crate) fn build_runtime_host_info_with_registry(
+    registry: crate::harness::registry::HarnessRegistry,
+) -> Arc<RuntimeHostInfo> {
+    new_runtime_host_info(registry)
+}
+
+/// 既定のディスパッチャを組み立てる。
+#[allow(dead_code)]
+pub fn build_dispatcher(store: StoreHandle, gateway: GatewaySender) -> Dispatcher {
+    let gitops = Arc::new(crate::gitops::GitOps::new(store.clone()));
+    build_dispatcher_with_parts(
+        store,
+        gateway,
+        Arc::new(shell::ShellHandler::new()),
+        gitops,
+        HarnessRegistry::default_registry(),
+    )
+}
+
+/// [`RuntimeHostInfo`] と同じ `ShellHandler`・`ChatHandler` を共有するディスパッチャを組み立てる。
 pub fn build_dispatcher_with_host_info(
     store: StoreHandle,
     gateway: GatewaySender,
     host_info: &RuntimeHostInfo,
 ) -> Dispatcher {
-    build_dispatcher_with_shell(store, gateway, Arc::clone(&host_info.shell_handler))
-}
-
-fn build_dispatcher_with_shell(
-    store: StoreHandle,
-    gateway: GatewaySender,
-    shell_handler: Arc<shell::ShellHandler>,
-) -> Dispatcher {
     let gitops = Arc::new(crate::gitops::GitOps::new(store.clone()));
-    build_dispatcher_with_parts(store, gateway, shell_handler, gitops)
+    build_dispatcher_with_handlers(
+        store,
+        gateway,
+        Arc::clone(&host_info.shell_handler),
+        Arc::clone(&host_info.chat_handler),
+        gitops,
+    )
 }
 
 /// テスト用に `GitOps`（保存先などを差し替えたもの）を渡してディスパッチャを組み立てる。
@@ -394,26 +430,61 @@ pub(crate) fn build_dispatcher_with_gitops(
     gateway: GatewaySender,
     gitops: Arc<crate::gitops::GitOps>,
 ) -> Dispatcher {
-    build_dispatcher_with_parts(store, gateway, Arc::new(shell::ShellHandler::new()), gitops)
+    build_dispatcher_with_parts(
+        store,
+        gateway,
+        Arc::new(shell::ShellHandler::new()),
+        gitops,
+        HarnessRegistry::default_registry(),
+    )
 }
 
+/// テスト用に `GitOps` とハーネス一覧を差し替えてディスパッチャを組み立てる。
+#[cfg(test)]
+pub(crate) fn build_dispatcher_with_harnesses(
+    store: StoreHandle,
+    gateway: GatewaySender,
+    gitops: Arc<crate::gitops::GitOps>,
+    harnesses: Vec<Arc<dyn crate::harness::Harness>>,
+) -> Dispatcher {
+    build_dispatcher_with_parts(
+        store,
+        gateway,
+        Arc::new(shell::ShellHandler::new()),
+        gitops,
+        HarnessRegistry::from_harnesses(harnesses),
+    )
+}
+
+#[allow(dead_code)]
 fn build_dispatcher_with_parts(
     store: StoreHandle,
     gateway: GatewaySender,
     shell_handler: Arc<shell::ShellHandler>,
     gitops: Arc<crate::gitops::GitOps>,
+    registry: HarnessRegistry,
 ) -> Dispatcher {
-    // 削除の前にシェルの実行を止められるよう、ShellHandler を実行を止める口として登録する
-    // （将来の chat の実行も同じ口に登録する）
+    let chat_handler = Arc::new(chat::ChatHandler::new(registry));
+    build_dispatcher_with_handlers(store, gateway, shell_handler, chat_handler, gitops)
+}
+
+fn build_dispatcher_with_handlers(
+    store: StoreHandle,
+    gateway: GatewaySender,
+    shell_handler: Arc<shell::ShellHandler>,
+    chat_handler: Arc<chat::ChatHandler>,
+    gitops: Arc<crate::gitops::GitOps>,
+) -> Dispatcher {
+    // 削除の前にシェル・チャットの実行を止められるよう、両ハンドラを実行を止める口として登録する
     let ctx = DispatchContext::new(store, gateway)
-        .with_run_control(Arc::clone(&shell_handler) as Arc<dyn RunControl>);
+        .with_run_control(Arc::clone(&shell_handler) as Arc<dyn RunControl>)
+        .with_run_control(Arc::clone(&chat_handler) as Arc<dyn RunControl>);
     let mut dispatcher = Dispatcher::new(ctx);
 
     // #8 gitops（repo.* / tree.*）
     dispatcher.register_prefix("repo.", Arc::clone(&gitops) as Arc<dyn MessageHandler>);
     dispatcher.register_prefix("tree.", gitops);
 
-    // 後続のハンドラ登録（#10 shell.* / #11 hist.* など）はここに追記する
     // #10 shell.*
     dispatcher.register_prefix("shell.", shell_handler);
 
@@ -421,7 +492,8 @@ fn build_dispatcher_with_parts(
     let hist = Arc::new(hist::HistHandler::new(dispatcher.ctx.store().clone()));
     dispatcher.register_prefix("hist.", hist);
 
+    // #15 chat.*
+    dispatcher.register_prefix("chat.", chat_handler);
+
     dispatcher
 }
-
-mod hist;
