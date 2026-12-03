@@ -34,9 +34,9 @@ use crate::store::handle::StoreHandle;
 use crate::store::model::{NewMessage, RepoRecord, WorktreeRecord};
 
 use super::{
-    GitExecError, GitOps, SavedPgid, build_git_command, extract_repo_name,
-    parse_clone_progress_line, run_git_output_until, terminate_and_reap_child,
-    validate_branch_name,
+    GitExecError, GitOps, SavedPgid, build_git_command, cap_pending, checked_delete_target,
+    extract_repo_name, owned_repo_cleanup_target, parse_clone_progress_line, read_capped,
+    run_git_output_until, terminate_and_reap_child, validate_branch_name, validate_repo_url,
 };
 
 type WsClient =
@@ -454,7 +454,7 @@ dest=""
 for arg in "$@"; do
   dest="$arg"
 done
-if [ "$1" = "clone" ] && [ -n "$dest" ]; then
+if [ "$3" = "clone" ] && [ -n "$dest" ]; then
   mkdir -p "$dest"
   echo "partial" > "$dest/partial.tmp"
   echo "fatal: repository 'broken' does not exist" >&2
@@ -721,7 +721,7 @@ async fn gitops_delete_rejected_while_cloning() {
     // clone 開始を通知し、release ファイルが置かれるまで待機してから本物の git を呼ぶ
     let script = format!(
         r#"#!/bin/sh
-if [ "$1" = "clone" ]; then
+if [ "$3" = "clone" ]; then
   touch "{started}"
   while [ ! -f "{release}" ]; do
     sleep 0.05
@@ -1208,7 +1208,7 @@ async fn gitops_git_cli_preserves_host_auth_env_and_does_not_disable_credentials
         r#"#!/bin/sh
 printf '%s\n' "$@" >> "{args}"
 echo "---" >> "{args}"
-if [ "$1" = "clone" ]; then
+if [ "$3" = "clone" ]; then
   env > "{env}"
 fi
 exec git "$@"
@@ -1222,6 +1222,10 @@ exec git "$@"
     let _repo_id = clone_repo_and_wait_ready(&mut h, &bare_path, HarnessKind::Pi).await;
 
     let logged_args = fs::read_to_string(&args_log).unwrap();
+    assert!(
+        logged_args.contains("protocol.ext.allow=never"),
+        "clone に -c protocol.ext.allow=never を付けること:\n{logged_args}"
+    );
     assert!(
         !logged_args.contains("credential.helper="),
         "credential.helper を無効化していないこと:\n{logged_args}"
@@ -1516,7 +1520,7 @@ async fn gitops_review1_set_harness_race_with_clone_complete_and_fail() {
     write_executable_script(
         &fail_git,
         r#"#!/bin/sh
-if [ "$1" = "clone" ]; then
+if [ "$3" = "clone" ]; then
   echo "fatal: simulated failure" >&2
   exit 128
 fi
@@ -1855,7 +1859,7 @@ dest=""
 for arg in "$@"; do
   dest="$arg"
 done
-if [ "$1" = "clone" ]; then
+if [ "$3" = "clone" ]; then
   echo $$ > "{pid_file}"
   mkdir -p "$dest"
   echo "partial" > "$dest/partial.tmp"
@@ -2202,7 +2206,7 @@ async fn gitops_review5_clone_save_failure_rolls_back_ready_and_skips_done() {
         &gate_git,
         &format!(
             r#"#!/bin/sh
-if [ "$1" = "clone" ]; then
+if [ "$3" = "clone" ]; then
   touch "{started}"
   while [ ! -f "{release}" ]; do
     sleep 0.02
@@ -2555,4 +2559,211 @@ async fn gitops_terminate_and_reap_child_handles_esrch_and_skips_own_pgid() {
         "自 PGID ガード後も無関係な別プロセスが生存していること"
     );
     let _ = bystander.kill().await;
+}
+
+// =============================================================================
+// 監査対応: URL 検証・削除範囲・出力上限
+// =============================================================================
+
+#[test]
+fn gitops_validate_repo_url_allows_only_remote_forms() {
+    for ok in [
+        "https://github.com/org/repo.git",
+        "ssh://git@github.com/org/repo.git",
+        "ssh://git@host:2222/org/repo.git",
+        "git@github.com:org/repo.git",
+        "user@host.example:path/to/repo",
+    ] {
+        assert!(validate_repo_url(ok, false), "許可されること: {ok}");
+    }
+    for ng in [
+        "",
+        "-uhttps://x",
+        "file:///etc/repo",
+        "/tmp/repo",
+        "./repo",
+        "../repo",
+        "repo",
+        "ext::sh -c touch% /tmp/pwned",
+        "ext::ssh",
+        "http://example.com/repo.git",
+        "git://example.com/repo.git",
+        "fd::17",
+        "host:path",
+        "https://",
+        "https://-oProxyCommand=x/repo",
+        "git@-oProxy:repo",
+        "https://host/repo\nx",
+        "C:/repo",
+    ] {
+        assert!(!validate_repo_url(ng, false), "拒否されること: {ng:?}");
+    }
+    // テスト用フラグがあるときだけ絶対パスのローカルを許す
+    assert!(validate_repo_url("/tmp/repo", true));
+    assert!(!validate_repo_url("file:///tmp/repo", true));
+    assert!(!validate_repo_url("ext::sh", true));
+}
+
+#[tokio::test]
+async fn gitops_repo_add_rejects_local_url_without_test_flag() {
+    let root = TempDir::new().unwrap();
+    let store = StoreHandle::open(root.path().join("remoru.redb"))
+        .await
+        .unwrap();
+    let gitops = GitOps::new(store.clone()).with_allow_local_urls(false);
+    assert!(!gitops.allow_local_urls);
+    assert!(
+        GitOps::new(store).allow_local_urls,
+        "テストビルドでは既定で許可"
+    );
+}
+
+#[test]
+fn gitops_delete_target_must_stay_under_repo_container() {
+    let tmp = TempDir::new().unwrap();
+    let repos_root = tmp.path().join("repos");
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(repos_root.join("R1").join("main")).unwrap();
+    fs::create_dir_all(repos_root.join("R1").join("worktrees").join("w1")).unwrap();
+    fs::create_dir_all(repos_root.join("R2").join("main")).unwrap();
+    fs::create_dir_all(outside.join("R1").join("main")).unwrap();
+
+    // 正常: <root>/R1/main → <root>/R1
+    assert_eq!(
+        owned_repo_cleanup_target(&repos_root, "R1", &repos_root.join("R1").join("main")),
+        Ok(Some(repos_root.join("R1")))
+    );
+    // 配下のワークツリー
+    let wt = repos_root.join("R1").join("worktrees").join("w1");
+    assert_eq!(
+        checked_delete_target(&repos_root, "R1", &wt),
+        Ok(Some(wt.clone()))
+    );
+    // 実体が無ければ消すものなし
+    assert_eq!(
+        checked_delete_target(&repos_root, "R1", &repos_root.join("R1").join("gone")),
+        Ok(None)
+    );
+    // 別リポジトリ・保存先の外・.. による脱出・保存先そのものは拒否
+    assert!(
+        owned_repo_cleanup_target(&repos_root, "R1", &outside.join("R1").join("main")).is_err()
+    );
+    assert!(checked_delete_target(&repos_root, "R1", &repos_root.join("R2").join("main")).is_err());
+    assert!(checked_delete_target(&repos_root, "R1", &outside).is_err());
+    assert!(
+        checked_delete_target(
+            &repos_root,
+            "R1",
+            &repos_root.join("R1").join("..").join("R2")
+        )
+        .is_err()
+    );
+    assert!(checked_delete_target(&repos_root, "R1", &repos_root).is_err());
+    assert!(checked_delete_target(&repos_root, "..", &repos_root.join("..")).is_err());
+
+    // 保存先の中のシンボリックリンク経由で外を指す親ディレクトリは拒否
+    let link = repos_root.join("R1").join("link");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    assert!(checked_delete_target(&repos_root, "R1", &link.join("R1")).is_err());
+    // 末端のリンクそのものは配下なので許す（削除はリンクだけ消える）
+    assert_eq!(
+        checked_delete_target(&repos_root, "R1", &link),
+        Ok(Some(link.clone()))
+    );
+    assert!(outside.join("R1").join("main").exists());
+}
+
+#[tokio::test]
+async fn gitops_repo_and_tree_delete_refuse_paths_outside_repos_root() {
+    let mut h = TestHarness::start().await;
+    let outside = TempDir::new().unwrap();
+    let victim_repo = outside.path().join("victim-repo");
+    let victim_wt = outside.path().join("victim-wt");
+    fs::create_dir_all(&victim_repo).unwrap();
+    fs::create_dir_all(&victim_wt).unwrap();
+    fs::write(victim_repo.join("keep.txt"), "x").unwrap();
+    fs::write(victim_wt.join("keep.txt"), "x").unwrap();
+
+    let repo_id = new_ulid();
+    let session_id = new_ulid();
+    h.store
+        .put_repo(
+            repo_id.clone(),
+            RepoRecord {
+                name: "victim".to_string(),
+                remote_url: "https://example.invalid/victim.git".to_string(),
+                path: victim_repo.to_string_lossy().into_owned(),
+                default_harness: HarnessKind::Pi,
+                clone_state: RepoStatus::Ready,
+                created_at: 1,
+            },
+        )
+        .await
+        .unwrap();
+    h.store
+        .create_worktree_with_session(
+            repo_id.clone(),
+            "feat".to_string(),
+            session_id.clone(),
+            victim_wt.to_string_lossy().into_owned(),
+            1,
+        )
+        .await
+        .unwrap();
+
+    // tree.delete: 保存先の外のワークツリーは消さずにエラー
+    let del_id = h
+        .send_request(
+            "tree.delete",
+            serde_json::to_value(TreeDelete {
+                session_id: session_id.clone(),
+            })
+            .unwrap(),
+        )
+        .await;
+    let (reply, _) = h.wait_reply(&del_id).await;
+    assert!(reply.error.is_some(), "tree.delete はエラーになること");
+    assert!(victim_wt.join("keep.txt").exists());
+    assert!(
+        h.store
+            .get_worktree(repo_id.clone(), "feat".to_string())
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    // repo.delete: 保存先の外の実体は消さずにエラー、DB も保持
+    let del_id = h
+        .send_request(
+            "repo.delete",
+            serde_json::to_value(RepoDelete {
+                repo_id: repo_id.clone(),
+            })
+            .unwrap(),
+        )
+        .await;
+    let (reply, _) = h.wait_reply(&del_id).await;
+    assert!(reply.error.is_some(), "repo.delete はエラーになること");
+    assert!(victim_repo.join("keep.txt").exists());
+    assert!(victim_wt.join("keep.txt").exists());
+    assert!(h.store.get_repo(repo_id).await.unwrap().is_some());
+}
+
+#[test]
+fn gitops_cap_pending_drops_overflow() {
+    let mut pending = vec![b'a'; 100];
+    cap_pending(&mut pending, 64);
+    assert_eq!(pending.len(), 64);
+    let mut small = vec![b'a'; 10];
+    cap_pending(&mut small, 64);
+    assert_eq!(small.len(), 10);
+}
+
+#[tokio::test]
+async fn gitops_read_capped_keeps_head_and_drains_rest() {
+    let data: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+    let out = read_capped(&data[..], 10_000).await;
+    assert_eq!(out, data[..10_000]);
+    let out = read_capped(&data[..], 1_000_000).await;
+    assert_eq!(out, data);
 }

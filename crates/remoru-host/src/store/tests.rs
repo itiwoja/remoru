@@ -1639,3 +1639,110 @@ fn create_worktree_rejects_session_id_in_use() {
     assert!(store.get_worktree("r1", "b").unwrap().is_none());
     assert_eq!(store.get_session("r1", "s1").unwrap().unwrap().last_seq, 1);
 }
+
+// =============================================================================
+// 壊れたレコードがあっても起動・一覧が止まらない
+// =============================================================================
+
+#[test]
+fn corrupt_records_are_skipped_on_open_and_listing() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("remoru.redb");
+
+    {
+        let store = Store::open(&path).unwrap();
+        store.put_repo("r1", &sample_repo("one")).unwrap();
+        store.put_repo("r3", &sample_repo("three")).unwrap();
+        store
+            .create_worktree_with_session("r1", "main", "s1", "/wt/main", 10)
+            .unwrap();
+        store
+            .append_message(
+                "r1",
+                "s1",
+                chat_msg(HistRole::Assistant, "", HistStatus::Running, 20),
+            )
+            .unwrap();
+    }
+
+    // 壊れた JSON を msg・repo・wt・sess に直接書き込む
+    {
+        let db = Database::create(&path).unwrap();
+        let txn = db.begin_write().unwrap();
+        {
+            let mut table = txn.open_table(KV_TABLE).unwrap();
+            for key in [
+                keys::msg_key("s1", 99).unwrap(),
+                keys::repo_key("r2").unwrap(),
+                keys::wt_key("r1", "broken").unwrap(),
+                keys::sess_key("r1", "s-broken").unwrap(),
+            ] {
+                table
+                    .insert(key.as_slice(), b"{not json".as_slice())
+                    .unwrap();
+            }
+        }
+        txn.commit().unwrap();
+    }
+
+    // 起動できて、読める running は interrupted に直っている
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.get_message("s1", 1).unwrap().unwrap().status,
+        HistStatus::Interrupted
+    );
+
+    // 一覧は壊れた 1 件だけを飛ばす
+    let repos: Vec<String> = store
+        .list_repos()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.repo_id)
+        .collect();
+    assert_eq!(repos, vec!["r1".to_string(), "r3".to_string()]);
+    let wts: Vec<String> = store
+        .list_worktrees("r1")
+        .unwrap()
+        .into_iter()
+        .map(|e| e.branch)
+        .collect();
+    assert_eq!(wts, vec!["main".to_string()]);
+    let sess: Vec<String> = store
+        .list_sessions("r1")
+        .unwrap()
+        .into_iter()
+        .map(|e| e.session_id)
+        .collect();
+    assert_eq!(sess, vec!["s1".to_string()]);
+    assert_eq!(store.list_all_sessions().unwrap().len(), 1);
+}
+
+// =============================================================================
+// 書き込み job の panic で書き込みタスクが止まらない
+// =============================================================================
+
+#[tokio::test]
+async fn writer_survives_panicking_job_and_reports_error() {
+    let dir = TempDir::new().unwrap();
+    let handle = StoreHandle::open(dir.path().join("remoru.redb"))
+        .await
+        .unwrap();
+
+    let before = handle.writer_thread_id_for_test().await.unwrap();
+    let res: Result<(), StoreError> = handle
+        .write_for_test(|_| -> Result<(), StoreError> { panic!("boom") })
+        .await;
+    assert!(
+        matches!(res, Err(StoreError::Panicked(ref m)) if m.contains("boom")),
+        "panic は Panicked として返ること: {res:?}"
+    );
+
+    // 以後の書き込みも同じ書き込みタスクで通る
+    handle
+        .put_repo("r1".to_string(), sample_repo("one"))
+        .await
+        .unwrap();
+    assert!(handle.get_repo("r1".to_string()).await.unwrap().is_some());
+    let after = handle.writer_thread_id_for_test().await.unwrap();
+    assert_eq!(before, after);
+}

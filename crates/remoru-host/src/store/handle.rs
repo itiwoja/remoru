@@ -20,6 +20,17 @@ use super::model::{
     WorktreeEntry, WorktreeRecord,
 };
 
+/// panic の payload から人が読める文字列を取り出す。
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "（不明な panic）".to_string()
+    }
+}
+
 /// 書き込みキューのバッファサイズ。
 const WRITE_CHANNEL_CAPACITY: usize = 256;
 
@@ -62,7 +73,17 @@ impl StoreHandle {
         let writer_store = Arc::clone(&store);
         tokio::task::spawn_blocking(move || {
             while let Some(job) = write_rx.blocking_recv() {
-                job(&writer_store);
+                // job が panic しても書き込みスレッドは止めない。
+                // 待ち側には reply_tx のドロップ（= Panicked）として伝わる。
+                // 未コミットの redb トランザクションは巻き戻しの過程で破棄される。
+                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    job(&writer_store);
+                }));
+                if res.is_err() {
+                    tracing::error!(
+                        "ストアの書き込み処理が panic しました（書き込みタスクは継続します）"
+                    );
+                }
             }
         });
         Self { store, write_tx }
@@ -76,7 +97,8 @@ impl StoreHandle {
     {
         let (reply_tx, reply_rx) = oneshot::channel();
         let job: WriteJob = Box::new(move |store: &Store| {
-            let res = f(store);
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(store)))
+                .unwrap_or_else(|payload| Err(StoreError::Panicked(panic_message(&*payload))));
             let _ = reply_tx.send(res);
         });
         self.write_tx
@@ -84,6 +106,15 @@ impl StoreHandle {
             .await
             .map_err(|_| StoreError::Closed)?;
         reply_rx.await.map_err(|_| StoreError::Closed)?
+    }
+
+    #[cfg(test)]
+    pub(super) async fn write_for_test<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Store) -> Result<T> + Send + 'static,
+    {
+        self.write(f).await
     }
 
     /// 読み取りを `spawn_blocking` で並行実行する。
