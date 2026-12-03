@@ -76,7 +76,7 @@ cargo workspace の3 crate と、npm の `web/`。依存は host・client・web 
 
 - ホストは1プロセス。子プロセスはハーネス（Pi・Claude CLI・OpenCode サーバー）・git・シェルだけで、ほかは tokio のタスク
 - redb への書き込みは1つのストアタスクに集めて順に行う
-- ディスパッチャは `repo.*`・`tree.*` を専用キューで順に処理し（git を待つ間もほかを止めない）、他はその場で処理する
+- ディスパッチャは `repo.*`・`tree.*` と `chat.send` を専用キューで順に処理し（git やサインイン確認を待つ間もほかを止めない）、`chat.abort` を含むほかはその場で処理する。`chat.send` を削除と直列化するのは、サインイン確認の途中に `tree.delete`・`repo.delete` が走って中断対象から漏れないようにするため
 - 履歴はチャンクを受け取ってから 500ms 以内に保存する（続けて来た本文はまとめて1回で書く）。クラッシュで失うのは最後の 500ms 分まで
 - ホストの起動時、`status: running` のまま残っているメッセージを `interrupted` に直す
 - クライアントの切断では AI・シェルの実行を止めない
@@ -98,7 +98,7 @@ cargo workspace の3 crate と、npm の `web/`。依存は host・client・web 
 
 - AI のクレデンシャルは remoru のデータに置かない。各 CLI の保存先（[01](01_requirements.md#ai-サインイン)）をそのまま使う
 - `install` は実行者のログインシェルの `PATH` を unit の `Environment=PATH=` に書く。nvm や `~/.local/bin` に入れた CLI（pi・opencode・claude）を systemd からも見つけるため
-- 待ち受けは `0.0.0.0:4649`。WebSocket は `/remoru`、それ以外のパスは Web の配信
+- 待ち受けは `127.0.0.1:4649` と Tailscale の IPv4（`tailscale ip -4`）だけ。`0.0.0.0` では開かない。WebSocket は `/remoru`、それ以外のパスは Web の配信
 - 環境変数は次の3つと `PATH` だけ。`install` で `--port` / `--data-dir` を指定したら、unit の環境変数に書く
 
 | 変数 | 既定 |

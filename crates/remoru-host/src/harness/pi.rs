@@ -109,12 +109,14 @@ impl PiHarness {
     }
 
     /// 起動時の追加 CLI 引数を設定する（主にテスト用）。
+    #[allow(dead_code)] // テストおよび将来の CLI オプション拡張向けビルダー
     pub fn with_extra_args(mut self, args: Vec<String>) -> Self {
         self.extra_args = args;
         self
     }
 
     /// 単発 RPC（`models` / `signin_status`）のタイムアウトを設定する。
+    #[allow(dead_code)] // #16（ai.models / サインイン確認）以降の RPC タイムアウト設定向けビルダー
     pub fn with_rpc_timeout(mut self, timeout: Duration) -> Self {
         self.rpc_timeout = timeout;
         self
@@ -528,6 +530,7 @@ impl PiEventParser {
     }
 
     /// 送信した RPC 要求の ID とコマンド名を照合テーブルに登録する。
+    #[allow(dead_code)] // テストおよび将来の追加 RPC コマンド照合向け
     pub fn register_request(&mut self, id: impl Into<String>, command: impl Into<String>) {
         self.pending_requests.insert(id.into(), command.into());
     }

@@ -18,7 +18,7 @@ use gateway::token::{
     PairingToken, TokenFileSource, load_or_create_token, replace_token, revoke_token, token_path,
 };
 use gateway::web::{INDEX_PATH, SharedWebSource, WebAssets};
-use gateway::{GatewayState, HostInfoProvider, bind_listener, serve};
+use gateway::{GatewayState, HostInfoProvider, bind_listeners, serve};
 use rust_embed::RustEmbed;
 use store::handle::StoreHandle;
 
@@ -143,14 +143,18 @@ async fn run_serve() -> std::result::Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let listener = bind_listener(port).await?;
+    let listeners = bind_listeners(port).await?;
+    let addrs: Vec<String> = listeners
+        .iter()
+        .filter_map(|l| l.local_addr().ok().map(|a| a.to_string()))
+        .collect();
     tracing::info!(
-        addr = %listener.local_addr()?,
+        addr = %addrs.join(", "),
         data_dir = %data_dir.display(),
         "待ち受けを開始しました"
     );
     let web: SharedWebSource = Arc::new(WebAssets);
-    serve(listener, state, web).await?;
+    serve(listeners, state, web).await?;
     Ok(())
 }
 

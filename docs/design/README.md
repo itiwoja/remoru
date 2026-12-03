@@ -18,7 +18,7 @@ UI の見た目の正は `ui/mock/client.html`（モック）。`ui/mock/host.ht
 - **クライアント**：表示と操作だけを行う。次の2種類で、機能は同じ
   - exe `remoru-client`：Slint 製。Windows / Linux
   - Web：ホストが配信する。ブラウザで `https://<マシン名>.<tailnet>.ts.net/` を開く
-- **接続**：Tailscale（LAN 内は IP 直結も可）
+- **接続**：Tailscale
 - **AI**：ハーネスを選んで使う。Pi（既定）・OpenCode・Claude Code。どれもホストに入っている CLI を、ホストのユーザーの設定と認証のまま動かす
 - **利用者**：1ホスト1ユーザー。友人は自分のホストを立てて使う
 

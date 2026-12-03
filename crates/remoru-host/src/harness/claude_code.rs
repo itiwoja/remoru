@@ -92,12 +92,14 @@ impl ClaudeCodeHarness {
     }
 
     /// 起動時の追加 CLI 引数を設定する（主にテスト用）。
+    #[allow(dead_code)] // テストおよび将来の CLI オプション拡張向けビルダー
     pub fn with_extra_args(mut self, args: Vec<String>) -> Self {
         self.extra_args = args;
         self
     }
 
     /// `claude auth status --json` のタイムアウトを設定する。
+    #[allow(dead_code)] // テストおよび #16 以降の認証確認タイムアウト設定向けビルダー
     pub fn with_auth_timeout(mut self, timeout: Duration) -> Self {
         self.auth_timeout = timeout;
         self
