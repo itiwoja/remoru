@@ -96,7 +96,7 @@ cargo workspace の3 crate と、npm の `web/`。依存は host・client・web 
 | `~/remoru/repos/` | リポジトリの既定保存先 | 0755 |
 | `/etc/systemd/system/remoru.service` | unit。`User=<実行者>`、`ExecStart=remoru host serve`、`Restart=on-failure` | — |
 
-- AI のクレデンシャルは remoru のデータに置かない。各 CLI の保存先（[01](01_requirements.md#ai-サインイン)）をそのまま使う
+- AI のクレデンシャルは remoru のデータに置かない。各 CLI の保存先（[01](01_requirements.md#ai-サインイン)）に登録する
 - `install` は実行者のログインシェルの `PATH` を unit の `Environment=PATH=` に書く。nvm や `~/.local/bin` に入れた CLI（pi・opencode・claude）を systemd からも見つけるため
 - 待ち受けは `127.0.0.1:4649` と Tailscale の IPv4（`tailscale ip -4`）だけ。`0.0.0.0` では開かない。WebSocket は `/remoru`、それ以外のパスは Web の配信
 - 環境変数は次の3つと `PATH` だけ。`install` で `--port` / `--data-dir` を指定したら、unit の環境変数に書く

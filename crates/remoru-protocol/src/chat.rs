@@ -79,7 +79,7 @@ pub struct HarnessStatus {
     pub signed_in: bool,
 }
 
-/// `ai.signin.status` の data（begin / token の応答も同じ形）。
+/// `ai.signin.status` の data（`ai.signin.token` の応答と状態変化時の配信も同じ形）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "protocol.gen.ts")]

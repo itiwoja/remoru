@@ -73,4 +73,12 @@ impl HarnessRegistry {
             .filter(|kind| self.entries.iter().any(|(k, _)| k == kind))
             .collect()
     }
+
+    /// 登録済みのハーネス実装を安定した順（Pi → OpenCode → Claude Code）で返す。
+    pub fn all(&self) -> Vec<Arc<dyn Harness>> {
+        HARNESS_ORDER
+            .into_iter()
+            .filter_map(|kind| self.get(kind))
+            .collect()
+    }
 }

@@ -33,7 +33,10 @@ use crate::gateway::web::TestAssets;
 use crate::gateway::{GatewayState, HostInfoProvider, router};
 use crate::gitops::GitOps;
 use crate::harness::registry::HarnessRegistry;
-use crate::harness::{Harness, HarnessError, Run, RunDone, RunEvent, RunRequest, abort_channel};
+use crate::harness::{
+    AbortSignal, Harness, HarnessError, Run, RunDone, RunEvent, RunRequest, SigninBeginOutcome,
+    abort_channel,
+};
 use crate::id::new_ulid;
 use crate::session::{
     RuntimeHostInfo, build_dispatcher_with_harnesses, build_dispatcher_with_host_info,
@@ -185,6 +188,22 @@ impl Harness for FakeHarness {
                 }])
             }
         }
+    }
+
+    async fn signin_begin(
+        &self,
+        _provider: Option<&str>,
+        _abort: AbortSignal,
+    ) -> Result<SigninBeginOutcome, HarnessError> {
+        Ok(SigninBeginOutcome::AlreadySignedIn)
+    }
+
+    async fn signin_token(
+        &self,
+        _provider: Option<&str>,
+        _token: &str,
+    ) -> Result<(), HarnessError> {
+        Ok(())
     }
 
     async fn start(&self, req: RunRequest) -> Result<Run, HarnessError> {
@@ -1131,11 +1150,15 @@ async fn tree_delete_during_delayed_signin_serializes_with_chat_send_without_blo
         .expect("ワークツリーとセッションの登録に失敗");
 
     let gitops = Arc::new(GitOps::with_repos_root(store.clone(), repos_root));
-    let dispatcher = crate::session::build_dispatcher_with_handlers(
+    let ai_handler = Arc::new(crate::session::ai::AiHandler::new(
+        host_info.registry.clone(),
+    ));
+    let dispatcher = crate::session::build_dispatcher_with_all_handlers(
         store.clone(),
         gateway.sender(),
         Arc::clone(&host_info.shell_handler),
         Arc::clone(&host_info.chat_handler),
+        ai_handler,
         gitops,
     );
     let dispatcher_handle = tokio::spawn(dispatcher.run(inbound_rx));

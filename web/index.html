@@ -150,11 +150,68 @@
           </div>
         </div>
         <div class="setting-group">
+          <div class="field-label" id="aiSigninSettingLabel"></div>
+          <div class="field-desc" id="aiSigninSettingDesc"></div>
+          <button type="button" class="btn btn-ghost" id="openAiSigninBtn"></button>
+        </div>
+        <div class="setting-group">
           <button type="button" class="btn btn-ghost" id="forgetTokenBtn"></button>
         </div>
       </div>
       <div class="settings-pane" role="tabpanel" id="pane-extensions" aria-labelledby="tab-extensions" hidden>
-        <div class="ext-empty" id="extEmpty"></div>
+        <section class="ai-signin modal-body" id="aiSigninSection" aria-labelledby="aiSigninTitle">
+          <div class="ai-signin-head">
+            <h3 class="ai-signin-title" id="aiSigninTitle"></h3>
+            <p class="field-desc" id="aiSigninDesc"></p>
+          </div>
+          <div class="ai-signin-list" id="aiSigninList" role="list"></div>
+          <div class="ai-signin-panel" id="aiSigninPanel" hidden>
+            <div class="ai-signin-panel-head">
+              <h4 class="ai-signin-target" id="aiSigninTargetTitle"></h4>
+            </div>
+            <div class="ai-signin-notice ok" id="aiSigninSuccess" role="status" hidden></div>
+            <div class="field-error" id="aiSigninError" role="alert" hidden></div>
+            <div class="ai-signin-method" id="aiSigninMethodBrowser">
+              <div class="field-label" id="aiSigninMethodBrowserLabel"></div>
+              <div class="field-desc" id="aiSigninMethodBrowserDesc"></div>
+              <div class="ai-signin-actions">
+                <button type="button" class="btn btn-primary" id="aiSigninBeginBtn"></button>
+                <button type="button" class="btn btn-ghost" id="aiSigninRetryBtn" hidden></button>
+              </div>
+              <div class="ai-signin-flow" id="aiSigninFlow" hidden>
+                <div class="field-label" id="aiSigninUrlLabel"></div>
+                <div class="ai-signin-url-box" id="aiSigninUrlText"></div>
+                <div class="ai-signin-actions">
+                  <a class="btn btn-primary ai-signin-link" id="aiSigninOpenUrl" target="_blank" rel="noopener noreferrer"></a>
+                  <button type="button" class="btn btn-ghost" id="aiSigninCopyUrl" data-action="copy"></button>
+                </div>
+                <div class="ai-signin-code-wrap" id="aiSigninCodeWrap" hidden>
+                  <div class="field-label" id="aiSigninCodeLabel"></div>
+                  <div class="ai-signin-code-row">
+                    <code class="ai-signin-code" id="aiSigninCodeText"></code>
+                    <button type="button" class="btn btn-ghost" id="aiSigninCopyCode" data-action="copy"></button>
+                  </div>
+                </div>
+                <div class="ai-signin-waiting" id="aiSigninWaiting" role="status"></div>
+              </div>
+              <div class="ai-signin-notice expired" id="aiSigninExpired" role="status" hidden></div>
+            </div>
+            <form class="ai-signin-method" id="aiSigninTokenForm" novalidate>
+              <label class="field-label" for="aiSigninTokenInput" id="aiSigninMethodTokenLabel"></label>
+              <div class="field-desc" id="aiSigninMethodTokenDesc"></div>
+              <div class="ai-signin-token-row">
+                <input
+                  class="field-input"
+                  id="aiSigninTokenInput"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button type="submit" class="btn btn-primary" id="aiSigninTokenSubmit"></button>
+              </div>
+            </form>
+          </div>
+        </section>
       </div>
     </div>
   </div>

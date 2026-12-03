@@ -448,7 +448,7 @@ describe("Web UI (#9)", () => {
     });
   });
 
-  describe("7. SCR-014 設定の即時反映・localStorage 永続化・空の拡張タブ", () => {
+  describe("7. SCR-014 設定の即時反映・localStorage 永続化・拡張タブ", () => {
     it("言語・文字サイズ・テーマ・送信キーが即反映され localStorage(remoru.ui) に残り再読込で復元される", () => {
       ui = initUi({});
       ui.openSettingsModal();
@@ -500,7 +500,7 @@ describe("Web UI (#9)", () => {
       expect(ui.getSettings().sendKey).toBe("ctrl-enter");
     });
 
-    it("空の「拡張」タブがあり、検索・インストール UI は存在しない", () => {
+    it("「拡張」タブに AI サインインのセクションがあり、検索・インストール UI は存在しない", () => {
       ui = initUi({});
       ui.openSettingsModal();
 
@@ -515,7 +515,8 @@ describe("Web UI (#9)", () => {
       extTab.click();
       expect(extPane.hidden).toBe(false);
       expect(generalPane.hidden).toBe(true);
-      expect(extPane.textContent).toContain(t("ja", "settings.extensionsEmpty"));
+      expect(extPane.querySelector("#aiSigninSection")).not.toBeNull();
+      expect(extPane.querySelector("#extEmpty")).toBeNull();
       expect(extPane.querySelector("#extSearch")).toBeNull();
       expect(extPane.querySelector("[data-install]")).toBeNull();
     });
