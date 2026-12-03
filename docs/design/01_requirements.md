@@ -94,7 +94,7 @@ Pi はハーネスではなくプロバイダ（`anthropic`・`opencode-go` な�
 1. ホストで各 CLI のログイン（`pi auth login <provider> --no-browser` / OpenCode サーバーの OAuth 接続 / `claude auth login`）を始め、認証 URL をクライアントに出す。ユーザーが自分のブラウザで認証すると、ホストが検知してサインイン済みになる
 2. API キーかトークンを貼ってホストへ送る。ホストはそれを各 CLI の保存先に登録する（例：OpenCode Go の API キー）
 
-- クレデンシャルは各 CLI がホストのユーザーのホームに置くもの（`~/.pi/agent/auth.json`・`~/.local/share/opencode/auth.json`・`~/.claude/.credentials.json`）をそのまま使う。remoru は複製も保存もしない。トークンの更新は各 CLI に任せる
+- クレデンシャルは remoru のデータには置かず、各 CLI の保存先に登録する。ホストが実機の CLI に合わせて選ぶ（Pi は `~/.pi/agent/auth.json`、Claude Code は `~/.claude/settings.json` の `env`、OpenCode はサーバーの HTTP API 経由で OpenCode 自身に永続化させる）。書き込むときは 0600 で原子的に更新し、既存の設定を消さない。トークンの更新は各 CLI に任せる
 - ホストですでにログイン済みの CLI は、何もしなくてもサインイン済みとして扱う
 - クレデンシャルはクライアントに残さない
 - 認証の失敗・URL の期限切れでは未サインインのままにして、やり直しを案内する
@@ -121,7 +121,7 @@ Pi はハーネスではなくプロバイダ（`anthropic`・`opencode-go` な�
 
 ### 拡張タブ
 
-- 設定に空の「拡張」タブだけ置く。中身はない
+- 設定に「拡張」タブを置き、AI サインイン（SCR-007）をここから開く
 
 ## 非機能
 

@@ -43,7 +43,7 @@ export type AiSigninBeginResponse = { authUrl: string,
 userCode: string | null, expiresIn: number, };
 
 /**
- * `ai.signin.status` の data（begin / token の応答も同じ形）。
+ * `ai.signin.status` の data（`ai.signin.token` の応答と状態変化時の配信も同じ形）。
  */
 export type AiSigninStatusResponse = { statuses: Array<HarnessStatus>, };
 
