@@ -2,12 +2,18 @@ import "./style.css";
 import "./connect.css";
 import { initUi } from "./ui";
 import { mountAiSignin, type AiSigninController } from "./ai-signin";
+import { mountChatUi, type ChatUiController } from "./chat-ui";
 import { ConnClient, isPlainHttp, loadSavedLang } from "./conn";
 import { mountConnectView } from "./connect";
+import { t } from "./i18n";
 import { createConnStore } from "./state";
 import { mountShellUi, type ShellUiController } from "./shell-ui";
 import { mountHistoryView } from "./history";
-import type { AiSigninBeginResponse, AiSigninStatusResponse } from "./protocol.gen";
+import type {
+  AiSigninBeginResponse,
+  AiSigninStatusResponse,
+  FileReadResponse,
+} from "./protocol.gen";
 import {
   bindUiBridge,
   createUiClient,
@@ -26,6 +32,31 @@ const store = createConnStore({
 const client = new ConnClient({ store });
 export const uiClient = createUiClient(client);
 
+let bridgeRef: UiBridgeController | null = null;
+let aiSigninRef: AiSigninController | null = null;
+let chatUiRef: ChatUiController | null = null;
+
+function handleOpenFile(path: string): void {
+  const sessionId = ui.getActiveSelection()?.sessionId;
+  if (!sessionId) return;
+  ui.setFilesOpen(true);
+  void uiClient
+    .request<FileReadResponse>("file.read", { sessionId, path })
+    .then((file) => {
+      ui.renderFileContent(file);
+    })
+    .catch(() => {
+      const filesBody = document.getElementById("filesBody");
+      if (filesBody) {
+        const note = document.createElement("div");
+        note.className = "files-note";
+        note.setAttribute("role", "alert");
+        note.textContent = t(ui.getSettings().lang, "error.unknown");
+        filesBody.replaceChildren(note);
+      }
+    });
+}
+
 const threadEl = document.getElementById("thread");
 
 export const historyView = threadEl
@@ -33,16 +64,20 @@ export const historyView = threadEl
       container: threadEl,
       transport: client,
       store,
+      onOpenFile: handleOpenFile,
     })
   : null;
 
-let bridgeRef: UiBridgeController | null = null;
-let aiSigninRef: AiSigninController | null = null;
 export const ui = initUi({
   client: uiClient,
   manageThread: !historyView,
   onSelectSession: (sessionId, repoId, branch) => {
     bridgeRef?.handleSelectSession(sessionId, repoId, branch);
+  },
+  onSend: (text) => {
+    if (!text.startsWith("!")) {
+      chatUiRef?.submit(text);
+    }
   },
   onForgetToken: () => {
     bridgeRef?.handleForgetToken();
@@ -65,6 +100,17 @@ export const aiSignin: AiSigninController | null = aiSigninRoot
       lang: ui.getSettings().lang,
       isPlainHttp: store.getState().isPlainHttp,
       isConnected: () => store.getState().phase === "connected",
+      onStatusChange: (statuses) => {
+        chatUiRef?.handleEnvelope({
+          v: 1,
+          id: "local-signin",
+          type: "ai.signin.status",
+          ref: null,
+          seq: null,
+          data: { statuses },
+          error: null,
+        });
+      },
       client: {
         getStatus: () => uiClient.request<AiSigninStatusResponse>("ai.signin.status", {}),
         beginSignin: (req) =>
@@ -86,6 +132,73 @@ export const shellUi: ShellUiController = mountShellUi({
   shouldSend: (e) => ui.shouldSend(e),
 });
 
+// #17 のチャット UI は shellUi の後に生成し、! コマンドをシェル側へ優先させる。
+const composerEl = document.getElementById("composer");
+const inputEl = document.getElementById("input") as HTMLTextAreaElement | null;
+const sendBtn = document.getElementById("send") as HTMLButtonElement | null;
+const effortEl = document.getElementById("effort");
+const effortBtn = document.getElementById("effortBtn") as HTMLButtonElement | null;
+const effortMenu = document.getElementById("effortMenu");
+const modelTextEl = document.getElementById("modelText");
+const effortTextEl = document.getElementById("effortText");
+
+export const chatUi: ChatUiController | null =
+  threadEl &&
+  composerEl &&
+  inputEl &&
+  sendBtn &&
+  effortEl &&
+  effortBtn &&
+  effortMenu &&
+  modelTextEl &&
+  effortTextEl
+    ? mountChatUi({
+        transport: {
+          request: (type, data) => uiClient.request(type, data),
+          onMessage: (listener) => client.onMessage(listener),
+        },
+        threadEl,
+        composerEl,
+        inputEl,
+        sendBtn,
+        effortEl,
+        effortBtn,
+        effortMenu,
+        modelTextEl,
+        effortTextEl,
+        getLang: () => ui.getSettings().lang,
+        getSessionId: () => ui.getActiveSelection()?.sessionId ?? null,
+        getRepoHarness: () => ui.getActiveRepoHarness(),
+        isPlainHttp: () => store.getState().isPlainHttp,
+        isConnected: () => store.getState().phase === "connected",
+        getCapabilities: () => store.getState().welcome?.capabilities ?? [],
+        getActiveRuns: () => store.getState().welcome?.activeRuns ?? [],
+        getHistoryMessages: () => historyView?.getMessages() ?? [],
+        reloadHistory: () => {
+          historyView?.reload();
+        },
+        onOpenSignin: () => {
+          ui.openAiSigninModal();
+        },
+        onOpenFile: handleOpenFile,
+        onFocusThread: () => {
+          window.focus();
+          inputEl.focus();
+        },
+        onSelectThread: (sessionId) => {
+          if (ui.getActiveSelection()?.sessionId !== sessionId) {
+            void ui.openSession(sessionId);
+          }
+        },
+        shouldSend: (e) => ui.shouldSend(e),
+        getThreadLabel: (sessionId) =>
+          sessionId && ui.getActiveSelection()?.sessionId !== sessionId
+            ? ""
+            : (ui.getActiveThreadLabel() ?? ui.getActiveSelection()?.sessionId ?? ""),
+      })
+    : null;
+chatUiRef = chatUi;
+
 export const bridge: UiBridgeController = bindUiBridge({
   client,
   ui,
@@ -93,6 +206,7 @@ export const bridge: UiBridgeController = bindUiBridge({
   store,
   historyView,
   shellUi,
+  chatUi,
   threadEl,
   manageThread: !historyView,
   hostLabel: window.location.host,
@@ -114,6 +228,8 @@ store.subscribe((state) => {
     ui.setSettings({ lang: state.lang });
   }
   shellUi.setLang(state.lang);
+  chatUi?.setLang(state.lang);
+  chatUi?.setPlainHttp(state.isPlainHttp);
   aiSignin?.setLang(state.lang);
   aiSignin?.setPlainHttp(state.isPlainHttp);
 });

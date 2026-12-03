@@ -228,13 +228,15 @@
     background: var(--accent-soft); border: 1px solid var(--accent-line); padding: 10px 14px; border-radius: 14px; white-space: pre-wrap;
   }
   /* 自分の発言の下のボタン（コピー・編集・再送信） */
-  .msg-actions { display: flex; gap: 2px; }
+  .msg-actions { display: flex; align-items: center; gap: 4px; }
   .msg-action {
     display: grid; place-items: center; padding: 5px; border-radius: 6px; color: var(--text-3);
   }
   .msg-action svg { width: 15px; height: 15px; }
-  .msg-action:hover { background: var(--panel-2); color: var(--text); }
+  .msg-action:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+  .msg-action:disabled { opacity: .4; cursor: default; }
   .msg-action.done { color: var(--ok); }
+  .msg-copy-feedback { font-size: 11.5px; color: var(--text-2); }
   /* 編集中 */
   .msg-edit { width: 100%; }
   .msg-edit textarea {
@@ -398,13 +400,28 @@
   .effort-item .name { font-size: 13px; color: var(--text-2); transition: color .2s; }
   .effort-item:hover .name, .effort-item[aria-checked="true"] .name { color: var(--text); }
   .effort-sep { height: 1px; background: var(--border); margin: 5px 6px; }
+  .effort-section[hidden] { display: none; }
+  .effort-harness {
+    display: flex; gap: 3px; margin: 2px 6px 4px; padding: 3px;
+    border-radius: 10px; background: var(--panel-2);
+  }
+  .effort-harness button {
+    flex: 1; padding: 5px 8px; border-radius: 7px; font-size: 12px;
+    color: var(--text-2); white-space: nowrap; transition: background .15s, color .15s;
+  }
+  .effort-harness button:hover { color: var(--text); }
+  .effort-harness button[aria-checked="true"] {
+    background: var(--panel); color: var(--text); font-weight: 600;
+    box-shadow: 0 1px 3px rgba(60, 30, 15, .14);
+  }
+  .effort-empty { padding: 8px 10px; font-size: 12.5px; color: var(--text-3); }
   /* エフォート：切り替えスイッチ。選んだところへ白い背景がすべって動く */
   .eseg {
-    position: relative; display: grid; grid-template-columns: repeat(4, 1fr);
+    position: relative; display: grid; grid-template-columns: repeat(var(--effort-cols, 4), 1fr);
     margin: 4px 8px 0; padding: 3px; border-radius: 11px; background: var(--panel-2);
   }
   .eseg-thumb {
-    position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 4);
+    position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--effort-cols, 4));
     border-radius: 8px; background: var(--panel); box-shadow: 0 1px 3px rgba(60, 30, 15, .14);
     transition: transform .3s cubic-bezier(.3, .7, .2, 1);
   }
@@ -425,6 +442,32 @@
   }
   .send:hover:not(:disabled) { background: var(--accent-hover); }
   .send:disabled { opacity: .35; cursor: default; }
+  .send.chat-abort {
+    width: auto; min-width: 32px; height: 32px; padding: 0 12px; border-radius: 999px;
+    background: var(--del); color: var(--accent-text); font-size: 12px; font-weight: 600;
+  }
+  .send.chat-abort:hover:not(:disabled) { background: var(--del); opacity: .9; }
+
+  /* ---------- チャット案内・状態（サインイン・ハーネス警告・中断/失敗） ---------- */
+  .chat-notices { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+  .chat-notices[hidden] { display: none; }
+  .chat-notice {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 7px 10px; border-radius: 9px; font-size: 12.5px;
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text-2);
+  }
+  .chat-notice.warn {
+    background: var(--accent-soft); border-color: var(--accent-line); color: var(--text);
+  }
+  .chat-notice.err {
+    background: var(--accent-soft); border-color: var(--accent-line); color: var(--del);
+  }
+  .chat-notice-text { flex: 1; min-width: 0; }
+  .chat-notice-btn {
+    padding: 3px 9px; border-radius: 6px; font-size: 12px; font-weight: 600;
+    background: var(--accent); color: var(--accent-text); flex: none;
+  }
+  .chat-notice-btn:hover { background: var(--accent-hover); }
 
   /* ---------- 設定モーダル ---------- */
   .overlay {
@@ -961,6 +1004,7 @@ const I18N = {
     settings: "設定",
     placeholder: "! で始めるとシェルを実行",
     shellRunning: "実行中",
+    harness: "ハーネス",
     effort: "エフォート",
     model: "モデル",
     effortLow: "低",
@@ -1037,6 +1081,7 @@ const I18N = {
     settings: "Settings",
     placeholder: "Start with ! to run a shell command",
     shellRunning: "Running",
+    harness: "Harness",
     effort: "Effort",
     model: "Model",
     effortLow: "Low",
@@ -1124,6 +1169,7 @@ const state = {
   fontSize: load("fontSize") || "medium",
   theme: load("theme") || "system",
   sendMode: load("sendMode") || "enter",
+  harness: load("harness") || "claude-code",
   effort: load("effort") || "medium",
   model: load("model") || "opus",
   current: { p: "web", w: "login" },
@@ -2656,7 +2702,12 @@ $("sendSwitch").addEventListener("click", (e) => {
   applySendMode();
 });
 
-/* ---- モデルとエフォート（送信ボタンの左のメニューで選ぶ） ---- */
+/* ---- ハーネス・モデル・エフォート（送信ボタンの左の 3 段メニューで選ぶ） ---- */
+const HARNESSES = [
+  { id: "pi", name: "Pi" },
+  { id: "opencode", name: "OpenCode" },
+  { id: "claude-code", name: "Claude Code" },
+];
 const MODELS = [
   { id: "opus", name: "Opus 5.5" },
   { id: "sonnet", name: "Sonnet 5.5" },
@@ -2677,13 +2728,20 @@ function renderEffort() {
         <span class="grow name">${esc(name)}</span>
       </button>`;
   $("effortMenu").innerHTML = `
+    <div class="effort-title">${esc(t("harness"))}</div>
+    <div class="effort-harness" role="radiogroup" aria-label="${esc(t("harness"))}">
+      ${HARNESSES.map((h) => `<button type="button" role="menuitemradio" aria-checked="${h.id === state.harness}" data-harness="${h.id}">${esc(h.name)}</button>`).join("")}
+    </div>
+    <div class="effort-sep"></div>
     <div class="effort-title">${esc(t("model"))}</div>
     ${MODELS.map((x) => item(x.id, x.id === state.model, x.name)).join("")}
-    <div class="effort-sep"></div>
-    <div class="effort-title">${esc(t("effort"))}</div>
-    <div class="eseg" id="effortSeg" role="radiogroup" aria-label="${esc(t("effort"))}">
-      <span class="eseg-thumb" id="effortThumb"></span>
-      ${EFFORTS.map((x) => `<button role="radio" data-effort="${x.id}">${esc(t(x.key))}</button>`).join("")}
+    <div class="effort-section" data-section="effort">
+      <div class="effort-sep"></div>
+      <div class="effort-title">${esc(t("effort"))}</div>
+      <div class="eseg" id="effortSeg" role="radiogroup" aria-label="${esc(t("effort"))}">
+        <span class="eseg-thumb" id="effortThumb"></span>
+        ${EFFORTS.map((x) => `<button role="radio" data-effort="${x.id}">${esc(t(x.key))}</button>`).join("")}
+      </div>
     </div>`;
   $("effortMenu").prepend(modelHl);
   glide(modelHl, $("effortMenu").querySelector("[data-model][aria-checked=\"true\"]"));
@@ -2739,6 +2797,13 @@ $("effortBtn").addEventListener("click", (e) => {
 });
 $("effortMenu").addEventListener("click", (e) => {
   e.stopPropagation();
+  const h = e.target.closest("[data-harness]");
+  if (h) {
+    state.harness = h.dataset.harness;
+    save("harness", state.harness);
+    renderEffort();
+    return;
+  }
   const mdl = e.target.closest("[data-model]");
   if (mdl) { setModel(mdl.dataset.model); mdl.focus(); return; }
   const seg = e.target.closest("#effortSeg [data-effort]");
