@@ -32,12 +32,21 @@ export interface ShellUiOptions {
   shellWhereEl?: HTMLElement | null;
 }
 
+export interface TrackedShellRun {
+  reqId: string | null;
+  runId: string | null;
+  sessionId: string;
+  command: string;
+  cardEl: HTMLElement;
+}
+
 export interface ShellUiController {
   setSession: (sessionId: string | null, cwd?: string) => void;
   setLang: (lang: Lang) => void;
   isShellMode: () => boolean;
   getActiveRunId: () => string | null;
   getTrackedRunCount: () => number;
+  getTrackedRuns?: () => TrackedShellRun[];
   submitCommand: (command: string) => boolean;
   abortActive: () => boolean;
   handleEnvelope: (env: Envelope) => void;
@@ -772,6 +781,33 @@ export function mountShellUi(options: ShellUiOptions): ShellUiController {
     isShellMode,
     getActiveRunId: () => activeRun?.runId ?? null,
     getTrackedRunCount: () => pendingByReqId.size + runsByRunId.size,
+    getTrackedRuns: () => {
+      const seen = new Set<ShellRunView>();
+      const out: TrackedShellRun[] = [];
+      for (const run of pendingByReqId.values()) {
+        if (seen.has(run)) continue;
+        seen.add(run);
+        out.push({
+          reqId: run.reqId,
+          runId: run.runId,
+          sessionId: run.sessionId,
+          command: run.command,
+          cardEl: run.cardEl,
+        });
+      }
+      for (const run of runsByRunId.values()) {
+        if (seen.has(run)) continue;
+        seen.add(run);
+        out.push({
+          reqId: run.reqId,
+          runId: run.runId,
+          sessionId: run.sessionId,
+          command: run.command,
+          cardEl: run.cardEl,
+        });
+      }
+      return out;
+    },
     submitCommand,
     abortActive,
     handleEnvelope,

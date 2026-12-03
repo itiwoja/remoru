@@ -26,6 +26,17 @@ export interface HistoryTransport {
   markHistoryReloaded?: () => void;
 }
 
+export interface HistoryRenderContext {
+  sessionId: string | null;
+  loading: boolean;
+  reloading: boolean;
+}
+
+export type HistoryPrepareRender = (
+  messages: ReadonlyArray<HistMessage>,
+  context: HistoryRenderContext,
+) => ReadonlyArray<HistMessage>;
+
 export interface HistoryViewOptions {
   container: HTMLElement;
   transport: HistoryTransport;
@@ -36,6 +47,7 @@ export interface HistoryViewOptions {
   pathLabel?: string;
   onOpenFile?: (path: string) => void;
   renderShellMessage?: (message: HistMessage) => HTMLElement;
+  prepareRender?: HistoryPrepareRender;
 }
 
 export interface HistoryViewController {
@@ -45,6 +57,7 @@ export interface HistoryViewController {
   clear(): void;
   setLang(lang: Lang): void;
   setContext(ctx: { hostLabel?: string; pathLabel?: string }): void;
+  setPrepareRender?: (prepare: HistoryPrepareRender | null) => void;
   getMessages(): ReadonlyArray<HistMessage>;
   hasMore(): boolean;
   getOldestSeq(): number | null;
@@ -127,6 +140,7 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
   const { container, transport, store, onOpenFile, renderShellMessage } = options;
   const pageLimit = Math.max(1, Math.floor(options.pageLimit ?? DEFAULT_HIST_MORE_LIMIT));
 
+  let prepareRender: HistoryPrepareRender | null = options.prepareRender ?? null;
   let lang: Lang = options.lang ?? store?.getState().lang ?? "ja";
   let hostLabel = options.hostLabel ?? "";
   let pathLabel = options.pathLabel ?? "";
@@ -327,6 +341,10 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
       return;
     }
 
+    const visibleMessages = prepareRender
+      ? prepareRender(messages, { sessionId, loading, reloading })
+      : messages;
+
     if (messages.length === 0 && !reloading) {
       renderEmpty();
       return;
@@ -370,7 +388,7 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
       inner.appendChild(noMore);
     }
 
-    for (const m of messages) {
+    for (const m of visibleMessages) {
       inner.appendChild(buildMessageElement(m));
     }
 
@@ -585,6 +603,9 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
       if (ctx.hostLabel !== undefined) hostLabel = ctx.hostLabel;
       if (ctx.pathLabel !== undefined) pathLabel = ctx.pathLabel;
       render();
+    },
+    setPrepareRender(next: HistoryPrepareRender | null) {
+      prepareRender = next;
     },
     getMessages() {
       return messages;

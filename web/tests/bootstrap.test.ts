@@ -570,4 +570,962 @@ describe("M2 の起動結線", () => {
     first.connectView.dispose();
     first.ui.destroy();
   });
+
+  it("10. main.ts がアダプタを initUi に注入して起動し、接続状態・リポジトリ操作・トークン削除が WebSocket と連動する", async () => {
+    mountIndexBody();
+    localStorage.setItem(TOKEN_STORAGE_KEY, "tok-adapter");
+    globalThis.WebSocket = BootstrapFakeWebSocket as unknown as typeof WebSocket;
+
+    const mod = await import("../src/main");
+    cleanups.push(() => {
+      mod.bridge.dispose();
+      mod.uiClient.dispose();
+      mod.shellUi.destroy();
+      mod.historyView?.dispose();
+      mod.connectView.dispose();
+      mod.ui.destroy();
+    });
+
+    const ws = BootstrapFakeWebSocket.instances[0];
+    ws.emitOpen();
+    ws.emitEnvelope({
+      v: 1,
+      id: "h-w-adapter",
+      type: "conn.welcome",
+      ref: null,
+      seq: null,
+      data: {
+        hostVersion: "0.1.0",
+        currentSeq: 1,
+        capabilities: ["pi"],
+        activeRuns: [],
+      },
+      error: null,
+    });
+
+    // conn.welcome でサイドバーの接続状態がオンラインになる
+    const connEl = document.getElementById("conn")!;
+    expect(connEl.classList.contains("off")).toBe(false);
+
+    // repo.changed ★ がサイドバーに反映され、トグル展開で tree.list が送られる
+    ws.emitEnvelope({
+      v: 1,
+      id: "h-rc-1",
+      type: "repo.changed",
+      ref: null,
+      seq: 2,
+      data: {
+        repos: [
+          {
+            repoId: "repo-1",
+            name: "remoru",
+            defaultBranch: "main",
+            harness: "pi",
+            status: "ready",
+          },
+        ],
+      },
+      error: null,
+    });
+
+    const toggleBtn = document.querySelector<HTMLButtonElement>('[data-toggle="repo-1"]');
+    expect(toggleBtn).not.toBeNull();
+    toggleBtn!.click();
+
+    const treeListReq = ws.sentEnvelopes().find((e) => e.type === "tree.list");
+    expect(treeListReq).toBeDefined();
+    expect(treeListReq?.data).toEqual({ repoId: "repo-1" });
+
+    ws.emitEnvelope({
+      v: 1,
+      id: "h-tl-1",
+      type: "tree.list",
+      ref: treeListReq!.id,
+      seq: null,
+      data: {
+        worktrees: [{ branch: "main", isMain: false, sessionId: "sess-from-tree" }],
+      },
+      error: null,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(
+      document.querySelector('.worktree[data-repo="repo-1"][data-branch="main"]'),
+    ).not.toBeNull();
+
+    // 設定モーダルの「このブラウザからトークンを消す」でトークン削除＋切断される
+    mod.ui.openSettingsModal();
+    document.getElementById("forgetTokenBtn")!.click();
+    expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
+    expect(ws.readyState).toBe(BootstrapFakeWebSocket.CLOSED);
+    expect(connEl.classList.contains("off")).toBe(true);
+  });
+
+  it("12. 起動コード経由でワークツリー選択すると historyView.load と shellUi.setSession が両方呼ばれ ! 入力が shell.exec になる", async () => {
+    mountIndexBody();
+    localStorage.setItem(TOKEN_STORAGE_KEY, "tok-shell-wire");
+    globalThis.WebSocket = BootstrapFakeWebSocket as unknown as typeof WebSocket;
+
+    const mod = await import("../src/main");
+    cleanups.push(() => {
+      mod.bridge.dispose();
+      mod.uiClient.dispose();
+      mod.shellUi.destroy();
+      mod.historyView?.dispose();
+      mod.connectView.dispose();
+      mod.ui.destroy();
+    });
+
+    const ws = BootstrapFakeWebSocket.instances[0];
+    ws.emitOpen();
+    ws.emitEnvelope({
+      v: 1,
+      id: "h-w-shell",
+      type: "conn.welcome",
+      ref: null,
+      seq: null,
+      data: {
+        hostVersion: "0.1.0",
+        currentSeq: 1,
+        capabilities: ["pi"],
+        activeRuns: [],
+      },
+      error: null,
+    });
+
+    mod.ui.setRepos(
+      [
+        {
+          repoId: "repo-1",
+          name: "remoru",
+          defaultBranch: "main",
+          harness: "pi",
+          status: "ready",
+        },
+      ],
+      {
+        "repo-1": [{ branch: "feat/shell", isMain: false, sessionId: "sess-shell-12" }],
+      },
+    );
+
+    // 本番と同じくサイドバーのワークツリーボタンをクリックして選択する（setSession 直接呼び出しはしない）
+    const wtBtn = document.querySelector<HTMLButtonElement>(
+      '.worktree[data-repo="repo-1"][data-branch="feat/shell"]',
+    );
+    expect(wtBtn).not.toBeNull();
+    wtBtn!.click();
+
+    // historyView.load が走って hist.load が送られていること
+    const histReq = ws.sentEnvelopes().find((e) => e.type === "hist.load");
+    expect(histReq?.data).toEqual({ sessionId: "sess-shell-12" });
+
+    // hist.load 応答を返す
+    ws.emitEnvelope({
+      v: 1,
+      id: "h-hl-12",
+      type: "hist.load",
+      ref: histReq!.id,
+      seq: null,
+      data: {
+        messages: [],
+        oldestSeq: null,
+        hasMore: false,
+      } satisfies HistLoadResponse,
+      error: null,
+    });
+
+    // ! コマンドを入力して Enter 送信すると shell.exec が送られること
+    const input = document.getElementById("input") as HTMLTextAreaElement;
+    input.value = "!echo wired";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(mod.shellUi.isShellMode()).toBe(true);
+    expect(document.getElementById("shellWhere")?.textContent).toContain("remoru/feat/shell");
+
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+
+    const shellExecReq = ws.sentEnvelopes().find((e) => e.type === "shell.exec");
+    expect(shellExecReq).toBeDefined();
+    expect(shellExecReq?.data).toEqual({
+      sessionId: "sess-shell-12",
+      command: "echo wired",
+    });
+  });
+
+  it("11b. 起動コード経由でシェル実行完了後に再接続リロード(hist.load)が届いても .msg-shell が重複しない", async () => {
+    vi.useFakeTimers();
+    mountIndexBody();
+    localStorage.setItem(TOKEN_STORAGE_KEY, "tok-dedup");
+    globalThis.WebSocket = BootstrapFakeWebSocket as unknown as typeof WebSocket;
+
+    const mod = await import("../src/main");
+    cleanups.push(() => {
+      mod.bridge.dispose();
+      mod.uiClient.dispose();
+      mod.shellUi.destroy();
+      mod.historyView?.dispose();
+      mod.connectView.dispose();
+      mod.ui.destroy();
+    });
+
+    const ws1 = BootstrapFakeWebSocket.instances[0];
+    ws1.emitOpen();
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-w-dedup-1",
+      type: "conn.welcome",
+      ref: null,
+      seq: null,
+      data: {
+        hostVersion: "0.1.0",
+        currentSeq: 1,
+        capabilities: ["pi"],
+        activeRuns: [],
+      },
+      error: null,
+    });
+
+    mod.ui.setRepos(
+      [
+        {
+          repoId: "repo-1",
+          name: "remoru",
+          defaultBranch: "main",
+          harness: "pi",
+          status: "ready",
+        },
+      ],
+      {
+        "repo-1": [{ branch: "main", isMain: false, sessionId: "sess-dedup" }],
+      },
+    );
+    document
+      .querySelector<HTMLButtonElement>('.worktree[data-repo="repo-1"][data-branch="main"]')!
+      .click();
+
+    const firstHist = ws1.sentEnvelopes().find((e) => e.type === "hist.load")!;
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-hl-dedup-1",
+      type: "hist.load",
+      ref: firstHist.id,
+      seq: null,
+      data: {
+        messages: [
+          {
+            seq: 1,
+            role: "user",
+            kind: "chat",
+            content: "既存の会話",
+            harness: null,
+            model: null,
+            effort: null,
+            status: "complete",
+            exitCode: null,
+            outputBytes: null,
+            outputTruncated: null,
+            createdAt: "2026-01-01T00:00:00Z",
+            parts: null,
+          },
+        ],
+        oldestSeq: 1,
+        hasMore: false,
+      } satisfies HistLoadResponse,
+      error: null,
+    });
+
+    // !ls を実行して完了させる
+    const input = document.getElementById("input") as HTMLTextAreaElement;
+    input.value = "!ls";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    const execReq = ws1.sentEnvelopes().find((e) => e.type === "shell.exec")!;
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-exec-1",
+      type: "shell.exec",
+      ref: execReq.id,
+      seq: null,
+      data: { runId: "run-dedup-1" },
+      error: null,
+    });
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-exit-1",
+      type: "shell.exit",
+      ref: null,
+      seq: 2,
+      data: {
+        sessionId: "sess-dedup",
+        runId: "run-dedup-1",
+        status: "exited",
+        exitCode: 0,
+        truncated: false,
+      },
+      error: null,
+    });
+
+    const threadEl = document.getElementById("thread")!;
+    expect(threadEl.querySelectorAll(".msg-shell")).toHaveLength(1);
+
+    // 切断 → 再接続で .loader を挟まない hist.load リロードが返る
+    ws1.close();
+    vi.advanceTimersByTime(1000);
+    const ws2 = BootstrapFakeWebSocket.instances[1];
+    ws2.emitOpen();
+    ws2.emitEnvelope({
+      v: 1,
+      id: "h-w-dedup-2",
+      type: "conn.welcome",
+      ref: null,
+      seq: null,
+      data: {
+        hostVersion: "0.1.0",
+        currentSeq: 2,
+        capabilities: ["pi"],
+        activeRuns: [],
+      },
+      error: null,
+    });
+
+    const reloadReq = ws2.sentEnvelopes().find((e) => e.type === "hist.load")!;
+    ws2.emitEnvelope({
+      v: 1,
+      id: "h-hl-dedup-2",
+      type: "hist.load",
+      ref: reloadReq.id,
+      seq: null,
+      data: {
+        messages: [
+          {
+            seq: 2,
+            role: "user",
+            kind: "shell",
+            content: "ls",
+            harness: null,
+            model: null,
+            effort: null,
+            status: "complete",
+            exitCode: 0,
+            outputBytes: 10,
+            outputTruncated: false,
+            createdAt: "2026-01-01T00:00:01Z",
+            parts: null,
+          },
+          {
+            seq: 1,
+            role: "user",
+            kind: "chat",
+            content: "既存の会話",
+            harness: null,
+            model: null,
+            effort: null,
+            status: "complete",
+            exitCode: null,
+            outputBytes: null,
+            outputTruncated: null,
+            createdAt: "2026-01-01T00:00:00Z",
+            parts: null,
+          },
+        ],
+        oldestSeq: 1,
+        hasMore: false,
+      } satisfies HistLoadResponse,
+      error: null,
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(threadEl.querySelectorAll(".msg-shell")).toHaveLength(1);
+  });
+
+  it("14. bridge.ts 統合後も remoru.ui.lang の言語設定が接続画面・履歴ビュー・シェル UI に反映される", async () => {
+    mountIndexBody();
+    localStorage.setItem(TOKEN_STORAGE_KEY, "tok-lang-shell");
+    globalThis.WebSocket = BootstrapFakeWebSocket as unknown as typeof WebSocket;
+
+    const mod = await import("../src/main");
+    cleanups.push(() => {
+      mod.bridge.dispose();
+      mod.uiClient.dispose();
+      mod.shellUi.destroy();
+      mod.historyView?.dispose();
+      mod.connectView.dispose();
+      mod.ui.destroy();
+    });
+
+    const ws = BootstrapFakeWebSocket.instances[0];
+    ws.emitOpen();
+    ws.emitEnvelope({
+      v: 1,
+      id: "h-w-lang-14",
+      type: "conn.welcome",
+      ref: null,
+      seq: null,
+      data: {
+        hostVersion: "0.1.0",
+        currentSeq: 1,
+        capabilities: ["pi"],
+        activeRuns: [],
+      },
+      error: null,
+    });
+
+    mod.ui.setRepos(
+      [
+        {
+          repoId: "repo-1",
+          name: "remoru",
+          defaultBranch: "main",
+          harness: "pi",
+          status: "ready",
+        },
+      ],
+      {
+        "repo-1": [{ branch: "main", isMain: false, sessionId: "sess-lang-14" }],
+      },
+    );
+    document
+      .querySelector<HTMLButtonElement>('.worktree[data-repo="repo-1"][data-branch="main"]')!
+      .click();
+    const loadReq = ws.sentEnvelopes().find((e) => e.type === "hist.load")!;
+    ws.emitEnvelope({
+      v: 1,
+      id: "h-hl-lang-14",
+      type: "hist.load",
+      ref: loadReq.id,
+      seq: null,
+      data: {
+        messages: [],
+        oldestSeq: null,
+        hasMore: false,
+      } satisfies HistLoadResponse,
+      error: null,
+    });
+
+    // シェルモードに入り、設定から英語へ切替える
+    const input = document.getElementById("input") as HTMLTextAreaElement;
+    input.value = "!pwd";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+
+    mod.ui.openSettingsModal();
+    document.querySelector<HTMLButtonElement>('#langSwitch button[data-lang="en"]')!.click();
+    await Promise.resolve();
+
+    const saved = JSON.parse(localStorage.getItem(UI_STORAGE_KEY) ?? "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(saved.lang).toBe("en");
+    expect(saved.language).toBeUndefined();
+    expect(document.querySelector('[data-role="connect-title"]')?.textContent).toBe(
+      t("en", "conn.title"),
+    );
+    expect(document.getElementById("thread")?.querySelector(".empty h1")?.textContent).toBe(
+      t("en", "chat.empty"),
+    );
+    expect(document.getElementById("shellBadgeLabel")?.textContent).toBe(t("en", "shell.mode"));
+    expect(document.getElementById("shellWhere")?.textContent).toBe(
+      t("en", "chat.shellWhere").replace("{path}", "remoru/main"),
+    );
+  });
+
+  it("15. (指摘1) 起動コード経由で実行中シェルがある再接続後に言語変更と追加取得(hist.more)を挟んでも .msg-shell が重複しない", async () => {
+    vi.useFakeTimers();
+    mountIndexBody();
+    localStorage.setItem(TOKEN_STORAGE_KEY, "tok-dedup-running");
+    globalThis.WebSocket = BootstrapFakeWebSocket as unknown as typeof WebSocket;
+
+    const mod = await import("../src/main");
+    cleanups.push(() => {
+      mod.bridge.dispose();
+      mod.uiClient.dispose();
+      mod.shellUi.destroy();
+      mod.historyView?.dispose();
+      mod.connectView.dispose();
+      mod.ui.destroy();
+    });
+
+    const ws1 = BootstrapFakeWebSocket.instances[0];
+    ws1.emitOpen();
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-w-run-1",
+      type: "conn.welcome",
+      ref: null,
+      seq: null,
+      data: {
+        hostVersion: "0.1.0",
+        currentSeq: 10,
+        capabilities: ["pi"],
+        activeRuns: [],
+      },
+      error: null,
+    });
+
+    mod.ui.setRepos(
+      [
+        {
+          repoId: "repo-1",
+          name: "remoru",
+          defaultBranch: "main",
+          harness: "pi",
+          status: "ready",
+        },
+      ],
+      {
+        "repo-1": [{ branch: "main", isMain: false, sessionId: "sess-run-dedup" }],
+      },
+    );
+    document
+      .querySelector<HTMLButtonElement>('.worktree[data-repo="repo-1"][data-branch="main"]')!
+      .click();
+
+    const firstHist = ws1.sentEnvelopes().find((e) => e.type === "hist.load")!;
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-hl-run-1",
+      type: "hist.load",
+      ref: firstHist.id,
+      seq: null,
+      data: {
+        messages: [
+          {
+            seq: 10,
+            role: "user",
+            kind: "chat",
+            content: "既存の会話",
+            harness: null,
+            model: null,
+            effort: null,
+            status: "complete",
+            exitCode: null,
+            outputBytes: null,
+            outputTruncated: null,
+            createdAt: "2026-01-01T00:00:10Z",
+            parts: null,
+          },
+        ],
+        oldestSeq: 10,
+        hasMore: true,
+      } satisfies HistLoadResponse,
+      error: null,
+    });
+
+    // !sleep 30 を実行中にする（終了させない）
+    const input = document.getElementById("input") as HTMLTextAreaElement;
+    input.value = "!sleep 30";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    const execReq = ws1.sentEnvelopes().find((e) => e.type === "shell.exec")!;
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-exec-run-1",
+      type: "shell.exec",
+      ref: execReq.id,
+      seq: null,
+      data: { runId: "run-still-running" },
+      error: null,
+    });
+
+    const threadEl = document.getElementById("thread")!;
+    expect(threadEl.querySelectorAll(".msg-shell")).toHaveLength(1);
+
+    // 切断 → 再接続で running を含む hist.load が返る
+    ws1.close();
+    vi.advanceTimersByTime(1000);
+    const ws2 = BootstrapFakeWebSocket.instances[1];
+    ws2.emitOpen();
+    ws2.emitEnvelope({
+      v: 1,
+      id: "h-w-run-2",
+      type: "conn.welcome",
+      ref: null,
+      seq: null,
+      data: {
+        hostVersion: "0.1.0",
+        currentSeq: 11,
+        capabilities: ["pi"],
+        activeRuns: [{ runId: "run-still-running", sessionId: "sess-run-dedup", kind: "shell" }],
+      },
+      error: null,
+    });
+
+    const reloadReq = ws2.sentEnvelopes().find((e) => e.type === "hist.load")!;
+    ws2.emitEnvelope({
+      v: 1,
+      id: "h-hl-run-2",
+      type: "hist.load",
+      ref: reloadReq.id,
+      seq: null,
+      data: {
+        messages: [
+          {
+            seq: 11,
+            role: "user",
+            kind: "shell",
+            content: "sleep 30",
+            harness: null,
+            model: null,
+            effort: null,
+            status: "running",
+            exitCode: null,
+            outputBytes: 0,
+            outputTruncated: false,
+            createdAt: "2026-01-01T00:00:11Z",
+            parts: null,
+          },
+          {
+            seq: 10,
+            role: "user",
+            kind: "chat",
+            content: "既存の会話",
+            harness: null,
+            model: null,
+            effort: null,
+            status: "complete",
+            exitCode: null,
+            outputBytes: null,
+            outputTruncated: null,
+            createdAt: "2026-01-01T00:00:10Z",
+            parts: null,
+          },
+        ],
+        oldestSeq: 10,
+        hasMore: true,
+      } satisfies HistLoadResponse,
+      error: null,
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // 再接続直後に重複しない
+    expect(threadEl.querySelectorAll(".msg-shell")).toHaveLength(1);
+    expect(threadEl.querySelector('[data-shell-ui="1"][data-run-id="run-still-running"]')).not.toBeNull();
+
+    // 再接続後に言語を変更しても履歴ビュー再描画で重複しない
+    mod.ui.openSettingsModal();
+    document.querySelector<HTMLButtonElement>('#langSwitch button[data-lang="en"]')!.click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(threadEl.querySelectorAll(".msg-shell")).toHaveLength(1);
+    expect(threadEl.querySelector('[data-shell-ui="1"][data-run-id="run-still-running"]')).not.toBeNull();
+
+    // さらに追加取得 (hist.more) を挟んでも重複しない
+    const loadMoreBtn = threadEl.querySelector<HTMLButtonElement>('[data-role="hist-load-more"]')!;
+    expect(loadMoreBtn).not.toBeNull();
+    loadMoreBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    const moreReq = ws2.sentEnvelopes().find((e) => e.type === "hist.more")!;
+    ws2.emitEnvelope({
+      v: 1,
+      id: "h-hm-run-1",
+      type: "hist.more",
+      ref: moreReq.id,
+      seq: null,
+      data: {
+        messages: [
+          {
+            seq: 9,
+            role: "user",
+            kind: "chat",
+            content: "古い会話",
+            harness: null,
+            model: null,
+            effort: null,
+            status: "complete",
+            exitCode: null,
+            outputBytes: null,
+            outputTruncated: null,
+            createdAt: "2026-01-01T00:00:09Z",
+            parts: null,
+          },
+        ],
+        oldestSeq: 9,
+        hasMore: false,
+      } satisfies HistLoadResponse,
+      error: null,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(threadEl.textContent).toContain("古い会話");
+    expect(threadEl.querySelectorAll(".msg-shell")).toHaveLength(1);
+    expect(threadEl.querySelector('[data-shell-ui="1"][data-run-id="run-still-running"]')).not.toBeNull();
+  });
+
+  it("16. (指摘3) 起動コード経由で初回取得後に完了したシェルカードは hist.more の追加取得後も消えずに残る", async () => {
+    vi.useFakeTimers();
+    mountIndexBody();
+    localStorage.setItem(TOKEN_STORAGE_KEY, "tok-hist-more-keep");
+    globalThis.WebSocket = BootstrapFakeWebSocket as unknown as typeof WebSocket;
+
+    const mod = await import("../src/main");
+    cleanups.push(() => {
+      mod.bridge.dispose();
+      mod.uiClient.dispose();
+      mod.shellUi.destroy();
+      mod.historyView?.dispose();
+      mod.connectView.dispose();
+      mod.ui.destroy();
+    });
+
+    const ws1 = BootstrapFakeWebSocket.instances[0];
+    ws1.emitOpen();
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-w-more-1",
+      type: "conn.welcome",
+      ref: null,
+      seq: null,
+      data: {
+        hostVersion: "0.1.0",
+        currentSeq: 10,
+        capabilities: ["pi"],
+        activeRuns: [],
+      },
+      error: null,
+    });
+
+    mod.ui.setRepos(
+      [
+        {
+          repoId: "repo-1",
+          name: "remoru",
+          defaultBranch: "main",
+          harness: "pi",
+          status: "ready",
+        },
+      ],
+      {
+        "repo-1": [{ branch: "main", isMain: false, sessionId: "sess-more-keep" }],
+      },
+    );
+    document
+      .querySelector<HTMLButtonElement>('.worktree[data-repo="repo-1"][data-branch="main"]')!
+      .click();
+
+    const firstHist = ws1.sentEnvelopes().find((e) => e.type === "hist.load")!;
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-hl-more-1",
+      type: "hist.load",
+      ref: firstHist.id,
+      seq: null,
+      data: {
+        messages: [
+          {
+            seq: 10,
+            role: "user",
+            kind: "chat",
+            content: "直近の会話",
+            harness: null,
+            model: null,
+            effort: null,
+            status: "complete",
+            exitCode: null,
+            outputBytes: null,
+            outputTruncated: null,
+            createdAt: "2026-01-01T00:00:10Z",
+            parts: null,
+          },
+        ],
+        oldestSeq: 10,
+        hasMore: true,
+      } satisfies HistLoadResponse,
+      error: null,
+    });
+
+    // 初回取得後に !echo done を実行して完了させる
+    const input = document.getElementById("input") as HTMLTextAreaElement;
+    input.value = "!echo done";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    const execReq = ws1.sentEnvelopes().find((e) => e.type === "shell.exec")!;
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-exec-more-1",
+      type: "shell.exec",
+      ref: execReq.id,
+      seq: null,
+      data: { runId: "run-done-after-load" },
+      error: null,
+    });
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-chunk-more-1",
+      type: "shell.chunk",
+      ref: null,
+      seq: null,
+      data: { sessionId: "sess-more-keep", runId: "run-done-after-load", data: "done-output\n" },
+      error: null,
+    });
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-exit-more-1",
+      type: "shell.exit",
+      ref: null,
+      seq: 11,
+      data: {
+        sessionId: "sess-more-keep",
+        runId: "run-done-after-load",
+        status: "exited",
+        exitCode: 0,
+        truncated: false,
+      },
+      error: null,
+    });
+
+    const threadEl = document.getElementById("thread")!;
+    expect(
+      threadEl.querySelector('[data-shell-ui="1"][data-run-id="run-done-after-load"]'),
+    ).not.toBeNull();
+
+    // 古い履歴を hist.more で追加取得する（過去の同名コマンド seq: 8 を含めても新カードは消えない）
+    const loadMoreBtn = threadEl.querySelector<HTMLButtonElement>('[data-role="hist-load-more"]')!;
+    loadMoreBtn.click();
+    // 実環境と同じく、クリック直後の読み込み中描画のマイクロタスク後に応答が届く
+    await Promise.resolve();
+    await Promise.resolve();
+    const moreReq = ws1.sentEnvelopes().find((e) => e.type === "hist.more")!;
+    ws1.emitEnvelope({
+      v: 1,
+      id: "h-hm-more-1",
+      type: "hist.more",
+      ref: moreReq.id,
+      seq: null,
+      data: {
+        messages: [
+          {
+            seq: 9,
+            role: "user",
+            kind: "chat",
+            content: "過去の会話",
+            harness: null,
+            model: null,
+            effort: null,
+            status: "complete",
+            exitCode: null,
+            outputBytes: null,
+            outputTruncated: null,
+            createdAt: "2026-01-01T00:00:09Z",
+            parts: null,
+          },
+          {
+            seq: 8,
+            role: "user",
+            kind: "shell",
+            content: "echo done",
+            harness: null,
+            model: null,
+            effort: null,
+            status: "complete",
+            exitCode: 0,
+            outputBytes: 5,
+            outputTruncated: false,
+            createdAt: "2026-01-01T00:00:08Z",
+            parts: null,
+          },
+        ],
+        oldestSeq: 8,
+        hasMore: false,
+      } satisfies HistLoadResponse,
+      error: null,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // 過去の履歴（seq: 8, 9）が追加されつつ、初回取得後に完了したライブカード（done-output）も残っていること
+    expect(threadEl.textContent).toContain("過去の会話");
+    expect(threadEl.querySelector('.hist-shell-fallback[data-seq="8"]')).not.toBeNull();
+    const liveCard = threadEl.querySelector(
+      '[data-shell-ui="1"][data-run-id="run-done-after-load"]',
+    );
+    expect(liveCard).not.toBeNull();
+    expect(liveCard?.textContent).toContain("done-output");
+
+    // その後、再接続の hist.load で対応する seq: 11 が届いたときだけライブカードが履歴へ置き換わる
+    ws1.close();
+    vi.advanceTimersByTime(1000);
+    const ws2 = BootstrapFakeWebSocket.instances[1];
+    ws2.emitOpen();
+    ws2.emitEnvelope({
+      v: 1,
+      id: "h-w-more-2",
+      type: "conn.welcome",
+      ref: null,
+      seq: null,
+      data: {
+        hostVersion: "0.1.0",
+        currentSeq: 11,
+        capabilities: ["pi"],
+        activeRuns: [],
+      },
+      error: null,
+    });
+    const reloadReq = ws2.sentEnvelopes().find((e) => e.type === "hist.load")!;
+    ws2.emitEnvelope({
+      v: 1,
+      id: "h-hl-more-2",
+      type: "hist.load",
+      ref: reloadReq.id,
+      seq: null,
+      data: {
+        messages: [
+          {
+            seq: 11,
+            role: "user",
+            kind: "shell",
+            content: "echo done",
+            harness: null,
+            model: null,
+            effort: null,
+            status: "complete",
+            exitCode: 0,
+            outputBytes: 12,
+            outputTruncated: false,
+            createdAt: "2026-01-01T00:00:11Z",
+            parts: null,
+          },
+          {
+            seq: 10,
+            role: "user",
+            kind: "chat",
+            content: "直近の会話",
+            harness: null,
+            model: null,
+            effort: null,
+            status: "complete",
+            exitCode: null,
+            outputBytes: null,
+            outputTruncated: null,
+            createdAt: "2026-01-01T00:00:10Z",
+            parts: null,
+          },
+        ],
+        oldestSeq: 10,
+        hasMore: true,
+      } satisfies HistLoadResponse,
+      error: null,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(threadEl.querySelectorAll(".msg-shell")).toHaveLength(1);
+    expect(threadEl.querySelector('.hist-shell-fallback[data-seq="11"]')).not.toBeNull();
+    expect(
+      threadEl.querySelector('[data-shell-ui="1"][data-run-id="run-done-after-load"]'),
+    ).toBeNull();
+  });
 });

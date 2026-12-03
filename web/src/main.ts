@@ -4,8 +4,13 @@ import { initUi } from "./ui";
 import { ConnClient, isPlainHttp, loadSavedLang } from "./conn";
 import { mountConnectView } from "./connect";
 import { createConnStore } from "./state";
-import { mountShellUi } from "./shell-ui";
+import { mountShellUi, type ShellUiController } from "./shell-ui";
 import { mountHistoryView } from "./history";
+import {
+  bindUiBridge,
+  createUiClient,
+  type UiBridgeController,
+} from "./bridge";
 
 // #9 の枠は body 直下の DOM を前提とし、#7 の接続画面はそこへ追加する。
 const root = document.querySelector<HTMLElement>("#app") ?? document.body;
@@ -17,8 +22,10 @@ const store = createConnStore({
   lang: initialLang,
 });
 const client = new ConnClient({ store });
+export const uiClient = createUiClient(client);
 
 const threadEl = document.getElementById("thread");
+
 export const historyView = threadEl
   ? mountHistoryView({
       container: threadEl,
@@ -26,26 +33,44 @@ export const historyView = threadEl
       store,
     })
   : null;
+
+let bridgeRef: UiBridgeController | null = null;
 export const ui = initUi({
+  client: uiClient,
   manageThread: !historyView,
-  onSelectSession: (sessionId) => {
-    if (!historyView) return;
-    if (sessionId) {
-      historyView.load(sessionId);
-    } else {
-      historyView.clear();
-    }
+  onSelectSession: (sessionId, repoId, branch) => {
+    bridgeRef?.handleSelectSession(sessionId, repoId, branch);
+  },
+  onForgetToken: () => {
+    bridgeRef?.handleForgetToken();
   },
   onLangChange: (lang) => {
     store.setLang(lang);
   },
 });
+
 // #10 のシェル UI は ui を参照するため、initUi() の後に生成する。
-export const shellUi = mountShellUi({
+export const shellUi: ShellUiController = mountShellUi({
   transport: client,
   getLang: () => ui.getSettings().lang,
   shouldSend: (e) => ui.shouldSend(e),
 });
+
+export const bridge: UiBridgeController = bindUiBridge({
+  client,
+  ui,
+  uiClient,
+  store,
+  historyView,
+  shellUi,
+  threadEl,
+  manageThread: !historyView,
+  hostLabel: window.location.host,
+  localStorage: window.localStorage,
+  sessionStorage: window.sessionStorage,
+});
+bridgeRef = bridge;
+
 export const connectView = mountConnectView({
   root,
   client,
@@ -58,6 +83,7 @@ store.subscribe((state) => {
   if (ui.getSettings().lang !== state.lang) {
     ui.setSettings({ lang: state.lang });
   }
+  shellUi.setLang(state.lang);
 });
 
 client.start();
