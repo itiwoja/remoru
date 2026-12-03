@@ -4,6 +4,7 @@
 //! 仕様は docs/design/03_architecture.md「ハーネス共通」と 05_api.md の `ai.*`・`chat.*`。
 
 pub mod claude_code;
+pub mod io;
 pub mod opencode;
 pub mod pi;
 pub mod process;

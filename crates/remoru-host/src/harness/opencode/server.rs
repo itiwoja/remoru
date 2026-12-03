@@ -131,7 +131,10 @@ struct ChildGuard {
 }
 
 impl ChildGuard {
-    fn new(child: ManagedChild, shutdown_grace: Duration) -> Self {
+    fn new(mut child: ManagedChild, shutdown_grace: Duration) -> Self {
+        // 破棄時の停止はこのガードが SIGTERM → 猶予 → SIGKILL で行うため、
+        // ManagedChild 自身の即時 SIGKILL は無効にする
+        child.disable_kill_on_drop();
         Self {
             child,
             shutdown_grace,
