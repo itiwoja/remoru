@@ -54,7 +54,7 @@ export interface ChatUiOptions {
   now?: () => number;
   isInactive?: () => boolean;
   shouldSend?: (e: KeyboardEvent) => boolean;
-  getThreadLabel?: () => string;
+  getThreadLabel?: (sessionId?: string) => string;
   onSelectThread?: (sessionId: string) => void;
 }
 
@@ -320,6 +320,15 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   let truncatedNotice = false;
 
   let activeRun: LiveChatRun | null = null;
+  // 別スレッドへ切り替えている間、実行中の run を破棄せず退避する（sessionId → run）
+  const parkedRuns = new Map<string, LiveChatRun>();
+  function isTrackedRun(run: LiveChatRun): boolean {
+    return activeRun === run || parkedRuns.get(run.sessionId) === run;
+  }
+  function untrackRun(run: LiveChatRun): void {
+    if (activeRun === run) activeRun = null;
+    if (parkedRuns.get(run.sessionId) === run) parkedRuns.delete(run.sessionId);
+  }
   const remoteActiveRunsBySession = new Map<string, ActiveRun>();
   const notifiableRunIds = new Set<string>();
   const notifiedRunIds = new Set<string>();
@@ -956,7 +965,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
     notifiedRunIds.add(done.runId);
     const title = msg("chat.notificationTitle");
-    const threadLabel = options.getThreadLabel?.() || done.sessionId;
+    const threadLabel = options.getThreadLabel?.(done.sessionId) || done.sessionId;
     const body = msg("chat.notificationBody").replace("{thread}", threadLabel);
     const onClick = () => {
       if (typeof window !== "undefined" && typeof window.focus === "function") {
@@ -1058,7 +1067,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       .request<ChatSendResponse>("chat.send", payload)
       .then((res) => {
         if (disposed) return;
-        if (activeRun !== run) return;
+        if (!isTrackedRun(run)) return;
 
         run.runId = res.runId;
         run.cardEl.dataset.runId = res.runId;
@@ -1075,10 +1084,12 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       })
       .catch((err) => {
         if (disposed) return;
-        if (activeRun !== run) return;
+        if (!isTrackedRun(run)) return;
 
-        activeRun = null;
+        const wasCurrent = activeRun === run;
+        untrackRun(run);
         removeLiveElements(run);
+        if (!wasCurrent) return;
 
         const errBody = extractErrorBody(err);
         if (errBody && isSigninErrorCode(errBody.code)) {
@@ -1158,7 +1169,11 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
     if (env.type === "chat.chunk" && isChatChunkData(env.data)) {
       const chunk = env.data;
-      if (chunk.sessionId !== currentSessionId) return;
+      const parked = parkedRuns.get(chunk.sessionId);
+      if (chunk.sessionId !== currentSessionId) {
+        if (parked && parked.runId === chunk.runId) applyChunkPart(parked, chunk.part);
+        return;
+      }
 
       let run = activeRun && activeRun.runId === chunk.runId ? activeRun : null;
       if (!run && activeRun === null) {
@@ -1193,6 +1208,10 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       sendNotification(done);
       notifiableRunIds.delete(done.runId);
 
+      const parkedDone = parkedRuns.get(done.sessionId);
+      if (parkedDone && parkedDone.runId === done.runId) {
+        parkedRuns.delete(done.sessionId);
+      }
       const isActiveForDone = activeRun !== null && activeRun.runId === done.runId;
       const isCurrentSession = done.sessionId === currentSessionId;
 
@@ -1527,7 +1546,15 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     if (activeRun && activeRun.sessionId !== sessionId) {
       const prev = activeRun;
       activeRun = null;
+      parkedRuns.set(prev.sessionId, prev);
       removeLiveElements(prev);
+    }
+    if (sessionId && activeRun === null) {
+      const back = parkedRuns.get(sessionId);
+      if (back) {
+        parkedRuns.delete(sessionId);
+        activeRun = back;
+      }
     }
 
     const resolved = resolveInitialHarness(sessionId, repoHarness);

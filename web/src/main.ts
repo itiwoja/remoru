@@ -191,8 +191,10 @@ export const chatUi: ChatUiController | null =
           }
         },
         shouldSend: (e) => ui.shouldSend(e),
-        getThreadLabel: () =>
-          ui.getActiveThreadLabel() ?? ui.getActiveSelection()?.sessionId ?? "",
+        getThreadLabel: (sessionId) =>
+          sessionId && ui.getActiveSelection()?.sessionId !== sessionId
+            ? ""
+            : (ui.getActiveThreadLabel() ?? ui.getActiveSelection()?.sessionId ?? ""),
       })
     : null;
 chatUiRef = chatUi;

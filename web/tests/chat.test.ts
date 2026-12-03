@@ -709,6 +709,24 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       });
     });
 
+    it("実行中に別スレッドへ切り替えても run を破棄せず、戻ると停止ボタンが復元される", async () => {
+      const ctx = setupChat({ sessionId: "sess-1", repoHarness: "pi" });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.controller.submit("長い作業");
+      await flushMicrotasks();
+      expect(ctx.dom.sendBtn.dataset.action).toBe("chat-abort");
+
+      ctx.setSessionFlag("sess-2", "pi");
+      await flushMicrotasks();
+      expect(ctx.dom.sendBtn.dataset.action).toBe("send");
+
+      ctx.setSessionFlag("sess-1", "pi");
+      await flushMicrotasks();
+      expect(ctx.dom.sendBtn.dataset.action).toBe("chat-abort");
+    });
+
     it("壊れた remoru.chat JSON は無視して既定値に戻し、シェルモードでは #effort を隠す", async () => {
       localStorage.setItem("remoru.chat", "{invalid-json");
       const ctx = setupChat({ sessionId: "sess-1", repoHarness: "pi" });

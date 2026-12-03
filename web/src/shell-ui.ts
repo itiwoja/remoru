@@ -746,6 +746,8 @@ export function mountShellUi(options: ShellUiOptions): ShellUiController {
   sendBtn.addEventListener(
     "click",
     (e: MouseEvent) => {
+      // チャット実行中の「停止」ボタンはチャット側に任せる（! 入力中でも shell.exec へ流さない）
+      if (activeRun === null && sendBtn.dataset.action === "chat-abort") return;
       if (activeRun !== null) {
         e.preventDefault();
         e.stopImmediatePropagation();
