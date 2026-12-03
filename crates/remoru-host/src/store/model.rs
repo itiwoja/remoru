@@ -106,6 +106,8 @@ pub struct SessionRecord {
     pub last_activity_at: u64,
     /// ハーネスごとの会話 ID（例: `{"pi": "...", "claude-code": "..."}`）
     pub harness_sessions: BTreeMap<String, String>,
+    /// 巻き戻し回数（旧実行が後から `harness_sessions` を書き戻すのを防ぐ世代番号）
+    pub rewind_generation: u64,
 }
 
 impl SessionRecord {

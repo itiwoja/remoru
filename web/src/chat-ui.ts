@@ -86,6 +86,18 @@ interface LiveChatRun {
   userBubbleEl: HTMLElement | null;
   abortPending: boolean;
   abortRequested: boolean;
+  rewindFromSeq: number | null;
+  pendingRewindEls: HTMLElement[];
+}
+
+interface EditingState {
+  sessionId: string;
+  seq: number;
+  wrapEl: HTMLElement;
+  originalText: string;
+  textareaEl: HTMLTextAreaElement;
+  cancelBtn: HTMLButtonElement;
+  saveBtn: HTMLButtonElement;
 }
 
 interface RunOutcome {
@@ -302,6 +314,51 @@ function createCheckIcon(): SVGSVGElement {
   return svg;
 }
 
+function createEditIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const p1 = document.createElementNS(SVG_NS, "path");
+  p1.setAttribute("d", "M12 20h9");
+  const p2 = document.createElementNS(SVG_NS, "path");
+  p2.setAttribute("d", "M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z");
+  svg.append(p1, p2);
+  return svg;
+}
+
+function createResendIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of [
+    "M3 12a9 9 0 0 1 15.5-6.2L21 8",
+    "M21 3v5h-5",
+    "M21 12a9 9 0 0 1-15.5 6.2L3 16",
+    "M3 21v-5h5",
+  ]) {
+    const p = document.createElementNS(SVG_NS, "path");
+    p.setAttribute("d", d);
+    svg.appendChild(p);
+  }
+  return svg;
+}
+
+function parsePositiveSeq(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 ? n : null;
+}
+
 export function mountChatUi(options: ChatUiOptions): ChatUiController {
   const {
     transport,
@@ -342,6 +399,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   let truncatedNotice = false;
 
   let activeRun: LiveChatRun | null = null;
+  let editingState: EditingState | null = null;
   // 別スレッドへ切り替えている間、実行中の run を破棄せず退避する（sessionId → run）
   const parkedRuns = new Map<string, LiveChatRun>();
   function isTrackedRun(run: LiveChatRun): boolean {
@@ -761,6 +819,36 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     noticesEl.hidden = items.length === 0;
   }
 
+  function canRewindAction(): boolean {
+    if (!options.isConnected()) return false;
+    if (activeRun !== null) return false;
+    if (!currentSessionId) return false;
+    if (!getSelection()) return false;
+    if (isSelectedHarnessUnsigned()) return false;
+    return true;
+  }
+
+  function canRewindSend(text: string): boolean {
+    return canRewindAction() && text.trim().length > 0;
+  }
+
+  function syncUserActionButtons(): void {
+    const canActBase = canRewindAction();
+    const wraps = threadEl.querySelectorAll<HTMLElement>(".msg-user-wrap");
+    for (const wrap of Array.from(wraps)) {
+      if (editingState && editingState.wrapEl === wrap) {
+        editingState.saveBtn.disabled = !canRewindSend(editingState.textareaEl.value);
+        continue;
+      }
+      const seq = parsePositiveSeq(wrap.dataset.seq);
+      const canAct = seq !== null && wrap.dataset.chatLiveUser !== "1" && canActBase;
+      const editBtn = wrap.querySelector<HTMLButtonElement>('button[data-action="edit"]');
+      const resendBtn = wrap.querySelector<HTMLButtonElement>('button[data-action="resend"]');
+      if (editBtn) editBtn.disabled = !canAct;
+      if (resendBtn) resendBtn.disabled = !canAct;
+    }
+  }
+
   function canSubmitText(text: string): boolean {
     if (!options.isConnected()) return false;
     if (isComposing) return false;
@@ -793,6 +881,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       sendBtn.title = label;
       sendBtn.setAttribute("aria-label", label);
       sendBtn.replaceChildren(document.createTextNode(label));
+      syncUserActionButtons();
       return;
     }
 
@@ -808,6 +897,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     } else {
       sendBtn.disabled = !canSubmitText(inputEl.value);
     }
+    syncUserActionButtons();
   }
 
   function ensureThreadInner(): HTMLElement {
@@ -826,6 +916,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     runId: string | null,
     harness: HarnessKind | null,
     userText: string | null,
+    rewindFromSeq: number | null = null,
+    pendingRewindEls: HTMLElement[] = [],
   ): LiveChatRun {
     isMutatingThread = true;
     let userBubbleEl: HTMLElement | null = null;
@@ -902,6 +994,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       userBubbleEl,
       abortPending: false,
       abortRequested: false,
+      rewindFromSeq,
+      pendingRewindEls,
     };
   }
 
@@ -1053,37 +1147,105 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     return true;
   }
 
-  function submit(text: string): boolean {
-    if (!canSubmitText(text)) return false;
+  function collectElementsFromSeq(fromSeq: number): HTMLElement[] {
+    const inner = threadEl.querySelector<HTMLElement>(".thread-inner");
+    if (!inner) return [];
+    const out: HTMLElement[] = [];
+    let removing = false;
+    for (const child of Array.from(inner.children)) {
+      const el = child as HTMLElement;
+      if (
+        el.classList.contains("hist-load-more-wrap") ||
+        el.classList.contains("hist-no-more") ||
+        el.classList.contains("hist-status")
+      ) {
+        continue;
+      }
+      if (el.dataset.chatLive === "1" || el.dataset.chatLiveUser === "1") {
+        continue;
+      }
+      const seq = parsePositiveSeq(el.dataset.seq);
+      if (seq !== null && seq >= fromSeq) {
+        removing = true;
+      }
+      if (removing) {
+        out.push(el);
+      }
+    }
+    return out;
+  }
+
+  function submitChatRequest(text: string, rewindFromSeq: number | null): boolean {
+    if (rewindFromSeq !== null) {
+      if (!canRewindSend(text)) return false;
+    } else if (!canSubmitText(text)) {
+      return false;
+    }
     const selection = getSelection();
     if (!selection || !currentSessionId) return false;
 
     const trimmed = text.trim();
     const sessionId = currentSessionId;
 
+    // 編集中なら通常表示へ戻してから巻き戻し対象を隠す（失敗時に元へ戻せるようにする）
+    if (editingState) {
+      cancelEdit();
+    }
+
     // 送信開始時に前回の結果・エラー表示をリセット
     runOutcome = null;
     truncatedNotice = false;
     signinError = null;
 
-    if (inputEl.value.trim() === trimmed) {
+    if (rewindFromSeq === null && inputEl.value.trim() === trimmed) {
       inputEl.value = "";
     }
 
     requestNotificationPermissionIfNeeded();
 
-    const run = createLiveRun(sessionId, null, selection.harness, trimmed);
+    let pendingRewindEls: HTMLElement[] = [];
+    if (rewindFromSeq !== null) {
+      pendingRewindEls = collectElementsFromSeq(rewindFromSeq);
+      isMutatingThread = true;
+      try {
+        for (const el of pendingRewindEls) {
+          el.hidden = true;
+          el.dataset.rewindPending = "1";
+        }
+      } finally {
+        isMutatingThread = false;
+      }
+    }
+
+    const run = createLiveRun(
+      sessionId,
+      null,
+      selection.harness,
+      trimmed,
+      rewindFromSeq,
+      pendingRewindEls,
+    );
     activeRun = run;
     renderNotices();
     syncComposerState();
 
-    const payload: ChatSend = {
-      sessionId,
-      harness: selection.harness,
-      model: selection.model,
-      effort: selection.effort,
-      text: trimmed,
-    };
+    const payload: ChatSend =
+      rewindFromSeq !== null
+        ? {
+            sessionId,
+            harness: selection.harness,
+            model: selection.model,
+            effort: selection.effort,
+            text: trimmed,
+            rewindFromSeq,
+          }
+        : {
+            sessionId,
+            harness: selection.harness,
+            model: selection.model,
+            effort: selection.effort,
+            text: trimmed,
+          };
 
     void transport
       .request<ChatSendResponse>("chat.send", payload)
@@ -1091,9 +1253,30 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         if (disposed) return;
         if (!isTrackedRun(run)) return;
 
+        if (run.pendingRewindEls.length > 0) {
+          isMutatingThread = true;
+          try {
+            for (const el of run.pendingRewindEls) {
+              // shell-ui の MutationObserver が削除済みシェルカードを再マウントしないよう属性を外す
+              delete el.dataset.shellUi;
+              delete el.dataset.rewindPending;
+              el.remove();
+            }
+            run.pendingRewindEls = [];
+          } finally {
+            isMutatingThread = false;
+          }
+        }
+
         run.runId = res.runId;
         run.cardEl.dataset.runId = res.runId;
         notifiableRunIds.add(res.runId);
+        if (run.rewindFromSeq !== null) {
+          // 巻き戻しで全ハーネスの会話 ID がクリアされるため、全ハーネスを未記憶扱いに戻す
+          for (const h of ALL_HARNESSES) {
+            confirmedFreshByKey.set(`${sessionId}:${h}`, true);
+          }
+        }
         confirmedFreshByKey.set(`${sessionId}:${selection.harness}`, Boolean(res.harnessContextFresh));
         writeFreshMap(confirmedFreshByKey);
         renderNotices();
@@ -1104,6 +1287,10 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         } else {
           syncComposerState();
         }
+
+        if (run.rewindFromSeq !== null && activeRun === run) {
+          options.reloadHistory();
+        }
       })
       .catch((err) => {
         if (disposed) return;
@@ -1112,6 +1299,20 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         const wasCurrent = activeRun === run;
         untrackRun(run);
         removeLiveElements(run);
+
+        if (run.pendingRewindEls.length > 0) {
+          isMutatingThread = true;
+          try {
+            for (const el of run.pendingRewindEls) {
+              el.hidden = false;
+              delete el.dataset.rewindPending;
+            }
+            run.pendingRewindEls = [];
+          } finally {
+            isMutatingThread = false;
+          }
+        }
+
         if (!wasCurrent) return;
 
         const errBody = extractErrorBody(err);
@@ -1125,6 +1326,10 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       });
 
     return true;
+  }
+
+  function submit(text: string): boolean {
+    return submitChatRequest(text, null);
   }
 
   function restoreActiveRunForCurrentSession(): void {
@@ -1290,19 +1495,35 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   function enhanceUserMessages(): void {
     const lang = currentLang();
     const copyLabel = msg("chat.copy");
+    const editLabel = msg("chat.edit");
+    const resendLabel = msg("chat.resend");
+    const canActBase = canRewindAction();
     const wraps = threadEl.querySelectorAll<HTMLElement>(".msg-user-wrap");
 
     isMutatingThread = true;
     try {
       for (const wrap of Array.from(wraps)) {
+        if (editingState && editingState.wrapEl === wrap) {
+          editingState.textareaEl.setAttribute("aria-label", editLabel);
+          editingState.cancelBtn.textContent = msg("chat.cancel");
+          editingState.saveBtn.textContent = msg("chat.send");
+          editingState.saveBtn.disabled = !canRewindSend(editingState.textareaEl.value);
+          continue;
+        }
+
         let actions = wrap.querySelector<HTMLElement>(".msg-actions");
         let copyBtn = wrap.querySelector<HTMLButtonElement>('button[data-action="copy"]');
+        let editBtn = wrap.querySelector<HTMLButtonElement>('button[data-action="edit"]');
+        let resendBtn = wrap.querySelector<HTMLButtonElement>('button[data-action="resend"]');
+        let feedback = wrap.querySelector<HTMLElement>(".msg-copy-feedback");
+
+        if (!actions) {
+          actions = document.createElement("div");
+          actions.className = "msg-actions";
+          wrap.appendChild(actions);
+        }
+
         if (!copyBtn) {
-          if (!actions) {
-            actions = document.createElement("div");
-            actions.className = "msg-actions";
-            wrap.appendChild(actions);
-          }
           copyBtn = document.createElement("button");
           copyBtn.type = "button";
           copyBtn.className = "msg-action";
@@ -1310,23 +1531,163 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
           copyBtn.title = copyLabel;
           copyBtn.setAttribute("aria-label", copyLabel);
           copyBtn.appendChild(createCopyIcon());
-
-          const feedback = document.createElement("span");
-          feedback.className = "msg-copy-feedback";
-          feedback.setAttribute("role", "status");
-          feedback.setAttribute("aria-live", "polite");
-          feedback.hidden = true;
-
-          actions.append(copyBtn, feedback);
+          actions.appendChild(copyBtn);
         } else if (!copyBtn.classList.contains("done")) {
           copyBtn.title = copyLabel;
           copyBtn.setAttribute("aria-label", copyLabel);
         }
+
+        if (!editBtn) {
+          editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "msg-action";
+          editBtn.dataset.action = "edit";
+          editBtn.title = editLabel;
+          editBtn.setAttribute("aria-label", editLabel);
+          editBtn.appendChild(createEditIcon());
+          actions.appendChild(editBtn);
+        } else {
+          editBtn.title = editLabel;
+          editBtn.setAttribute("aria-label", editLabel);
+        }
+
+        if (!resendBtn) {
+          resendBtn = document.createElement("button");
+          resendBtn.type = "button";
+          resendBtn.className = "msg-action";
+          resendBtn.dataset.action = "resend";
+          resendBtn.title = resendLabel;
+          resendBtn.setAttribute("aria-label", resendLabel);
+          resendBtn.appendChild(createResendIcon());
+          actions.appendChild(resendBtn);
+        } else {
+          resendBtn.title = resendLabel;
+          resendBtn.setAttribute("aria-label", resendLabel);
+        }
+
+        if (!feedback) {
+          feedback = document.createElement("span");
+          feedback.className = "msg-copy-feedback";
+          feedback.setAttribute("role", "status");
+          feedback.setAttribute("aria-live", "polite");
+          feedback.hidden = true;
+          actions.appendChild(feedback);
+        }
+
+        const seq = parsePositiveSeq(wrap.dataset.seq);
+        const canAct = seq !== null && wrap.dataset.chatLiveUser !== "1" && canActBase;
+        editBtn.disabled = !canAct;
+        resendBtn.disabled = !canAct;
       }
       applyHttpFeatureGuard(threadEl, currentPlainHttp(), lang);
     } finally {
       isMutatingThread = false;
     }
+  }
+
+  function startEdit(wrap: HTMLElement): void {
+    const seq = parsePositiveSeq(wrap.dataset.seq);
+    if (seq === null || !currentSessionId || !canRewindAction()) return;
+
+    if (editingState) {
+      if (editingState.wrapEl === wrap) return;
+      cancelEdit();
+    }
+
+    const originalText = wrap.querySelector<HTMLElement>(".msg-user")?.textContent ?? "";
+
+    const editBox = document.createElement("div");
+    editBox.className = "msg-edit";
+
+    const textareaEl = document.createElement("textarea");
+    textareaEl.dataset.editSeq = String(seq);
+    textareaEl.setAttribute("aria-label", msg("chat.edit"));
+    textareaEl.value = originalText;
+
+    const bar = document.createElement("div");
+    bar.className = "msg-edit-bar";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-ghost";
+    cancelBtn.dataset.action = "edit-cancel";
+    cancelBtn.textContent = msg("chat.cancel");
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary";
+    saveBtn.dataset.action = "edit-save";
+    saveBtn.dataset.seq = String(seq);
+    saveBtn.textContent = msg("chat.send");
+    saveBtn.disabled = !canRewindSend(originalText);
+
+    textareaEl.addEventListener(
+      "input",
+      () => {
+        saveBtn.disabled = !canRewindSend(textareaEl.value);
+      },
+      { signal },
+    );
+
+    bar.append(cancelBtn, saveBtn);
+    editBox.append(textareaEl, bar);
+
+    isMutatingThread = true;
+    try {
+      wrap.classList.add("editing");
+      wrap.replaceChildren(editBox);
+    } finally {
+      isMutatingThread = false;
+    }
+
+    editingState = {
+      sessionId: currentSessionId,
+      seq,
+      wrapEl: wrap,
+      originalText,
+      textareaEl,
+      cancelBtn,
+      saveBtn,
+    };
+
+    textareaEl.focus();
+    textareaEl.setSelectionRange(textareaEl.value.length, textareaEl.value.length);
+  }
+
+  function cancelEdit(): void {
+    if (!editingState) return;
+    const prev = editingState;
+    editingState = null;
+
+    if (!threadEl.contains(prev.wrapEl)) return;
+
+    isMutatingThread = true;
+    try {
+      prev.wrapEl.classList.remove("editing");
+      const bubble = document.createElement("div");
+      bubble.className = "msg-user";
+      bubble.textContent = prev.originalText;
+      prev.wrapEl.replaceChildren(bubble);
+    } finally {
+      isMutatingThread = false;
+    }
+    enhanceUserMessages();
+  }
+
+  function saveEdit(): void {
+    if (!editingState) return;
+    const { seq, textareaEl } = editingState;
+    const text = textareaEl.value;
+    if (!canRewindSend(text)) return;
+    submitChatRequest(text, seq);
+  }
+
+  function handleResendClick(wrap: HTMLElement): void {
+    const seq = parsePositiveSeq(wrap.dataset.seq);
+    if (seq === null) return;
+    const text = wrap.querySelector<HTMLElement>(".msg-user")?.textContent ?? "";
+    if (!canRewindSend(text)) return;
+    submitChatRequest(text, seq);
   }
 
   async function handleCopyClick(btn: HTMLButtonElement): Promise<void> {
@@ -1396,6 +1757,9 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
   const threadObserver = new MutationObserver(() => {
     if (disposed || isMutatingThread) return;
+    if (editingState && !threadEl.contains(editingState.wrapEl)) {
+      editingState = null;
+    }
     ensureActiveRunRemounted();
     enhanceUserMessages();
     renderNotices();
@@ -1460,9 +1824,58 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     "click",
     (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      const copyBtn = target?.closest<HTMLButtonElement>('button[data-action="copy"]');
-      if (copyBtn) {
-        void handleCopyClick(copyBtn);
+      const actionBtn = target?.closest<HTMLButtonElement>("button[data-action]");
+      if (!actionBtn) return;
+      const action = actionBtn.dataset.action;
+      if (action === "copy") {
+        void handleCopyClick(actionBtn);
+        return;
+      }
+      if (action === "edit") {
+        const wrap = actionBtn.closest<HTMLElement>(".msg-user-wrap");
+        if (wrap) startEdit(wrap);
+        return;
+      }
+      if (action === "resend") {
+        const wrap = actionBtn.closest<HTMLElement>(".msg-user-wrap");
+        if (wrap) handleResendClick(wrap);
+        return;
+      }
+      if (action === "edit-cancel") {
+        cancelEdit();
+        return;
+      }
+      if (action === "edit-save") {
+        saveEdit();
+      }
+    },
+    { signal },
+  );
+
+  threadEl.addEventListener(
+    "input",
+    (e: Event) => {
+      if (editingState && e.target === editingState.textareaEl) {
+        editingState.saveBtn.disabled = !canRewindSend(editingState.textareaEl.value);
+      }
+    },
+    { signal },
+  );
+
+  threadEl.addEventListener(
+    "keydown",
+    (e: KeyboardEvent) => {
+      if (!editingState || e.target !== editingState.textareaEl) return;
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        cancelEdit();
+        return;
+      }
+      if (e.isComposing || e.keyCode === 229) return;
+      if (shouldSendFn(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        saveEdit();
       }
     },
     { signal },
@@ -1562,6 +1975,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   function initForSession(sessionId: string | null, repoHarness: HarnessKind | null): void {
     currentSessionId = sessionId;
     currentRepoHarness = repoHarness;
+    editingState = null;
     runOutcome = null;
     truncatedNotice = false;
     signinError = null;

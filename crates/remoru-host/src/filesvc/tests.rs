@@ -1155,6 +1155,7 @@ async fn ai_chat_batches_file_changes_after_chat_done_and_replays_on_resync() {
                 model: "test/model".to_string(),
                 effort: None,
                 text: "edit files".to_string(),
+                rewind_from_seq: None,
             })
             .unwrap(),
         )

@@ -86,7 +86,11 @@ export type ChatSend = { sessionId: string, harness: HarnessKind, model: string,
 /**
  * ハーネスが対応しなければ null
  */
-effort: string | null, text: string, };
+effort: string | null, text: string, 
+/**
+ * 指定するとその `seq` 以降の履歴を消してハーネス会話を初期化してから送り直す
+ */
+rewindFromSeq?: number | null, };
 
 /**
  * `chat.send` の応答の data。

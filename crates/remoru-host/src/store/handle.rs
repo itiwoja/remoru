@@ -303,6 +303,26 @@ impl StoreHandle {
         .await
     }
 
+    pub async fn set_harness_session_if_generation(
+        &self,
+        repo_id: String,
+        session_id: String,
+        harness: HarnessKind,
+        harness_session_id: String,
+        expected_generation: u64,
+    ) -> Result<bool> {
+        self.write(move |s| {
+            s.set_harness_session_if_generation(
+                &repo_id,
+                &session_id,
+                harness,
+                harness_session_id,
+                expected_generation,
+            )
+        })
+        .await
+    }
+
     // -------------------------------------------------------------------------
     // msg/{session_id}/{seq}
     // -------------------------------------------------------------------------
@@ -315,6 +335,26 @@ impl StoreHandle {
     ) -> Result<MessageRecord> {
         self.write(move |s| s.append_message(&repo_id, &session_id, msg))
             .await
+    }
+
+    pub async fn rewind_and_append_chat_messages(
+        &self,
+        repo_id: String,
+        session_id: String,
+        from_seq: u64,
+        user_msg: NewMessage,
+        assistant_msg: NewMessage,
+    ) -> Result<(MessageRecord, MessageRecord, u64)> {
+        self.write(move |s| {
+            s.rewind_and_append_chat_messages(
+                &repo_id,
+                &session_id,
+                from_seq,
+                user_msg,
+                assistant_msg,
+            )
+        })
+        .await
     }
 
     pub async fn update_message(&self, session_id: String, record: MessageRecord) -> Result<()> {

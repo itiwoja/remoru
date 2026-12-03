@@ -1746,3 +1746,213 @@ async fn writer_survives_panicking_job_and_reports_error() {
     let after = handle.writer_thread_id_for_test().await.unwrap();
     assert_eq!(before, after);
 }
+
+// =============================================================================
+// 巻き戻し（rewind）
+// =============================================================================
+
+#[test]
+fn rewind_deletes_messages_parts_shouts_and_clears_harness_sessions() {
+    let (_dir, store) = open_temp_store();
+    store.put_repo("r1", &sample_repo("app")).unwrap();
+    store
+        .create_worktree_with_session("r1", "main", "s1", "/tmp/app", 100)
+        .unwrap();
+    store
+        .create_worktree_with_session("r1", "other", "s2", "/tmp/app-other", 100)
+        .unwrap();
+
+    // 複数ハーネスの会話 ID を記録
+    store
+        .set_harness_session("r1", "s1", HarnessKind::Pi, "pi-conv-1")
+        .unwrap();
+    store
+        .set_harness_session("r1", "s1", HarnessKind::ClaudeCode, "cc-conv-1")
+        .unwrap();
+    store
+        .set_harness_session("r1", "s2", HarnessKind::Pi, "pi-other")
+        .unwrap();
+
+    // s1 に seq 1..=6 を作る（チャット＋パート＋シェル出力）
+    let m1 = store
+        .append_message(
+            "r1",
+            "s1",
+            chat_msg(HistRole::User, "first", HistStatus::Complete, 101),
+        )
+        .unwrap();
+    let m2 = store
+        .append_message(
+            "r1",
+            "s1",
+            chat_msg(HistRole::Assistant, "", HistStatus::Complete, 102),
+        )
+        .unwrap();
+    store
+        .append_part(
+            "s1",
+            m2.seq,
+            &Part::Text {
+                text: "reply-1".to_string(),
+            },
+        )
+        .unwrap();
+    let m3 = store
+        .append_message(
+            "r1",
+            "s1",
+            shell_msg("echo keep", HistStatus::Complete, 103),
+        )
+        .unwrap();
+    store
+        .append_shell_output("s1", m3.seq, b"keep-output\n")
+        .unwrap();
+
+    let m4 = store
+        .append_message(
+            "r1",
+            "s1",
+            chat_msg(HistRole::User, "second", HistStatus::Complete, 104),
+        )
+        .unwrap();
+    let m5 = store
+        .append_message(
+            "r1",
+            "s1",
+            chat_msg(HistRole::Assistant, "", HistStatus::Complete, 105),
+        )
+        .unwrap();
+    store
+        .append_part(
+            "s1",
+            m5.seq,
+            &Part::Text {
+                text: "reply-2".to_string(),
+            },
+        )
+        .unwrap();
+    let m6 = store
+        .append_message(
+            "r1",
+            "s1",
+            shell_msg("echo drop", HistStatus::Complete, 106),
+        )
+        .unwrap();
+    store
+        .append_shell_output("s1", m6.seq, b"drop-output\n")
+        .unwrap();
+
+    // 別セッション s2 にもメッセージを作る（巻き戻しの影響を受けないこと）
+    let s2_m1 = store
+        .append_message(
+            "r1",
+            "s2",
+            chat_msg(HistRole::User, "other-1", HistStatus::Complete, 107),
+        )
+        .unwrap();
+
+    assert_eq!(
+        (m1.seq, m2.seq, m3.seq, m4.seq, m5.seq, m6.seq),
+        (1, 2, 3, 4, 5, 6)
+    );
+
+    // seq=4 から巻き戻し＋新メッセージ追記を 1 トランザクションで実行
+    let (new_user, new_asst, new_gen) = store
+        .rewind_and_append_chat_messages(
+            "r1",
+            "s1",
+            4,
+            chat_msg(HistRole::User, "second-edited", HistStatus::Complete, 200),
+            chat_msg(HistRole::Assistant, "", HistStatus::Running, 201),
+        )
+        .unwrap();
+
+    // last_seq は戻らず 7, 8 が振られる（4, 5, 6 は欠番）、世代も 1 に進む
+    assert_eq!(new_user.seq, 7);
+    assert_eq!(new_asst.seq, 8);
+    assert_eq!(new_gen, 1);
+    let sess = store.get_session("r1", "s1").unwrap().unwrap();
+    assert_eq!(sess.last_seq, 8);
+    assert_eq!(sess.rewind_generation, 1);
+    assert!(
+        sess.harness_sessions.is_empty(),
+        "巻き戻し後は harness_sessions がすべてクリアされるべき"
+    );
+
+    // 旧世代 (0) からの SessionId 保存は拒否され、harness_sessions が復活しない
+    let stale_written = store
+        .set_harness_session_if_generation("r1", "s1", HarnessKind::Pi, "pi-stale", 0)
+        .unwrap();
+    assert!(
+        !stale_written,
+        "旧世代からの set_harness_session_if_generation は無視されるべき"
+    );
+    let sess_after_stale = store.get_session("r1", "s1").unwrap().unwrap();
+    assert!(
+        sess_after_stale.harness_sessions.is_empty(),
+        "旧世代の書き込みで harness_sessions が復活してはならない"
+    );
+
+    // 新世代 (1) からの SessionId 保存は受け付けられる
+    let fresh_written = store
+        .set_harness_session_if_generation("r1", "s1", HarnessKind::Pi, "pi-fresh", new_gen)
+        .unwrap();
+    assert!(fresh_written);
+    let sess_after_fresh = store.get_session("r1", "s1").unwrap().unwrap();
+    assert_eq!(
+        sess_after_fresh.harness_session_id(HarnessKind::Pi),
+        Some("pi-fresh")
+    );
+
+    // 1..=3 の msg/part/shout は残る
+    assert!(store.get_message("s1", 1).unwrap().is_some());
+    assert!(store.get_message("s1", 2).unwrap().is_some());
+    assert_eq!(store.list_parts("s1", 2).unwrap().len(), 1);
+    assert!(store.get_message("s1", 3).unwrap().is_some());
+    assert_eq!(store.read_shell_output("s1", 3).unwrap(), b"keep-output\n");
+
+    // 4..=6 の msg/part/shout は物理削除されている
+    for deleted_seq in [4, 5, 6] {
+        assert!(store.get_message("s1", deleted_seq).unwrap().is_none());
+        assert!(store.list_parts("s1", deleted_seq).unwrap().is_empty());
+        assert!(
+            store
+                .list_shell_chunks("s1", deleted_seq)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    // 欠番があっても list_messages_latest / list_messages_before が正しく動く
+    let latest = store.list_messages_latest("s1", 10).unwrap();
+    let seqs: Vec<u64> = latest.messages.iter().map(|m| m.seq).collect();
+    assert_eq!(seqs, vec![1, 2, 3, 7, 8]);
+    assert_eq!(latest.oldest_seq, Some(1));
+    assert!(!latest.has_more);
+
+    let before_7 = store.list_messages_before("s1", 7, 2).unwrap();
+    let before_seqs: Vec<u64> = before_7.messages.iter().map(|m| m.seq).collect();
+    assert_eq!(before_seqs, vec![2, 3]);
+    assert_eq!(before_7.oldest_seq, Some(2));
+    assert!(before_7.has_more);
+
+    // 別セッション s2 は影響を受けない
+    assert!(store.get_message("s2", s2_m1.seq).unwrap().is_some());
+    let s2_sess = store.get_session("r1", "s2").unwrap().unwrap();
+    assert_eq!(
+        s2_sess.harness_session_id(HarnessKind::Pi),
+        Some("pi-other")
+    );
+
+    // 存在しない seq は NotFound
+    let err = store
+        .rewind_and_append_chat_messages(
+            "r1",
+            "s1",
+            99,
+            chat_msg(HistRole::User, "x", HistStatus::Complete, 300),
+            chat_msg(HistRole::Assistant, "", HistStatus::Running, 301),
+        )
+        .unwrap_err();
+    assert!(matches!(err, StoreError::NotFound(_)));
+}

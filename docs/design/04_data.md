@@ -27,7 +27,7 @@ DB に置かないもの：
 | `meta/journal_seq` | ジャーナルに最後に振った `seq`（u64）。ジャーナルを掃除して空になっても番号を戻さないために持つ。`journal/{seq}` の追加と同じトランザクションで更新する |
 | `repo/{repo_id}` | `name`・`remote_url`・`path`（メインワークツリー）・`default_harness`（`pi` / `opencode` / `claude-code`。既定は `pi`）・`clone_state`（`cloning` / `ready` / `failed`）・`created_at` |
 | `wt/{repo_id}/{branch}` | `path`・`session_id`・`created_at`。キーが一意なので、同じブランチのワークツリーは2つ作れない |
-| `sess/{repo_id}/{session_id}` | `branch`・`worktree_path`・`last_seq`・`created_at`・`last_activity_at`（スレッド一覧の並び順）・`harness_sessions`（ハーネスごとの会話 ID。`{ "pi": "…", "claude-code": "…" }`。続きから再開するのに使う） |
+| `sess/{repo_id}/{session_id}` | `branch`・`worktree_path`・`last_seq`・`created_at`・`last_activity_at`（スレッド一覧の並び順）・`harness_sessions`（ハーネスごとの会話 ID。`{ "pi": "…", "claude-code": "…" }`。続きから再開するのに使う）・`rewind_generation`（巻き戻し回数。旧実行が後から `harness_sessions` を書き戻すのを防ぐ世代番号） |
 | `msg/{session_id}/{seq}` | 下の表 |
 | `part/{session_id}/{seq}/{part_no}` | AI の応答の中身。下の「パート」 |
 | `shout/{session_id}/{seq}/{chunk_no}` | シェル出力。1チャンク 64KB |
@@ -65,6 +65,7 @@ AI の応答を、届いた順に追記で持つ。大きな JSON を書き直�
 
 - リポジトリ：`repo/{id}`、`wt/{repo_id}/*`、`sess/{repo_id}/*` と、そのセッションの `msg/*`・`part/*`・`shout/*` を消す。ファイルの削除は git 側で行う
 - ワークツリー：その `wt`・`sess` と、そのセッションの `msg/*`・`part/*`・`shout/*` を消す
+- 巻き戻し（発言の編集・再送信）：指定 `seq` 以降の `msg/{session_id}/{seq}`・`part/{session_id}/{seq}/*`・`shout/{session_id}/{seq}/*` を 1 トランザクションで物理削除し、`sess/{repo_id}/{session_id}` の `harness_sessions` を空にする。`last_seq` は戻さず単調増加のまま（消した分は欠番にし、`hist.load` / `hist.more` は欠番を飛ばして返す）
 - シェル出力：10MB を超えた古いチャンク
 - ジャーナル：作られてから 7 日を過ぎたもの。古い `seq` から順に消し、7 日以内のものに当たったら止める（途中に欠番を作らない。時計が戻って時刻の順が逆になったものは、前が消えるまで残る）
 
