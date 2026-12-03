@@ -15,6 +15,7 @@ mod hist;
 mod shell;
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ use remoru_protocol::{
 };
 use tokio::sync::mpsc;
 
+use crate::filesvc::{FileService, FileWatchManager, RunWatchGuard};
 use crate::gateway::{GatewaySender, HostInfoProvider};
 use crate::harness::registry::HarnessRegistry;
 use crate::store::error::StoreError;
@@ -53,12 +55,13 @@ pub trait RunControl: Send + Sync {
     async fn abort_and_wait(&self, session_ids: &[String], timeout: Duration);
 }
 
-/// ハンドラへ渡す実行コンテキスト（ストアとゲートウェイ送信口、実行を止める口）。
+/// ハンドラへ渡す実行コンテキスト（ストアとゲートウェイ送信口、実行を止める口、ファイル監視）。
 #[derive(Clone)]
 pub struct DispatchContext {
     store: StoreHandle,
     gateway: GatewaySender,
     run_controls: Vec<Arc<dyn RunControl>>,
+    file_watcher: Arc<FileWatchManager>,
 }
 
 impl std::fmt::Debug for DispatchContext {
@@ -78,7 +81,25 @@ impl DispatchContext {
             store,
             gateway,
             run_controls: Vec::new(),
+            file_watcher: Arc::new(FileWatchManager::new()),
         }
+    }
+
+    /// ワークツリー変更監視マネージャを差し替える。
+    pub fn with_file_watcher(mut self, file_watcher: Arc<FileWatchManager>) -> Self {
+        self.file_watcher = file_watcher;
+        self
+    }
+
+    /// AI・シェル実行の開始前にワークツリーの監視を始める。
+    pub async fn begin_file_watch(
+        &self,
+        session_id: &str,
+        worktree_path: &Path,
+    ) -> Option<RunWatchGuard> {
+        self.file_watcher
+            .begin_run(session_id.to_string(), worktree_path.to_path_buf())
+            .await
     }
 
     /// 実行を止める口を登録する（シェル・将来は AI のチャット）。
@@ -488,7 +509,9 @@ fn build_dispatcher_with_all_handlers(
     gitops: Arc<crate::gitops::GitOps>,
 ) -> Dispatcher {
     // 削除の前にシェル・チャットの実行を止められるよう、両ハンドラを実行を止める口として登録する
+    let file_watcher = Arc::new(FileWatchManager::new());
     let ctx = DispatchContext::new(store, gateway)
+        .with_file_watcher(Arc::clone(&file_watcher))
         .with_run_control(Arc::clone(&shell_handler) as Arc<dyn RunControl>)
         .with_run_control(Arc::clone(&chat_handler) as Arc<dyn RunControl>);
     let mut dispatcher = Dispatcher::new(ctx);
@@ -509,6 +532,13 @@ fn build_dispatcher_with_all_handlers(
 
     // #16 ai.*
     dispatcher.register_prefix("ai.", ai_handler);
+
+    // #18 file.*
+    let filesvc = Arc::new(FileService::new(
+        dispatcher.ctx.store().clone(),
+        file_watcher,
+    ));
+    dispatcher.register_prefix("file.", filesvc);
 
     dispatcher
 }
