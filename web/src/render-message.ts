@@ -149,6 +149,7 @@ export function buildPartElement(part: Part, options: RenderMessageOptions): HTM
   fileBtn.appendChild(fileAdd);
   fileBtn.appendChild(fileDel);
   if (onOpenFile) {
+    fileBtn.dataset.fileBound = "1";
     fileBtn.addEventListener("click", () => {
       onOpenFile(part.path);
     });

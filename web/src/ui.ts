@@ -52,6 +52,8 @@ export interface UiClient {
 export interface UiOptions {
   client?: UiClient;
   manageThread?: boolean;
+  manageFiles?: boolean;
+  onOpenFile?: (path: string) => void;
   onForgetToken?: () => void;
   onSelectSession?: (sessionId: string | null, repoId: string, branch: string) => void;
   onSend?: (text: string) => void;
@@ -297,6 +299,7 @@ function formatTemplate(template: string, vars: Record<string, string>): string 
 export function initUi(options: UiOptions = {}): UiController {
   const client: UiClient = options.client ?? {};
   const manageThread = options.manageThread ?? true;
+  const manageFiles = options.manageFiles ?? true;
   const ac = new AbortController();
   const { signal } = ac;
 
@@ -750,12 +753,14 @@ export function initUi(options: UiOptions = {}): UiController {
         renderEmptyThread();
       }
     }
-    if (currentOpenFile) {
-      renderFileContent(currentOpenFile);
-    } else if (currentFileEntries.length > 0) {
-      renderFileList(currentFileEntries, currentFileDir);
-    } else {
-      filesBodyEl.replaceChildren();
+    if (manageFiles) {
+      if (currentOpenFile) {
+        renderFileContent(currentOpenFile);
+      } else if (currentFileEntries.length > 0) {
+        renderFileList(currentFileEntries, currentFileDir);
+      } else {
+        filesBodyEl.replaceChildren();
+      }
     }
   }
 
@@ -1565,7 +1570,13 @@ export function initUi(options: UiOptions = {}): UiController {
     inner.className = "thread-inner";
 
     for (const m of messages) {
-      inner.appendChild(buildMessageElement(m, { msg, renderShellMessage: buildShellCard }));
+      inner.appendChild(
+        buildMessageElement(m, {
+          msg,
+          onOpenFile: options.onOpenFile,
+          renderShellMessage: buildShellCard,
+        }),
+      );
     }
 
     threadEl.replaceChildren(inner);
@@ -1742,10 +1753,12 @@ export function initUi(options: UiOptions = {}): UiController {
     // 選択変更時にファイル・スレッドの状態と表示、読み込み状態を初期化
     currentMessages = null;
     loadingThread = false;
-    currentOpenFile = null;
-    currentFileEntries = [];
-    currentFileDir = "";
-    filesBodyEl.replaceChildren();
+    if (manageFiles) {
+      currentOpenFile = null;
+      currentFileEntries = [];
+      currentFileDir = "";
+      filesBodyEl.replaceChildren();
+    }
 
     const repo = repos.find((r) => r.repoId === repoId);
     filesWhereEl.textContent = repo ? `${repo.name} (${branch})` : branch;
@@ -1779,13 +1792,14 @@ export function initUi(options: UiOptions = {}): UiController {
           })()
         : (manageThread && renderEmptyThread(), Promise.resolve());
 
-    const filesTask = client.listFiles
-      ? (async () => {
-          const entries = await client.listFiles!(sessionId, "");
-          if (token !== selectionSeq) return;
-          renderFileList(entries, "");
-        })()
-      : Promise.resolve();
+    const filesTask =
+      manageFiles && client.listFiles
+        ? (async () => {
+            const entries = await client.listFiles!(sessionId, "");
+            if (token !== selectionSeq) return;
+            renderFileList(entries, "");
+          })()
+        : Promise.resolve();
 
     await Promise.all([threadTask, filesTask]);
   }
@@ -1866,27 +1880,29 @@ export function initUi(options: UiOptions = {}): UiController {
     { signal },
   );
 
-  filesBodyEl.addEventListener(
-    "click",
-    (e: MouseEvent) => {
-      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("button");
-      if (!btn) return;
-      if (btn.dataset.act === "back") {
-        renderFileList(currentFileEntries, currentFileDir);
-        return;
-      }
-      if (btn.dataset.path && activeSelection?.sessionId && client.readFile) {
-        const sid = activeSelection.sessionId;
-        const mySeq = ++fileReadSeq;
-        const selToken = selectionSeq;
-        void client.readFile(sid, btn.dataset.path).then((res) => {
-          if (mySeq !== fileReadSeq || selToken !== selectionSeq) return;
-          renderFileContent(res);
-        });
-      }
-    },
-    { signal },
-  );
+  if (manageFiles) {
+    filesBodyEl.addEventListener(
+      "click",
+      (e: MouseEvent) => {
+        const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("button");
+        if (!btn) return;
+        if (btn.dataset.act === "back") {
+          renderFileList(currentFileEntries, currentFileDir);
+          return;
+        }
+        if (btn.dataset.path && activeSelection?.sessionId && client.readFile) {
+          const sid = activeSelection.sessionId;
+          const mySeq = ++fileReadSeq;
+          const selToken = selectionSeq;
+          void client.readFile(sid, btn.dataset.path).then((res) => {
+            if (mySeq !== fileReadSeq || selToken !== selectionSeq) return;
+            renderFileContent(res);
+          });
+        }
+      },
+      { signal },
+    );
+  }
 
   // 入力欄（自動リサイズ・シェルモード切替・送信キー）
   function autosize(): void {

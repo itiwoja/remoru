@@ -1,4 +1,5 @@
 import type { ChatUiController } from "./chat-ui";
+import type { FilesUiController } from "./files-ui";
 import {
   clearSavedToken,
   type HistoryReloadReason,
@@ -84,6 +85,7 @@ export interface BindUiBridgeOptions {
   historyView?: HistoryViewController | null;
   shellUi?: ShellUiController | null;
   chatUi?: ChatUiController | null;
+  filesUi?: FilesUiController | null;
   threadEl?: HTMLElement | null;
   manageThread?: boolean;
   hostLabel?: string;
@@ -97,6 +99,7 @@ export interface UiBridgeController {
   handleForgetToken(): void;
   setShellUi(shellUi: ShellUiController | null): void;
   setChatUi(chatUi: ChatUiController | null): void;
+  setFilesUi(filesUi: FilesUiController | null): void;
   setHistoryView(historyView: HistoryViewController | null): void;
   dispose(): void;
 }
@@ -694,6 +697,7 @@ export function bindUiBridge(options: BindUiBridgeOptions): UiBridgeController {
   let historyView: HistoryViewController | null = options.historyView ?? null;
   let shellUi: ShellUiController | null = options.shellUi ?? null;
   let chatUi: ChatUiController | null = options.chatUi ?? null;
+  let filesUi: FilesUiController | null = options.filesUi ?? null;
   let activeSessionId: string | null = null;
   let threadMessages: HistMessage[] = [];
   let lastConnected: boolean | null = null;
@@ -756,6 +760,7 @@ export function bindUiBridge(options: BindUiBridgeOptions): UiBridgeController {
     if (lastConnected === next) return;
     lastConnected = next;
     ui.setConnected(next, hostLabel);
+    filesUi?.setConnected(next);
   }
 
   function renderHistoryToUi(nextMessages: HistMessage[]): void {
@@ -878,6 +883,10 @@ export function bindUiBridge(options: BindUiBridgeOptions): UiBridgeController {
       const repoHarness = repoHarnesses.get(repoId) ?? ui.getActiveRepoHarness?.() ?? null;
       chatUi.setSession(sessionId, repoHarness);
     }
+
+    if (filesUi) {
+      filesUi.setSession(sessionId);
+    }
   }
 
   function handleForgetToken(): void {
@@ -902,6 +911,9 @@ export function bindUiBridge(options: BindUiBridgeOptions): UiBridgeController {
     },
     setChatUi(next) {
       chatUi = next;
+    },
+    setFilesUi(next) {
+      filesUi = next;
     },
     setHistoryView(next) {
       if (historyView && historyView !== next) {
