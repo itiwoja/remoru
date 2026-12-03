@@ -77,7 +77,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `ai.signin.begin` | C→H | `harness`、`provider`（Pi のときだけ。`anthropic`・`opencode-go` など。Pi は TTY が必要なため PTY 経由で `pi auth login <provider> --no-browser` を起動する）。応答：`authUrl`、`userCode`（デバイスコード方式のとき）、`expiresIn`。すでにサインイン済みならログインを開始せず、代わりに `statuses[]`（`ai.signin.status` と同じ形）を返す |
 | `ai.signin.token` | C→H | `harness`、`provider`（Pi のときだけ）、`token`（API キーかトークン、または進行中の認証コード入力待ちへ渡す `code#state`・コールバック URL）。Pi で当該プロバイダの認証コード入力待ち（`userCode` なしの `ai.signin.begin`）が進行中かつ `token` が `code#state` 形式または `code=` を含むコールバック URL の場合は、待機中の PTY プロセスへ渡して OAuth ログインを完了させる（待機中でなければ `INVALID_PARAM` を返し保存しない）。それ以外の API キー・トークンは進行中のサインインを停止したうえで各 CLI の保存先に登録する |
 | `ai.signin.status` ★ | H→C（C→H の再取得要求も可） | `statuses[]`（`harness`・`provider`（Pi のときだけ）・`signedIn`）。`ai.signin.token` の応答と、状態が変わったときの配信も同じ形。C→H で空の要求を送ると現在の状態を応答として返す（★ の配信は行わない）。`ai.signin.begin` の応答は別で `authUrl`・`userCode`・`expiresIn` |
-| `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`。応答：`runId`、`harnessContextFresh`（このハーネスがこのスレッドで初めて使われ、それまでの会話を知らないとき true） |
+| `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`、`rewindFromSeq`（任意・null 可。指定するとその `seq` 以降の履歴を消して送り直す）。応答：`runId`、`harnessContextFresh`（このハーネスがこのスレッドで初めて使われるか、巻き戻しにより会話 ID を作り直したためそれまでの会話を知らないとき true） |
 | `chat.chunk` | H→C | `sessionId`、`runId`、`part`。`part` は `{ kind: "text", text }`（本文の追加分）/ `{ kind: "tool", toolId, name, summary, state }`（作業の行。同じ `toolId` は上書き）/ `{ kind: "file_edit", path, added, removed }`。形は [04 のパート](04_data.md) と同じ |
 | `chat.done` ★ | H→C | `sessionId`、`runId`、`status`（`completed` / `aborted` / `failed`）、`error`、`usage`（`input`・`output` のトークン数。取れなければ null）、`truncated`（[再同期](#再接続と再同期)のために貯めた `chat.chunk` を上限で省いたとき true） |
 | `chat.abort` | C→H | `runId` |
@@ -91,7 +91,9 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 - `chat.done` は ★ なので `conn.resync` で元の `type`・`seq`・`data` のまま再送される。クライアントはそのページで開始した `runId` だけを通知対象にし、再送分は通知しない。表示は `hist.load` を正とする
 - `chat.done.truncated` が true なら、再同期用のチャンク貯めが欠けているので `hist.load` で取り直す。本体はストアに永続化済み
 - `chat.send` は応答を返す前に user と `status: running` の assistant を履歴へ追記する。クライアントはライブカードと履歴が重複しないよう抑える
-- 1 スレッドで同時に走らせる AI 実行はクライアントが 1 つに制限する。ホストは `chat.send` の受け付けを直列化するが、実行タスクの並列実行は止めない
+- `chat.send` に `rewindFromSeq` を指定すると、巻き戻しと再送を 1 要求で行う。まず対象セッションにセッション単位の排他ゲートを取り（すでに開始処理中の `shell.exec` 等は `active_runs` 登録完了を待ってから中断対象に含め、巻き戻し中に届いた同セッションの新規実行開始は `INTERNAL` で拒否する）、そのセッションで動いている AI・シェルを中断して終わりを待つ。期限内に終了を確認できなかった場合は `INTERNAL` を返し、履歴の削除も `harness_sessions` の変更も行わない。終了を確認できたら、指定 `seq` 以降の `msg/*`・`part/*`・`shout/*` を物理削除して `harness_sessions` をすべてクリア（世代番号を進め、旧実行が後から会話 ID を書き戻せないようにする）したうえで、新しい user / assistant メッセージを追記して実行を始める。`last_seq` は戻さず欠番とする。存在しない `seq`（別セッションにしかない `seq` を含む）は `NOT_FOUND`、0 や自分の発言（`role: user` かつ `kind: chat`）以外の `seq` は `INVALID_PARAM` を返し、実行の中断も履歴の削除も行わない
+- 巻き戻しで消した過去の実行の `chat.done` / `shell.exit` はジャーナル（★）に残る。再同期で届いてもクライアントは `hist.load` を正として無視する
+- 1 スレッドで同時に走らせる AI 実行はクライアントが 1 つに制限する。ホストは `chat.send`（巻き戻しを含む）の受け付けを `repo.*` / `tree.*` と同じ専用キューで直列化するが、実行タスクの並列実行は止めない
 - AI 完了通知は、クライアントが `chat.done` を受けて自分で出す
 
 ### ファイル・履歴
@@ -107,7 +109,6 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 
 - `hist.more` は `SEQ_TOO_OLD` を返さない。メッセージは期限削除しないため、末端は空の `messages[]` と `hasMore: false` になる。`SEQ_TOO_OLD` は `conn.resync` のグローバル `lastSeq` が保持期間を外れたときのエラー
 - **M2 の未解決事項**: `HistMessage` に実行を識別する `runId`、`ShellExecResponse` に `seq` が無いため、同一セッションでまったく同じコマンドが複数並列に実行されたとき、Web はライブのシェルカードと履歴のメッセージを一意に対応付けられない。M2 ではコマンド文字列と終了コードで対応を推定して**重複表示を避ける**ことを優先する。別実行の完了履歴が遅れて届いた場合にライブカードを置き換えてしまう可能性が残る。厳密な対応が必要になった段階で protocol に識別子を追加する |
-- **M3 の未解決事項**: `hist.*` は `load` / `more` だけで、`msg/{session_id}/{seq}` を途中まで消す巻き戻し API が無い。`sess/{repo_id}/{session_id}` の `harness_sessions` もハーネスごとに会話 ID を 1 つしか持たず、作り直す手段が無い。このため [01 の「編集すると、それ以降を消して送り直す」](01_requirements.md#チャットai) と、ライブのチャットカードと履歴の厳密な対応は未実装。Web 初版はコピーだけを出し、厳密にやる段階で protocol に `runId`・巻き戻し API、ストアに会話 ID の履歴を足す |
 
 ## 再接続と再同期
 

@@ -215,6 +215,7 @@ impl Store {
             created_at: now_ms,
             last_activity_at: now_ms,
             harness_sessions: Default::default(),
+            rewind_generation: 0,
         };
         let wt_val = to_json_bytes(&wt_rec)?;
         let sess_val = to_json_bytes(&sess_rec)?;
@@ -386,6 +387,7 @@ impl Store {
             created_at: now_ms,
             last_activity_at: now_ms,
             harness_sessions: Default::default(),
+            rewind_generation: 0,
         };
         let wt_val = to_json_bytes(&wt_rec)?;
         let sess_val = to_json_bytes(&sess_rec)?;
@@ -541,6 +543,7 @@ impl Store {
             if let Some(raw) = table.get(key.as_slice())? {
                 let existing: SessionRecord = from_json_bytes(raw.value())?;
                 to_save.last_seq = existing.last_seq;
+                to_save.rewind_generation = existing.rewind_generation;
             }
             let val = to_json_bytes(&to_save)?;
             table.insert(key.as_slice(), val.as_slice())?;
@@ -645,6 +648,45 @@ impl Store {
         Ok(())
     }
 
+    /// セッションの `rewind_generation` が `expected_generation` と一致するときだけ
+    /// 指定ハーネスの会話 ID を保存する。
+    ///
+    /// 巻き戻しによって世代が進んでいた場合は何も書き換えず `Ok(false)` を返す。
+    /// これにより、旧実行が後から `SessionId` を受け取っても `harness_sessions` が復活しない。
+    fn set_harness_session_if_generation(
+        &self,
+        repo_id: &str,
+        session_id: &str,
+        harness: HarnessKind,
+        harness_session_id: impl Into<String>,
+        expected_generation: u64,
+    ) -> Result<bool> {
+        let key = keys::sess_key(repo_id, session_id)?;
+        let harness_session_id = harness_session_id.into();
+        let write_txn = self.db.begin_write()?;
+        let updated = {
+            let mut table = write_txn.open_table(KV_TABLE)?;
+            let mut sess: SessionRecord = match table.get(key.as_slice())? {
+                Some(raw) => from_json_bytes(raw.value())?,
+                None => {
+                    return Err(StoreError::NotFound(format!("sess/{repo_id}/{session_id}")));
+                }
+            };
+            if sess.rewind_generation != expected_generation {
+                false
+            } else {
+                sess.set_harness_session_id(harness, harness_session_id);
+                let bytes = to_json_bytes(&sess)?;
+                table.insert(key.as_slice(), bytes.as_slice())?;
+                true
+            }
+        };
+        if updated {
+            write_txn.commit()?;
+        }
+        Ok(updated)
+    }
+
     // -------------------------------------------------------------------------
     // msg/{session_id}/{seq}
     // -------------------------------------------------------------------------
@@ -687,6 +729,90 @@ impl Store {
         };
         write_txn.commit()?;
         Ok(record)
+    }
+
+    /// セッションの `from_seq` 以降のメッセージ（`msg`・`part`・`shout`）を物理削除し、
+    /// `harness_sessions` を空にして世代番号を進めたうえで新しい user / assistant メッセージを追記する。
+    ///
+    /// - すべてを 1 トランザクションで行うため、途中で失敗しても履歴が欠損しない。
+    /// - `sess.last_seq` は戻さず単調増加のまま進める（消した分は欠番になる）。
+    /// - `sess.rewind_generation` を 1 増やし、戻り値に新しい `(user, assistant, rewind_generation)` を返す。
+    /// - セッションまたは `msg/{session_id}/{from_seq}` が無ければ [`StoreError::NotFound`] を返す。
+    fn rewind_and_append_chat_messages(
+        &self,
+        repo_id: &str,
+        session_id: &str,
+        from_seq: u64,
+        user_msg: NewMessage,
+        assistant_msg: NewMessage,
+    ) -> Result<(MessageRecord, MessageRecord, u64)> {
+        if from_seq == 0 {
+            return Err(StoreError::InvalidKey(
+                "from_seq は 1 以上を指定してください".to_string(),
+            ));
+        }
+        let sess_k = keys::sess_key(repo_id, session_id)?;
+        let target_msg_k = keys::msg_key(session_id, from_seq)?;
+        let msg_p = keys::msg_prefix(session_id)?;
+        let part_start = keys::part_msg_prefix(session_id, from_seq)?;
+        let part_p = keys::part_session_prefix(session_id)?;
+        let shout_start = keys::shout_msg_prefix(session_id, from_seq)?;
+        let shout_p = keys::shout_session_prefix(session_id)?;
+
+        let msg_end = keys::prefix_end(&msg_p);
+        let part_end = keys::prefix_end(&part_p);
+        let shout_end = keys::prefix_end(&shout_p);
+
+        let write_txn = self.db.begin_write()?;
+        let outcome = {
+            let mut table = write_txn.open_table(KV_TABLE)?;
+            let mut sess: SessionRecord = match table.get(sess_k.as_slice())? {
+                Some(raw) => from_json_bytes(raw.value())?,
+                None => {
+                    return Err(StoreError::NotFound(format!("sess/{repo_id}/{session_id}")));
+                }
+            };
+            if table.get(target_msg_k.as_slice())?.is_none() {
+                return Err(StoreError::NotFound(format!("msg/{session_id}/{from_seq}")));
+            }
+
+            // from_seq 以降の msg / part / shout を物理削除する
+            delete_range(&mut table, &target_msg_k, msg_end.as_deref())?;
+            delete_range(&mut table, &part_start, part_end.as_deref())?;
+            delete_range(&mut table, &shout_start, shout_end.as_deref())?;
+
+            // ハーネス会話 ID は全ハーネス分クリアして世代を進め、last_seq は戻さず単調増加のまま進める
+            sess.harness_sessions.clear();
+            sess.rewind_generation = sess
+                .rewind_generation
+                .checked_add(1)
+                .ok_or(StoreError::SeqOverflow)?;
+            let user_seq = sess
+                .last_seq
+                .checked_add(1)
+                .ok_or(StoreError::SeqOverflow)?;
+            let assistant_seq = user_seq.checked_add(1).ok_or(StoreError::SeqOverflow)?;
+            sess.last_seq = assistant_seq;
+            sess.last_activity_at = sess
+                .last_activity_at
+                .max(user_msg.created_at)
+                .max(assistant_msg.created_at);
+
+            let user_record = user_msg.into_record(user_seq);
+            let assistant_record = assistant_msg.into_record(assistant_seq);
+            let user_k = keys::msg_key(session_id, user_seq)?;
+            let assistant_k = keys::msg_key(session_id, assistant_seq)?;
+            let sess_bytes = to_json_bytes(&sess)?;
+            let user_bytes = to_json_bytes(&user_record)?;
+            let assistant_bytes = to_json_bytes(&assistant_record)?;
+
+            table.insert(sess_k.as_slice(), sess_bytes.as_slice())?;
+            table.insert(user_k.as_slice(), user_bytes.as_slice())?;
+            table.insert(assistant_k.as_slice(), assistant_bytes.as_slice())?;
+            (user_record, assistant_record, sess.rewind_generation)
+        };
+        write_txn.commit()?;
+        Ok(outcome)
     }
 
     /// 既存メッセージを更新する。
@@ -1427,6 +1553,29 @@ fn last_key_in_prefix(
 
 fn delete_prefix(table: &mut Table<'_, &[u8], &[u8]>, prefix: &[u8]) -> Result<()> {
     let ks = scan_prefix_keys(table, prefix)?;
+    for k in ks {
+        table.remove(k.as_slice())?;
+    }
+    Ok(())
+}
+
+fn delete_range(
+    table: &mut Table<'_, &[u8], &[u8]>,
+    start: &[u8],
+    end: Option<&[u8]>,
+) -> Result<()> {
+    let mut ks = Vec::new();
+    if let Some(end) = end {
+        for item in table.range(start..end)? {
+            let (k, _) = item?;
+            ks.push(k.value().to_vec());
+        }
+    } else {
+        for item in table.range(start..)? {
+            let (k, _) = item?;
+            ks.push(k.value().to_vec());
+        }
+    }
     for k in ks {
         table.remove(k.as_slice())?;
     }

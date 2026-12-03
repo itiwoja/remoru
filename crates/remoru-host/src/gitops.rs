@@ -499,7 +499,8 @@ impl GitOps {
             .iter()
             .map(|wt| wt.record.session_id.clone())
             .collect();
-        ctx.abort_runs_and_wait(&session_ids, RUN_ABORT_WAIT_TIMEOUT)
+        let _ = ctx
+            .abort_runs_and_wait(&session_ids, RUN_ABORT_WAIT_TIMEOUT)
             .await;
 
         // 実体を先に削除し、成功した場合だけ DB から削除する（失敗時は DB の参照を保持してエラー応答）
@@ -922,11 +923,12 @@ impl GitOps {
         }
 
         // 対象セッションで動いている実行（シェル・AI）を中断し、終わりを待ってから消す
-        ctx.abort_runs_and_wait(
-            std::slice::from_ref(&session.session_id),
-            RUN_ABORT_WAIT_TIMEOUT,
-        )
-        .await;
+        let _ = ctx
+            .abort_runs_and_wait(
+                std::slice::from_ref(&session.session_id),
+                RUN_ABORT_WAIT_TIMEOUT,
+            )
+            .await;
 
         // 実体を先に削除し、成功した場合だけ DB から削除する（失敗時は DB の参照を保持してエラー応答）
         let remove_res = if let Some(repo) = &repo {

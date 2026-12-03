@@ -99,6 +99,10 @@ pub struct ChatSend {
     #[serde(default)]
     pub effort: Option<String>,
     pub text: String,
+    /// 指定するとその `seq` 以降の履歴を消してハーネス会話を初期化してから送り直す
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number | null")]
+    pub rewind_from_seq: Option<u64>,
 }
 
 /// `chat.send` の応答の data。
@@ -235,6 +239,43 @@ mod tests {
         let v = serde_json::json!({ "sessionId": "s-1", "harness": "pi", "model": "m-1", "effort": null, "text": "やること" });
         let m: ChatSend = serde_json::from_value(v.clone()).unwrap();
         assert_eq!(serde_json::to_value(&m).unwrap(), v);
+    }
+
+    #[test]
+    fn chat_send_rewind_roundtrip_and_ts_export() {
+        // rewindFromSeq 指定時の往復
+        let v = serde_json::json!({
+            "sessionId": "s-1",
+            "harness": "pi",
+            "model": "m-1",
+            "effort": "high",
+            "text": "修正した発言",
+            "rewindFromSeq": 3
+        });
+        let m: ChatSend = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(m.rewind_from_seq, Some(3));
+        assert_eq!(serde_json::to_value(&m).unwrap(), v);
+
+        // rewindFromSeq が null または省略時は None になり、シリアライズ時は省略される
+        let v_null = serde_json::json!({
+            "sessionId": "s-1",
+            "harness": "pi",
+            "model": "m-1",
+            "effort": null,
+            "text": "通常発言",
+            "rewindFromSeq": null
+        });
+        let m_null: ChatSend = serde_json::from_value(v_null).unwrap();
+        assert_eq!(m_null.rewind_from_seq, None);
+        let ser_null = serde_json::to_value(&m_null).unwrap();
+        assert!(ser_null.get("rewindFromSeq").is_none());
+
+        // TS 型定義に rewindFromSeq が含まれる
+        let ts_decl = ChatSend::decl(&ts_rs::Config::default());
+        assert!(
+            ts_decl.contains("rewindFromSeq"),
+            "ChatSend の TS 定義に rewindFromSeq が含まれるべき: {ts_decl}"
+        );
     }
 
     #[test]

@@ -27,14 +27,23 @@ impl ShellHandler {
     pub fn active_runs(&self) -> Vec<ActiveRun> {
         self.runner.active_runs()
     }
+
+    #[cfg(test)]
+    pub(crate) fn set_before_register_hook(
+        &self,
+        reached: std::sync::Arc<tokio::sync::Notify>,
+        release: std::sync::Arc<tokio::sync::Notify>,
+    ) {
+        self.runner.set_before_register_hook(reached, release);
+    }
 }
 
 #[async_trait]
 impl RunControl for ShellHandler {
-    async fn abort_and_wait(&self, session_ids: &[String], timeout: Duration) {
+    async fn abort_and_wait(&self, session_ids: &[String], timeout: Duration) -> bool {
         self.runner
             .abort_sessions_and_wait(session_ids, timeout)
-            .await;
+            .await
     }
 }
 

@@ -16,7 +16,7 @@ mod shell;
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -24,7 +24,7 @@ use remoru_protocol::conn::ActiveRun;
 use remoru_protocol::{
     Envelope, ErrorBody, ErrorCode, ErrorDetails, HarnessKind, PROTOCOL_VERSION,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use crate::filesvc::{FileService, FileWatchManager, RunWatchGuard};
 use crate::gateway::{GatewaySender, HostInfoProvider};
@@ -45,23 +45,219 @@ const SERIAL_EXACT_KINDS: &[&str] = &["chat.send"];
 /// 専用キューに積める件数の上限。超えたら INTERNAL を返して捨てる。
 const SERIAL_QUEUE_CAPACITY: usize = 256;
 
-/// セッションで動いている実行（シェル・将来は AI）を止める口。
+/// セッションで動いている実行（シェル・AI）を止める口。
 ///
 /// ハーネスやシェルごとの違いは実装側に閉じ込め、呼び出し側はセッション ID だけを渡す。
 #[async_trait]
 pub trait RunControl: Send + Sync {
     /// `session_ids` のセッションで動いている実行をすべて中断し、終わりの記録まで待つ。
-    /// `timeout` を過ぎたら待つのをやめて戻る（止めきれなかった実行は残る）。
-    async fn abort_and_wait(&self, session_ids: &[String], timeout: Duration);
+    ///
+    /// すべての対象実行の終了を確認できたら `true`、`timeout` 内に終わらない実行が残ったら `false` を返す。
+    async fn abort_and_wait(&self, session_ids: &[String], timeout: Duration) -> bool;
 }
 
-/// ハンドラへ渡す実行コンテキスト（ストアとゲートウェイ送信口、実行を止める口、ファイル監視）。
+/// セッション単位の実行開始・巻き戻し排他ゲートの内部状態。
+#[derive(Default)]
+struct SessionGateState {
+    /// `active_runs` 登録完了前の開始処理に入っているリクエスト数。
+    starting: usize,
+    /// 巻き戻しなどの排他操作が進行中（または開始処理の完了待ち中）か。
+    exclusive: bool,
+}
+
+#[derive(Default)]
+struct SessionGateEntry {
+    state: Mutex<SessionGateState>,
+    notify: Notify,
+}
+
+/// セッション単位で「新規実行の開始フェーズ（`active_runs` 登録まで）」と「巻き戻し排他」を調整するゲート。
+///
+/// - 通常実行（`shell.exec` / 非 rewind の `chat.send`）は [`try_enter_start`] をノンブロッキングで取り、
+///   `active_runs` 登録と実行タスクの spawn まで保持する。排他中なら即 `None` を返すため、
+///   ディスパッチャの受信ループを止めずに拒否できる。
+/// - 巻き戻しは [`enter_exclusive`] で `exclusive = true` を立てたうえで `starting == 0` を待つ。
+///   これにより、`active_runs` 登録前の実行が中断対象から漏れるのを防ぎ、巻き戻し中の新規実行も遮断する。
+#[derive(Default)]
+pub struct SessionRunGate {
+    entries: Arc<Mutex<HashMap<String, Arc<SessionGateEntry>>>>,
+}
+
+impl SessionRunGate {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn get_or_create(&self, session_id: &str) -> Arc<SessionGateEntry> {
+        let mut map = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(
+            map.entry(session_id.to_string())
+                .or_insert_with(|| Arc::new(SessionGateEntry::default())),
+        )
+    }
+
+    /// セッションの開始フェーズへ入る（ノンブロッキング）。
+    ///
+    /// すでに排他中なら `None` を返す。取得したガードは `active_runs` 登録完了まで保持する。
+    pub fn try_enter_start(&self, session_id: &str) -> Option<SessionStartGuard> {
+        let entry = self.get_or_create(session_id);
+        {
+            let mut state = entry
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if state.exclusive {
+                return None;
+            }
+            state.starting += 1;
+        }
+        Some(SessionStartGuard {
+            gate: Arc::clone(&self.entries),
+            session_id: session_id.to_string(),
+            entry,
+        })
+    }
+
+    /// セッションの排他権を取り、先行する開始処理（`starting`）がすべて `active_runs` 登録を終えるまで待つ。
+    ///
+    /// `timeout` 内に取得できなければキャンセル安全に状態を戻して `None` を返す。
+    pub async fn enter_exclusive(
+        &self,
+        session_id: &str,
+        timeout: Duration,
+    ) -> Option<SessionExclusiveGuard> {
+        let entry = self.get_or_create(session_id);
+        let gate = Arc::clone(&self.entries);
+        let sid = session_id.to_string();
+
+        let acquire = async move {
+            loop {
+                let notified = entry.notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                {
+                    let mut state = entry
+                        .state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if !state.exclusive {
+                        state.exclusive = true;
+                        break;
+                    }
+                }
+                notified.await;
+            }
+
+            // exclusive=true を立てた直後に RAII ガードを作り、以降の待機がタイムアウトで
+            // キャンセルされても必ず exclusive=false に戻す。
+            let guard = SessionExclusiveGuard {
+                gate,
+                session_id: sid,
+                entry: Arc::clone(&entry),
+            };
+
+            loop {
+                let notified = entry.notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                {
+                    let state = entry
+                        .state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if state.starting == 0 {
+                        break;
+                    }
+                }
+                notified.await;
+            }
+
+            guard
+        };
+
+        tokio::time::timeout(timeout, acquire).await.ok()
+    }
+}
+
+fn cleanup_session_gate_if_idle(
+    gate: &Mutex<HashMap<String, Arc<SessionGateEntry>>>,
+    session_id: &str,
+    entry: &Arc<SessionGateEntry>,
+) {
+    let mut map = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(current) = map.get(session_id)
+        && Arc::ptr_eq(current, entry)
+        && Arc::strong_count(current) == 2
+    {
+        let state = entry
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.starting == 0 && !state.exclusive {
+            drop(state);
+            map.remove(session_id);
+        }
+    }
+}
+
+/// セッションの開始フェーズを保持する RAII ガード。
+pub struct SessionStartGuard {
+    gate: Arc<Mutex<HashMap<String, Arc<SessionGateEntry>>>>,
+    session_id: String,
+    entry: Arc<SessionGateEntry>,
+}
+
+impl Drop for SessionStartGuard {
+    fn drop(&mut self) {
+        let should_notify = {
+            let mut state = self
+                .entry
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.starting = state.starting.saturating_sub(1);
+            state.starting == 0
+        };
+        if should_notify {
+            self.entry.notify.notify_waiters();
+        }
+        cleanup_session_gate_if_idle(&self.gate, &self.session_id, &self.entry);
+    }
+}
+
+/// セッションの排他権を保持する RAII ガード。
+pub struct SessionExclusiveGuard {
+    gate: Arc<Mutex<HashMap<String, Arc<SessionGateEntry>>>>,
+    session_id: String,
+    entry: Arc<SessionGateEntry>,
+}
+
+impl Drop for SessionExclusiveGuard {
+    fn drop(&mut self) {
+        {
+            let mut state = self
+                .entry
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.exclusive = false;
+        }
+        self.entry.notify.notify_waiters();
+        cleanup_session_gate_if_idle(&self.gate, &self.session_id, &self.entry);
+    }
+}
+
+/// ハンドラへ渡す実行コンテキスト（ストアとゲートウェイ送信口、実行を止める口、ファイル監視、セッションゲート）。
 #[derive(Clone)]
 pub struct DispatchContext {
     store: StoreHandle,
     gateway: GatewaySender,
     run_controls: Vec<Arc<dyn RunControl>>,
     file_watcher: Arc<FileWatchManager>,
+    session_gate: Arc<SessionRunGate>,
 }
 
 impl std::fmt::Debug for DispatchContext {
@@ -82,7 +278,22 @@ impl DispatchContext {
             gateway,
             run_controls: Vec::new(),
             file_watcher: Arc::new(FileWatchManager::new()),
+            session_gate: Arc::new(SessionRunGate::new()),
         }
+    }
+
+    /// セッションの実行開始フェーズへ入る（排他中なら `None`）。
+    pub fn try_enter_session_start(&self, session_id: &str) -> Option<SessionStartGuard> {
+        self.session_gate.try_enter_start(session_id)
+    }
+
+    /// セッションの巻き戻し排他権を取り、開始処理中の実行が登録を終えるまで待つ。
+    pub async fn enter_session_exclusive(
+        &self,
+        session_id: &str,
+        timeout: Duration,
+    ) -> Option<SessionExclusiveGuard> {
+        self.session_gate.enter_exclusive(session_id, timeout).await
     }
 
     /// ワークツリー変更監視マネージャを差し替える。
@@ -110,24 +321,25 @@ impl DispatchContext {
 
     /// 登録済みのすべての口で `session_ids` の実行を中断し、終わりを待つ。
     ///
-    /// `timeout` を過ぎたら warn を出して戻る（呼び出し側は処理を続ける）。
-    pub async fn abort_runs_and_wait(&self, session_ids: &[String], timeout: Duration) {
+    /// すべての対象実行の終了を確認できたら `true`、`timeout` 内に終わらなければ warn を出して `false` を返す。
+    pub async fn abort_runs_and_wait(&self, session_ids: &[String], timeout: Duration) -> bool {
         if session_ids.is_empty() || self.run_controls.is_empty() {
-            return;
+            return true;
         }
         let waits = self
             .run_controls
             .iter()
             .map(|control| control.abort_and_wait(session_ids, timeout));
-        if tokio::time::timeout(timeout, futures_util::future::join_all(waits))
-            .await
-            .is_err()
-        {
-            tracing::warn!(
-                sessions = ?session_ids,
-                timeout_ms = timeout.as_millis() as u64,
-                "実行の中断が期限内に終わりませんでした。処理を続けます"
-            );
+        match tokio::time::timeout(timeout, futures_util::future::join_all(waits)).await {
+            Ok(results) if results.iter().all(|&ok| ok) => true,
+            Ok(_) | Err(_) => {
+                tracing::warn!(
+                    sessions = ?session_ids,
+                    timeout_ms = timeout.as_millis() as u64,
+                    "実行の中断が期限内に終わりませんでした"
+                );
+                false
+            }
         }
     }
 
@@ -414,6 +626,24 @@ pub(crate) fn build_runtime_host_info_with_registry(
     registry: crate::harness::registry::HarnessRegistry,
 ) -> Arc<RuntimeHostInfo> {
     new_runtime_host_info(registry)
+}
+
+#[cfg(test)]
+impl RuntimeHostInfo {
+    /// テスト用に巻き戻し時の中断待ち上限を差し替える。
+    pub(crate) fn set_rewind_abort_timeout(&self, timeout: Duration) {
+        self.chat_handler.set_rewind_abort_timeout(timeout);
+    }
+
+    /// テスト用に `shell.exec` が `active_runs` へ登録する直前で停止するフックを設定する。
+    pub(crate) fn set_shell_before_register_hook(
+        &self,
+        reached: Arc<Notify>,
+        release: Arc<Notify>,
+    ) {
+        self.shell_handler
+            .set_before_register_hook(reached, release);
+    }
 }
 
 /// 既定のディスパッチャを組み立てる。

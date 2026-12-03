@@ -51,15 +51,33 @@ struct ActiveShellEntry {
     done_rx: watch::Receiver<()>,
 }
 
+#[cfg(test)]
+type BeforeRegisterHook = Arc<Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>>;
+
 /// シェル実行を管理するランナー。
 #[derive(Clone, Default)]
 pub struct ShellRunner {
     active_runs: Arc<Mutex<HashMap<String, ActiveShellEntry>>>,
+    #[cfg(test)]
+    before_register_hook: BeforeRegisterHook,
 }
 
 impl ShellRunner {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_before_register_hook(
+        &self,
+        reached: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    ) {
+        let mut guard = self
+            .before_register_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = Some((reached, release));
     }
 
     /// 現在動いているシェル実行の一覧（`conn.welcome.activeRuns` 向け）。
@@ -83,8 +101,8 @@ impl ShellRunner {
     ///
     /// 中断は `shell.abort` と同じ（SIGINT → `ABORT_KILL_GRACE` 後に SIGKILL）。
     /// 待つのは実行タスクが `active_runs` から外れ、`shell.exit` を記録し終えるまで。
-    /// `timeout` を過ぎたら warn を出して戻る。
-    pub async fn abort_sessions_and_wait(&self, session_ids: &[String], timeout: Duration) {
+    /// すべて終わったら `true`、`timeout` を過ぎたら warn を出して `false` を返す。
+    pub async fn abort_sessions_and_wait(&self, session_ids: &[String], timeout: Duration) -> bool {
         let waits: Vec<(String, watch::Receiver<()>)> = {
             let mut guard = self
                 .active_runs
@@ -102,7 +120,7 @@ impl ShellRunner {
                 .collect()
         };
         if waits.is_empty() {
-            return;
+            return true;
         }
         let run_ids: Vec<String> = waits.iter().map(|(id, _)| id.clone()).collect();
         let all_done = futures_util::future::join_all(waits.into_iter().map(|(_, mut rx)| {
@@ -117,7 +135,9 @@ impl ShellRunner {
                 timeout_ms = timeout.as_millis() as u64,
                 "シェルの中断が期限内に終わりませんでした"
             );
+            return false;
         }
+        true
     }
 
     /// `shell.exec` を処理し、ワークツリーを cwd として子プロセスを起動する。
@@ -146,6 +166,20 @@ impl ShellRunner {
             .await;
             return;
         }
+
+        // セッション単位のゲートを取り、巻き戻し中なら受信ループを止めず即拒否する。
+        // 取得できたガードは active_runs 登録と実行タスクの spawn まで保持し、
+        // 巻き戻しの中断対象から漏れるのを防ぐ。
+        let Some(_start_guard) = ctx.try_enter_session_start(&payload.session_id) else {
+            ctx.reply_error(
+                &req,
+                ErrorCode::Internal,
+                "このセッションは巻き戻し中のためシェルを実行できません",
+                None,
+            )
+            .await;
+            return;
+        };
 
         let session = match ctx.store().find_session(payload.session_id.clone()).await {
             Ok(Some(entry)) => entry,
@@ -234,6 +268,20 @@ impl ShellRunner {
         let run_id = new_ulid();
         let (abort_tx, abort_rx) = oneshot::channel();
         let (done_tx, done_rx) = watch::channel(());
+        #[cfg(test)]
+        {
+            let hook = {
+                let mut guard = self
+                    .before_register_hook
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.take()
+            };
+            if let Some((reached, release)) = hook {
+                reached.notify_one();
+                release.notified().await;
+            }
+        }
         {
             let mut guard = self
                 .active_runs
@@ -619,15 +667,6 @@ async fn run_shell_task(
     )
     .await;
 
-    // 子プロセス回収済みなのでアクティブ一覧から外す
-    {
-        let mut guard = active_runs
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.remove(&run_id);
-    }
-    ctx.gateway().notify_status_changed();
-
     let (shell_status, exit_code, hist_status) = if aborted {
         (ShellExitStatus::Aborted, None, HistStatus::Interrupted)
     } else {
@@ -667,6 +706,15 @@ async fn run_shell_task(
             "shell.exit のジャーナル記録に失敗しました"
         );
     }
+
+    // 状態更新と shell.exit 記録まで終えてからアクティブ一覧から外す（終了記録中に中断対象から漏らさない）
+    {
+        let mut guard = active_runs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove(&run_id);
+    }
+    ctx.gateway().notify_status_changed();
 
     if let Some(watch) = file_watch {
         watch.finish_and_emit(&ctx).await;

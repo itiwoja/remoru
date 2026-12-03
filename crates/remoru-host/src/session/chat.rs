@@ -9,6 +9,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -25,12 +26,18 @@ use crate::filesvc::RunWatchGuard;
 use crate::harness::registry::HarnessRegistry;
 use crate::harness::{AbortHandle, Harness, RunDone, RunEvent, RunRequest};
 use crate::id::new_ulid;
+use crate::store::error::StoreError;
 use crate::store::model::NewMessage;
 
-use super::{DispatchContext, MessageHandler, RunControl};
+use super::{
+    DispatchContext, MessageHandler, RunControl, SessionExclusiveGuard, SessionStartGuard,
+};
 
 /// 続けて届いた `Part::Text` を 1 パートへまとめてストア保存する間隔（docs/design/03_architecture.md・04_data.md）。
 const TEXT_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
+
+/// 巻き戻し前に、対象セッションの実行中タスク（AI・シェル）が中断完了するのを待つ上限。
+const REWIND_ABORT_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 実行中のチャット 1 件の管理情報。
 struct ActiveChatEntry {
@@ -43,11 +50,18 @@ struct ActiveChatEntry {
     done_rx: watch::Receiver<()>,
 }
 
+/// 実行開始または巻き戻し排他の間だけ保持するセッションゲートガード。
+enum SessionGateGuard {
+    Start(#[allow(dead_code)] SessionStartGuard),
+    Exclusive(#[allow(dead_code)] SessionExclusiveGuard),
+}
+
 /// `chat.send` / `chat.abort` を扱うハンドラ。
 #[derive(Clone)]
 pub struct ChatHandler {
     registry: HarnessRegistry,
     active_runs: Arc<Mutex<HashMap<String, ActiveChatEntry>>>,
+    rewind_abort_wait_timeout_ms: Arc<AtomicU64>,
 }
 
 impl ChatHandler {
@@ -55,7 +69,20 @@ impl ChatHandler {
         Self {
             registry,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
+            rewind_abort_wait_timeout_ms: Arc::new(AtomicU64::new(
+                REWIND_ABORT_WAIT_TIMEOUT.as_millis() as u64,
+            )),
         }
+    }
+
+    fn rewind_abort_timeout(&self) -> Duration {
+        Duration::from_millis(self.rewind_abort_wait_timeout_ms.load(Ordering::Relaxed))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_rewind_abort_timeout(&self, timeout: Duration) {
+        self.rewind_abort_wait_timeout_ms
+            .store(timeout.as_millis() as u64, Ordering::Relaxed);
     }
 
     /// 現在動いているチャット実行の一覧（`conn.welcome.activeRuns` 向け）。
@@ -101,6 +128,17 @@ impl ChatHandler {
                 &req,
                 ErrorCode::InvalidParam,
                 "使用するモデルが空です",
+                None,
+            )
+            .await;
+            return;
+        }
+
+        if payload.rewind_from_seq == Some(0) {
+            ctx.reply_error(
+                &req,
+                ErrorCode::InvalidParam,
+                "巻き戻し先の連番は 1 以上を指定してください",
                 None,
             )
             .await;
@@ -170,75 +208,233 @@ impl ChatHandler {
             }
         }
 
-        let harness_session_id = session
-            .record
-            .harness_session_id(payload.harness)
-            .map(str::to_string);
-        let harness_context_fresh = harness_session_id.is_none();
-
-        // user メッセージ → assistant メッセージの順に履歴へ追記する
-        let user_msg = match ctx
-            .store()
-            .append_message(
-                session.repo_id.clone(),
-                session.session_id.clone(),
-                NewMessage {
-                    role: HistRole::User,
-                    kind: HistKind::Chat,
-                    content: payload.text.clone(),
-                    harness: Some(payload.harness),
-                    model: Some(payload.model.clone()),
-                    effort: payload.effort.clone(),
-                    status: HistStatus::Complete,
-                    exit_code: None,
-                    output_bytes: None,
-                    output_truncated: None,
-                    created_at: now_epoch_ms(),
-                },
-            )
-            .await
-        {
-            Ok(rec) => rec,
-            Err(err) => {
-                ctx.reply_error(&req, ErrorCode::Internal, err.to_string(), None)
-                    .await;
-                return;
-            }
+        let user_new_msg = NewMessage {
+            role: HistRole::User,
+            kind: HistKind::Chat,
+            content: payload.text.clone(),
+            harness: Some(payload.harness),
+            model: Some(payload.model.clone()),
+            effort: payload.effort.clone(),
+            status: HistStatus::Complete,
+            exit_code: None,
+            output_bytes: None,
+            output_truncated: None,
+            created_at: now_epoch_ms(),
+        };
+        let assistant_new_msg = NewMessage {
+            role: HistRole::Assistant,
+            kind: HistKind::Chat,
+            content: String::new(),
+            harness: Some(payload.harness),
+            model: Some(payload.model.clone()),
+            effort: payload.effort.clone(),
+            status: HistStatus::Running,
+            exit_code: None,
+            output_bytes: None,
+            output_truncated: None,
+            created_at: now_epoch_ms(),
         };
 
-        let assistant_msg = match ctx
-            .store()
-            .append_message(
-                session.repo_id.clone(),
-                session.session_id.clone(),
-                NewMessage {
-                    role: HistRole::Assistant,
-                    kind: HistKind::Chat,
-                    content: String::new(),
-                    harness: Some(payload.harness),
-                    model: Some(payload.model.clone()),
-                    effort: payload.effort.clone(),
-                    status: HistStatus::Running,
-                    exit_code: None,
-                    output_bytes: None,
-                    output_truncated: None,
-                    created_at: now_epoch_ms(),
-                },
-            )
-            .await
-        {
-            Ok(rec) => rec,
-            Err(err) => {
-                tracing::warn!(
-                    session_id = %session.session_id,
-                    user_seq = user_msg.seq,
-                    error = %err,
-                    "assistant メッセージの追記に失敗しました（先に追記した user メッセージは残ります）"
-                );
-                ctx.reply_error(&req, ErrorCode::Internal, err.to_string(), None)
+        let (
+            harness_session_id,
+            harness_context_fresh,
+            assistant_msg,
+            rewind_generation,
+            _gate_guard,
+        ) = if let Some(rewind_seq) = payload.rewind_from_seq {
+            // 巻き戻し対象のメッセージが本セッションの自分のチャット発言か先に検証する
+            match ctx
+                .store()
+                .get_message(session.session_id.clone(), rewind_seq)
+                .await
+            {
+                Ok(None) => {
+                    ctx.reply_error(
+                        &req,
+                        ErrorCode::NotFound,
+                        "巻き戻し対象のメッセージが見つかりません",
+                        None,
+                    )
                     .await;
+                    return;
+                }
+                Ok(Some(target))
+                    if target.role != HistRole::User || target.kind != HistKind::Chat =>
+                {
+                    ctx.reply_error(
+                        &req,
+                        ErrorCode::InvalidParam,
+                        "自分のチャット発言以外は編集・再送信できません",
+                        None,
+                    )
+                    .await;
+                    return;
+                }
+                Ok(Some(_)) => {}
+                Err(err) => {
+                    ctx.reply_error(&req, ErrorCode::Internal, err.to_string(), None)
+                        .await;
+                    return;
+                }
+            }
+
+            let abort_timeout = self.rewind_abort_timeout();
+            let deadline = tokio::time::Instant::now() + abort_timeout;
+
+            // 巻き戻し対象セッションに排他ゲートを取り、開始処理中の実行が active_runs へ
+            // 登録され終えるのを待つとともに、巻き戻し中の新規実行開始を遮断する。
+            let Some(exclusive_guard) = ctx
+                .enter_session_exclusive(&session.session_id, abort_timeout)
+                .await
+            else {
+                ctx.reply_error(
+                    &req,
+                    ErrorCode::Internal,
+                    "実行開始処理の完了待ちがタイムアウトしたため巻き戻せませんでした",
+                    None,
+                )
+                .await;
+                return;
+            };
+
+            // 実行中の AI・シェルを中断して終わりを確認する。
+            // 終了を確認できなければ履歴を消さずに失敗を返す。
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if !ctx
+                .abort_runs_and_wait(std::slice::from_ref(&session.session_id), remaining)
+                .await
+            {
+                ctx.reply_error(
+                    &req,
+                    ErrorCode::Internal,
+                    "実行中タスクの中断が期限内に終わらなかったため巻き戻せませんでした",
+                    None,
+                )
+                .await;
                 return;
             }
+
+            match ctx
+                .store()
+                .rewind_and_append_chat_messages(
+                    session.repo_id.clone(),
+                    session.session_id.clone(),
+                    rewind_seq,
+                    user_new_msg,
+                    assistant_new_msg,
+                )
+                .await
+            {
+                Ok((_user_msg, assistant_msg, rewind_generation)) => (
+                    None,
+                    true,
+                    assistant_msg,
+                    rewind_generation,
+                    SessionGateGuard::Exclusive(exclusive_guard),
+                ),
+                Err(StoreError::NotFound(msg)) => {
+                    ctx.reply_error(&req, ErrorCode::NotFound, msg, None).await;
+                    return;
+                }
+                Err(StoreError::InvalidKey(msg)) => {
+                    ctx.reply_error(&req, ErrorCode::InvalidParam, msg, None)
+                        .await;
+                    return;
+                }
+                Err(err) => {
+                    ctx.reply_error(&req, ErrorCode::Internal, err.to_string(), None)
+                        .await;
+                    return;
+                }
+            }
+        } else {
+            // 通常送信も開始ゲートを取り、巻き戻しと交錯しないようにする
+            let Some(start_guard) = ctx.try_enter_session_start(&session.session_id) else {
+                ctx.reply_error(
+                    &req,
+                    ErrorCode::Internal,
+                    "このセッションは巻き戻し中のためチャットを送信できません",
+                    None,
+                )
+                .await;
+                return;
+            };
+
+            // ゲート取得後に最新のセッション状態（harness_sessions / rewind_generation）を読み直す
+            let current_session = match ctx.store().find_session(session.session_id.clone()).await {
+                Ok(Some(entry)) => entry,
+                Ok(None) => {
+                    ctx.reply_error(
+                        &req,
+                        ErrorCode::NotFound,
+                        "指定されたセッションが見つかりません",
+                        None,
+                    )
+                    .await;
+                    return;
+                }
+                Err(err) => {
+                    ctx.reply_error(&req, ErrorCode::Internal, err.to_string(), None)
+                        .await;
+                    return;
+                }
+            };
+
+            let harness_session_id = current_session
+                .record
+                .harness_session_id(payload.harness)
+                .map(str::to_string);
+            let harness_context_fresh = harness_session_id.is_none();
+            let rewind_generation = current_session.record.rewind_generation;
+
+            // user メッセージ → assistant メッセージの順に履歴へ追記する
+            let user_msg = match ctx
+                .store()
+                .append_message(
+                    session.repo_id.clone(),
+                    session.session_id.clone(),
+                    user_new_msg,
+                )
+                .await
+            {
+                Ok(rec) => rec,
+                Err(err) => {
+                    ctx.reply_error(&req, ErrorCode::Internal, err.to_string(), None)
+                        .await;
+                    return;
+                }
+            };
+
+            let assistant_msg = match ctx
+                .store()
+                .append_message(
+                    session.repo_id.clone(),
+                    session.session_id.clone(),
+                    assistant_new_msg,
+                )
+                .await
+            {
+                Ok(rec) => rec,
+                Err(err) => {
+                    tracing::warn!(
+                        session_id = %session.session_id,
+                        user_seq = user_msg.seq,
+                        error = %err,
+                        "assistant メッセージの追記に失敗しました（先に追記した user メッセージは残ります）"
+                    );
+                    ctx.reply_error(&req, ErrorCode::Internal, err.to_string(), None)
+                        .await;
+                    return;
+                }
+            };
+
+            (
+                harness_session_id,
+                harness_context_fresh,
+                assistant_msg,
+                rewind_generation,
+                SessionGateGuard::Start(start_guard),
+            )
         };
 
         let run_req = RunRequest {
@@ -294,6 +490,7 @@ impl ChatHandler {
                 session.session_id,
                 run_id,
                 assistant_msg.seq,
+                rewind_generation,
                 run_req,
                 file_watch,
             )
@@ -339,7 +536,7 @@ impl ChatHandler {
 
 #[async_trait]
 impl RunControl for ChatHandler {
-    async fn abort_and_wait(&self, session_ids: &[String], timeout: Duration) {
+    async fn abort_and_wait(&self, session_ids: &[String], timeout: Duration) -> bool {
         let (handles, waits): (Vec<AbortHandle>, Vec<(String, watch::Receiver<()>)>) = {
             let mut guard = self
                 .active_runs
@@ -362,7 +559,7 @@ impl RunControl for ChatHandler {
             handle.abort();
         }
         if waits.is_empty() {
-            return;
+            return true;
         }
         let run_ids: Vec<String> = waits.iter().map(|(id, _)| id.clone()).collect();
         let all_done = futures_util::future::join_all(waits.into_iter().map(|(_, mut rx)| {
@@ -377,7 +574,9 @@ impl RunControl for ChatHandler {
                 timeout_ms = timeout.as_millis() as u64,
                 "チャットの中断が期限内に終わりませんでした"
             );
+            return false;
         }
+        true
     }
 }
 
@@ -410,6 +609,7 @@ async fn run_chat_task(
     session_id: String,
     run_id: String,
     assistant_seq: u64,
+    rewind_generation: u64,
     req: RunRequest,
     file_watch: Option<RunWatchGuard>,
 ) {
@@ -507,22 +707,35 @@ async fn run_chat_task(
                                 }
                             }
                             Some(RunEvent::SessionId(harness_sid)) => {
-                                if let Err(err) = ctx
+                                match ctx
                                     .store()
-                                    .set_harness_session(
+                                    .set_harness_session_if_generation(
                                         repo_id.clone(),
                                         session_id.clone(),
                                         harness_kind,
                                         harness_sid,
+                                        rewind_generation,
                                     )
                                     .await
                                 {
-                                    tracing::warn!(
-                                        session_id = %session_id,
-                                        harness = ?harness_kind,
-                                        error = %err,
-                                        "ハーネス会話 ID の保存に失敗しました"
-                                    );
+                                    Ok(true) => {}
+                                    Ok(false) => {
+                                        tracing::debug!(
+                                            session_id = %session_id,
+                                            run_id = %run_id,
+                                            harness = ?harness_kind,
+                                            rewind_generation,
+                                            "巻き戻し済み旧実行のハーネス会話 ID 保存を無視しました"
+                                        );
+                                    }
+                                    Err(err) => {
+                                        tracing::warn!(
+                                            session_id = %session_id,
+                                            harness = ?harness_kind,
+                                            error = %err,
+                                            "ハーネス会話 ID の保存に失敗しました"
+                                        );
+                                    }
                                 }
                             }
                             Some(RunEvent::Done(d)) => {
