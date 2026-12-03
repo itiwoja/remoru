@@ -12,6 +12,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
+    sync::Arc,
     time::Duration,
 };
 
@@ -20,17 +21,19 @@ use remoru_protocol::{
     ErrorCode, HarnessKind, Part, ToolState,
     chat::{AiModel, HarnessStatus, Usage},
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
-    sync::mpsc,
+    sync::{Mutex, mpsc},
 };
 
 use super::{
-    AbortSignal, Harness, HarnessError, Run, RunDone, RunEvent, RunRequest, abort_channel,
+    AbortSignal, Harness, HarnessError, Run, RunDone, RunEvent, RunRequest, SigninBeginOutcome,
+    abort_channel,
     io::{drain_stderr, truncate_chars},
     process::{ManagedChild, resolve_binary},
+    read_json_object_or_empty, spawn_cli_signin_process, validate_token, write_json_file_0600,
 };
 
 /// Claude Code CLI の `--model` に渡せる代表的なエイリアス一覧。
@@ -68,6 +71,8 @@ pub struct ClaudeCodeHarness {
     command: PathBuf,
     auth_timeout: Duration,
     extra_args: Vec<String>,
+    config_dir: Option<PathBuf>,
+    settings_file_lock: Arc<Mutex<()>>,
 }
 
 impl Default for ClaudeCodeHarness {
@@ -88,21 +93,50 @@ impl ClaudeCodeHarness {
             command: command.into(),
             auth_timeout: DEFAULT_AUTH_TIMEOUT,
             extra_args: Vec::new(),
+            config_dir: None,
+            settings_file_lock: Arc::new(Mutex::new(())),
         }
     }
 
     /// 起動時の追加 CLI 引数を設定する（主にテスト用）。
-    #[allow(dead_code)] // テストおよび将来の CLI オプション拡張向けビルダー
+    #[allow(dead_code)]
     pub fn with_extra_args(mut self, args: Vec<String>) -> Self {
         self.extra_args = args;
         self
     }
 
-    /// `claude auth status --json` のタイムアウトを設定する。
-    #[allow(dead_code)] // テストおよび #16 以降の認証確認タイムアウト設定向けビルダー
+    /// `claude auth status --json` や認証 URL 取得のタイムアウトを設定する。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn with_auth_timeout(mut self, timeout: Duration) -> Self {
         self.auth_timeout = timeout;
         self
+    }
+
+    /// Claude Code の設定ディレクトリ（`CLAUDE_CONFIG_DIR`）を明示指定する（主にテスト用）。
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_config_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.config_dir = Some(dir.into());
+        self
+    }
+
+    /// Claude Code の `settings.json` のパスを解決する（明示指定 → `CLAUDE_CONFIG_DIR` → `~/.claude/settings.json`）。
+    fn resolve_settings_path(&self) -> Result<PathBuf, HarnessError> {
+        if let Some(dir) = &self.config_dir {
+            return Ok(dir.join("settings.json"));
+        }
+        if let Some(env_dir) = std::env::var_os("CLAUDE_CONFIG_DIR")
+            && !env_dir.is_empty()
+        {
+            return Ok(PathBuf::from(env_dir).join("settings.json"));
+        }
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                HarnessError::Io(std::io::Error::other(
+                    "ホームディレクトリ（HOME）を特定できませんでした",
+                ))
+            })?;
+        Ok(PathBuf::from(home).join(".claude/settings.json"))
     }
 
     /// `claude auth status --json` を実行して標準出力の本文と終了状態を取る。
@@ -114,6 +148,9 @@ impl ClaudeCodeHarness {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(dir) = &self.config_dir {
+            cmd.env("CLAUDE_CONFIG_DIR", dir);
+        }
 
         let mut child = ManagedChild::spawn_in_process_group(&mut cmd)?;
         let stdout = child
@@ -187,6 +224,83 @@ impl Harness for ClaudeCodeHarness {
             provider: None,
             signed_in,
         }])
+    }
+
+    async fn signin_begin(
+        &self,
+        _provider: Option<&str>,
+        mut abort: AbortSignal,
+    ) -> Result<SigninBeginOutcome, HarnessError> {
+        if abort.is_aborted() {
+            return Ok(SigninBeginOutcome::Cancelled);
+        }
+
+        let statuses = tokio::select! {
+            biased;
+            () = abort.cancelled() => return Ok(SigninBeginOutcome::Cancelled),
+            res = self.signin_status() => res?,
+        };
+        if statuses.iter().any(|s| s.signed_in) {
+            return Ok(SigninBeginOutcome::AlreadySignedIn);
+        }
+
+        if abort.is_aborted() {
+            return Ok(SigninBeginOutcome::Cancelled);
+        }
+
+        let bin = resolve_binary(&self.command)?;
+        let mut cmd = Command::new(&bin);
+        cmd.args(["auth", "login"]).env("BROWSER", "/bin/true");
+        if let Some(dir) = &self.config_dir {
+            cmd.env("CLAUDE_CONFIG_DIR", dir);
+        }
+
+        spawn_cli_signin_process(&mut cmd, self.auth_timeout, "Claude Code", abort).await
+    }
+
+    async fn signin_token(&self, _provider: Option<&str>, token: &str) -> Result<(), HarnessError> {
+        let token = validate_token(token)?.to_string();
+        let _bin = resolve_binary(&self.command)?;
+        let settings_path = self.resolve_settings_path()?;
+
+        // `claude setup-token` 形式の OAuth トークンと Anthropic API キーを判別して
+        // Claude Code が認識する `~/.claude/settings.json` の `env` へ登録する。
+        let env_key = if token.starts_with("sk-ant-oat") {
+            "CLAUDE_CODE_OAUTH_TOKEN"
+        } else {
+            "ANTHROPIC_API_KEY"
+        };
+
+        let _guard = self.settings_file_lock.lock().await;
+        tokio::task::spawn_blocking(move || -> Result<(), HarnessError> {
+            let mut root = read_json_object_or_empty(&settings_path)?;
+            let env_obj = match root.get_mut("env") {
+                Some(Value::Object(map)) => map,
+                Some(_) => {
+                    return Err(HarnessError::Protocol(
+                        "settings.json の env フィールドが JSON オブジェクトではありません"
+                            .to_string(),
+                    ));
+                }
+                None => {
+                    root.insert("env".to_string(), Value::Object(Map::new()));
+                    match root.get_mut("env") {
+                        Some(Value::Object(map)) => map,
+                        _ => unreachable!(),
+                    }
+                }
+            };
+            env_obj.insert(env_key.to_string(), Value::String(token));
+            write_json_file_0600(&settings_path, &Value::Object(root))
+        })
+        .await
+        .map_err(|err| {
+            HarnessError::Io(std::io::Error::other(format!(
+                "Claude Code の設定ファイル書き込みタスクが失敗しました: {err}"
+            )))
+        })??;
+
+        Ok(())
     }
 
     async fn start(&self, req: RunRequest) -> Result<Run, HarnessError> {

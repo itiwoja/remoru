@@ -11,6 +11,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     path::PathBuf,
     process::{ExitStatus, Stdio},
+    sync::Arc,
     time::Duration,
 };
 
@@ -23,13 +24,16 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncRead, AsyncWriteExt, BufReader},
     process::Command,
-    sync::mpsc,
+    sync::{Mutex, mpsc},
 };
 
 use super::{
-    AbortSignal, Harness, HarnessError, Run, RunDone, RunEvent, RunRequest, abort_channel,
+    AbortSignal, Harness, HarnessError, Run, RunDone, RunEvent, RunRequest, SigninBeginOutcome,
+    abort_channel,
     io::{count_unified_diff_lines, drain_stderr, truncate_chars},
     process::{ManagedChild, resolve_binary},
+    read_json_object_or_empty, spawn_cli_signin_process, validate_provider_id, validate_token,
+    write_json_file_0600,
 };
 
 /// Pi が対応する thinking level の定義順（`@earendil-works/pi-ai` の `EXTENDED_THINKING_LEVELS` と一致）。
@@ -85,6 +89,8 @@ pub struct PiHarness {
     command: PathBuf,
     rpc_timeout: Duration,
     extra_args: Vec<String>,
+    auth_path: Option<PathBuf>,
+    auth_file_lock: Arc<Mutex<()>>,
 }
 
 impl Default for PiHarness {
@@ -105,21 +111,51 @@ impl PiHarness {
             command: command.into(),
             rpc_timeout: DEFAULT_RPC_TIMEOUT,
             extra_args: Vec::new(),
+            auth_path: None,
+            auth_file_lock: Arc::new(Mutex::new(())),
         }
     }
 
     /// 起動時の追加 CLI 引数を設定する（主にテスト用）。
-    #[allow(dead_code)] // テストおよび将来の CLI オプション拡張向けビルダー
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn with_extra_args(mut self, args: Vec<String>) -> Self {
         self.extra_args = args;
         self
     }
 
-    /// 単発 RPC（`models` / `signin_status`）のタイムアウトを設定する。
-    #[allow(dead_code)] // #16（ai.models / サインイン確認）以降の RPC タイムアウト設定向けビルダー
+    /// 単発 RPC（`models` / `signin_status`）や認証 URL 取得のタイムアウトを設定する。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn with_rpc_timeout(mut self, timeout: Duration) -> Self {
         self.rpc_timeout = timeout;
         self
+    }
+
+    /// `auth.json` の保存先パスを明示指定する（主にテスト用）。
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_auth_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.auth_path = Some(path.into());
+        self
+    }
+
+    /// Pi の `auth.json` の保存先を解決する（`PI_CODING_AGENT_DIR` → `~/.pi/agent/auth.json`）。
+    fn resolve_auth_path(&self) -> Result<PathBuf, HarnessError> {
+        if let Some(path) = &self.auth_path {
+            return Ok(path.clone());
+        }
+        if let Some(env_dir) = std::env::var_os("PI_CODING_AGENT_DIR")
+            && !env_dir.is_empty()
+        {
+            let expanded = expand_tilde_path(&PathBuf::from(env_dir));
+            return Ok(expanded.join("auth.json"));
+        }
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                HarnessError::Io(std::io::Error::other(
+                    "ホームディレクトリ（HOME）を特定できませんでした",
+                ))
+            })?;
+        Ok(PathBuf::from(home).join(".pi/agent/auth.json"))
     }
 
     /// `pi --mode rpc --no-session` を 1 回だけ起動し、`get_available_models` の応答行を取る。
@@ -249,6 +285,76 @@ impl Harness for PiHarness {
         parse_signin_status_response(&line)
     }
 
+    async fn signin_begin(
+        &self,
+        provider: Option<&str>,
+        mut abort: AbortSignal,
+    ) -> Result<SigninBeginOutcome, HarnessError> {
+        let raw_provider = provider.ok_or_else(|| {
+            HarnessError::InvalidParam("Pi のサインインには provider の指定が必要です".to_string())
+        })?;
+        let provider = validate_provider_id(raw_provider)?;
+
+        if abort.is_aborted() {
+            return Ok(SigninBeginOutcome::Cancelled);
+        }
+
+        let statuses = tokio::select! {
+            biased;
+            () = abort.cancelled() => return Ok(SigninBeginOutcome::Cancelled),
+            res = self.signin_status() => res?,
+        };
+        if statuses
+            .iter()
+            .any(|s| s.provider.as_deref() == Some(provider) && s.signed_in)
+        {
+            return Ok(SigninBeginOutcome::AlreadySignedIn);
+        }
+
+        if abort.is_aborted() {
+            return Ok(SigninBeginOutcome::Cancelled);
+        }
+
+        let bin = resolve_binary(&self.command)?;
+        let mut cmd = Command::new(&bin);
+        cmd.args(["auth", "login", provider, "--no-browser"]);
+
+        spawn_cli_signin_process(&mut cmd, self.rpc_timeout, "Pi", abort).await
+    }
+
+    async fn signin_token(&self, provider: Option<&str>, token: &str) -> Result<(), HarnessError> {
+        let raw_provider = provider.ok_or_else(|| {
+            HarnessError::InvalidParam(
+                "Pi のトークン登録には provider の指定が必要です".to_string(),
+            )
+        })?;
+        let provider = validate_provider_id(raw_provider)?.to_string();
+        let token = validate_token(token)?.to_string();
+        let _bin = resolve_binary(&self.command)?;
+        let auth_path = self.resolve_auth_path()?;
+
+        let _guard = self.auth_file_lock.lock().await;
+        tokio::task::spawn_blocking(move || -> Result<(), HarnessError> {
+            let mut map = read_json_object_or_empty(&auth_path)?;
+            map.insert(
+                provider,
+                json!({
+                    "type": "api_key",
+                    "key": token,
+                }),
+            );
+            write_json_file_0600(&auth_path, &Value::Object(map))
+        })
+        .await
+        .map_err(|err| {
+            HarnessError::Io(std::io::Error::other(format!(
+                "Pi の認証ファイル書き込みタスクが失敗しました: {err}"
+            )))
+        })??;
+
+        Ok(())
+    }
+
     async fn start(&self, req: RunRequest) -> Result<Run, HarnessError> {
         let bin = resolve_binary(&self.command)?;
 
@@ -268,6 +374,21 @@ impl Harness for PiHarness {
 
         Ok(Run::new(event_rx, abort_handle))
     }
+}
+
+fn expand_tilde_path(path: &std::path::Path) -> PathBuf {
+    if let Some(s) = path.to_str() {
+        if s == "~" {
+            if let Some(home) = std::env::var_os("HOME") {
+                return PathBuf::from(home);
+            }
+        } else if let Some(rest) = s.strip_prefix("~/")
+            && let Some(home) = std::env::var_os("HOME")
+        {
+            return PathBuf::from(home).join(rest);
+        }
+    }
+    path.to_path_buf()
 }
 
 /// `pi --mode rpc` に渡す CLI 引数を組み立てる。

@@ -1,5 +1,3 @@
-#![allow(dead_code)] // 呼び出し側（#15）ができたら外す
-
 //! OpenCode サーバー（`opencode serve`）のハーネス実装。
 //!
 //! 仕様：
@@ -8,8 +6,10 @@
 //! - OpenCode v2 HTTP API（Basic 認証）と SSE（`GET /api/event`）
 //!
 //! SSE デコードとイベント変換・モデル一覧・サインイン状態・権限応答生成は
-//! [`parser`] に純粋な関数・状態機械として切り出している。
+//! [`parser`] に、インテグレーション認証（OAuth / API キー）の解析は [`auth`] に切り出している。
 
+pub mod auth;
+#[allow(dead_code)]
 pub mod parser;
 mod server;
 
@@ -24,23 +24,40 @@ use remoru_protocol::{
     chat::{AiModel, HarnessStatus},
 };
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use super::{
-    AbortSignal, Harness, HarnessError, Run, RunDone, RunEvent, RunRequest, abort_channel,
+    AbortSignal, Harness, HarnessError, PendingSignin, Run, RunDone, RunEvent, RunRequest,
+    SigninBeginOutcome, SigninWaitOutcome, abort_channel, validate_token,
 };
 
+use auth::{
+    OAuthPollStatus, OAuthTarget, parse_integrations, parse_oauth_begin_response,
+    parse_oauth_status_response, select_key_integration, select_oauth_target,
+};
 use parser::{MAX_SSE_EVENT_BYTES, MAX_SSE_LINE_BYTES};
+#[cfg(test)]
 pub use parser::{
     OpenCodeEventParser, PermissionPrompt, SseDecoder, build_model_ref,
     build_permission_reply_request, parse_models_response, parse_signin_status_response,
 };
-pub use server::{DEFAULT_STARTUP_TIMEOUT, OPENCODE_BASIC_AUTH_USER};
+#[cfg(not(test))]
+use parser::{
+    OpenCodeEventParser, PermissionPrompt, SseDecoder, build_model_ref,
+    build_permission_reply_request, parse_models_response, parse_signin_status_response,
+};
+use server::{DEFAULT_STARTUP_TIMEOUT, OPENCODE_BASIC_AUTH_USER};
 
 use server::{ServerConfig, ServerEndpoint, ServerManager};
 
 /// 単発 HTTP API（モデル一覧・セッション作成・プロンプト送信・中断・権限応答）の既定タイムアウト。
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// OAuth 完了待ちポーリングの既定間隔。
+const DEFAULT_OAUTH_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// OAuth ポーリングで連続通信エラーを許容する最大回数。
+const MAX_OAUTH_POLL_CONSECUTIVE_ERRORS: usize = 5;
 
 /// イベントチャネルのバッファ長。
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -56,8 +73,10 @@ const MAX_HTTP_ERROR_BODY_CHARS: usize = 512;
 pub struct OpenCodeHarness {
     http: reqwest::Client,
     server: Arc<ServerManager>,
+    #[cfg_attr(not(test), allow(dead_code))]
     managed_config: Option<ServerConfig>,
     request_timeout: Duration,
+    oauth_poll_interval: Duration,
     sse_max_line_bytes: usize,
     sse_max_event_bytes: usize,
 }
@@ -84,12 +103,14 @@ impl OpenCodeHarness {
             server,
             managed_config: Some(config),
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
+            oauth_poll_interval: DEFAULT_OAUTH_POLL_INTERVAL,
             sse_max_line_bytes: MAX_SSE_LINE_BYTES,
             sse_max_event_bytes: MAX_SSE_EVENT_BYTES,
         }
     }
 
     /// 起動済みの OpenCode サーバー（またはモック HTTP サーバー）へ直接接続するインスタンスを作る。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn with_server_url(base_url: impl Into<String>, password: impl Into<String>) -> Self {
         let http = build_http_client();
         let endpoint = ServerEndpoint {
@@ -101,12 +122,14 @@ impl OpenCodeHarness {
             server: Arc::new(ServerManager::new_fixed(endpoint)),
             managed_config: None,
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
+            oauth_poll_interval: DEFAULT_OAUTH_POLL_INTERVAL,
             sse_max_line_bytes: MAX_SSE_LINE_BYTES,
             sse_max_event_bytes: MAX_SSE_EVENT_BYTES,
         }
     }
 
     /// `opencode serve` 起動時の追加 CLI 引数を設定する（主にテスト用）。
+    #[allow(dead_code)]
     pub fn with_extra_args(mut self, args: Vec<String>) -> Self {
         if let Some(config) = &mut self.managed_config {
             config.extra_args = args;
@@ -119,6 +142,7 @@ impl OpenCodeHarness {
     }
 
     /// OpenCode サーバーの起動待ちタイムアウトを設定する。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn with_startup_timeout(mut self, timeout: Duration) -> Self {
         if let Some(config) = &mut self.managed_config {
             config.startup_timeout = timeout;
@@ -131,8 +155,16 @@ impl OpenCodeHarness {
     }
 
     /// 単発 HTTP リクエストのタイムアウトを設定する。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn with_request_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = timeout;
+        self
+    }
+
+    /// OAuth 完了待ちのポーリング間隔を設定する（主にテスト用）。
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_oauth_poll_interval(mut self, interval: Duration) -> Self {
+        self.oauth_poll_interval = interval;
         self
     }
 
@@ -171,6 +203,7 @@ impl OpenCodeHarness {
     }
 
     /// 管理中の OpenCode サーバーを明示的に停止する。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn shutdown(&self) {
         self.server.shutdown().await;
     }
@@ -213,6 +246,49 @@ impl OpenCodeHarness {
                         continue;
                     }
                     return Err(reqwest_err_to_harness(err, context));
+                }
+            }
+        }
+    }
+
+    /// 認証系 GET 向け：レスポンス本文をエラー文へ転記せずに GET を行う。
+    async fn get_text_with_restart_no_body(
+        &self,
+        path: &str,
+        context: &str,
+    ) -> Result<String, HarnessError> {
+        let mut retried = false;
+        loop {
+            let endpoint = self.server.ensure_ready().await?;
+            let url = format!("{}{path}", endpoint.base_url);
+            let res = self
+                .http
+                .get(&url)
+                .basic_auth(OPENCODE_BASIC_AUTH_USER, Some(&endpoint.password))
+                .timeout(self.request_timeout)
+                .send()
+                .await;
+
+            match res {
+                Ok(resp) => {
+                    if !resp.status().is_success() {
+                        return Err(http_status_error_no_body(resp.status(), context));
+                    }
+                    return resp.text().await.map_err(|_| {
+                        HarnessError::Io(std::io::Error::other(format!(
+                            "{context}の応答本文の読み取りに失敗しました"
+                        )))
+                    });
+                }
+                Err(err) => {
+                    if !retried
+                        && (err.is_connect() || err.is_request())
+                        && self.server.invalidate_if_dead(&endpoint.base_url).await
+                    {
+                        retried = true;
+                        continue;
+                    }
+                    return Err(reqwest_signin_err(err, context));
                 }
             }
         }
@@ -357,6 +433,134 @@ impl Harness for OpenCodeHarness {
             .get_text_with_restart("/api/integration", "サインイン状態の取得")
             .await?;
         parse_signin_status_response(&body)
+    }
+
+    async fn signin_begin(
+        &self,
+        provider: Option<&str>,
+        mut abort: AbortSignal,
+    ) -> Result<SigninBeginOutcome, HarnessError> {
+        if abort.is_aborted() {
+            return Ok(SigninBeginOutcome::Cancelled);
+        }
+
+        // 先に /api/integration を呼んでサーバー側のインテグレーション一覧を初期化しつつ状態を確認する
+        let integrations_body = tokio::select! {
+            biased;
+            () = abort.cancelled() => return Ok(SigninBeginOutcome::Cancelled),
+            res = self.get_text_with_restart_no_body("/api/integration", "インテグレーション一覧の取得") => res?,
+        };
+        let integrations = parse_integrations(&integrations_body)?;
+
+        let (integration_id, method_id) = match select_oauth_target(&integrations, provider)? {
+            OAuthTarget::AlreadySignedIn => return Ok(SigninBeginOutcome::AlreadySignedIn),
+            OAuthTarget::Selected {
+                integration_id,
+                method_id,
+            } => (integration_id, method_id),
+        };
+
+        if abort.is_aborted() {
+            return Ok(SigninBeginOutcome::Cancelled);
+        }
+
+        let endpoint = tokio::select! {
+            biased;
+            () = abort.cancelled() => return Ok(SigninBeginOutcome::Cancelled),
+            res = self.server.ensure_ready() => res?,
+        };
+        let connect_url = format!(
+            "{}/api/integration/{integration_id}/connect/oauth",
+            endpoint.base_url
+        );
+        let req_fut = self
+            .http
+            .post(&connect_url)
+            .basic_auth(OPENCODE_BASIC_AUTH_USER, Some(&endpoint.password))
+            .timeout(self.request_timeout)
+            .json(&json!({ "methodID": method_id }))
+            .send();
+        let resp = tokio::select! {
+            biased;
+            () = abort.cancelled() => return Ok(SigninBeginOutcome::Cancelled),
+            res = req_fut => res.map_err(|err| reqwest_signin_err(err, "OAuth サインインの開始"))?,
+        };
+
+        if !resp.status().is_success() {
+            return Err(http_status_error_no_body(
+                resp.status(),
+                "OAuth サインインの開始",
+            ));
+        }
+        let body = resp.text().await.map_err(|_| {
+            HarnessError::Io(std::io::Error::other(
+                "OAuth サインイン開始応答の読み取りに失敗しました",
+            ))
+        })?;
+        let begin_info = parse_oauth_begin_response(&body)?;
+
+        let poll_ctx = OAuthPollContext {
+            http: self.http.clone(),
+            endpoint,
+            integration_id,
+            attempt_id: begin_info.attempt_id,
+            request_timeout: self.request_timeout,
+            poll_interval: self.oauth_poll_interval,
+            expires_in: begin_info.response.expires_in,
+        };
+
+        if abort.is_aborted() {
+            cancel_oauth_attempt(&poll_ctx).await;
+            return Ok(SigninBeginOutcome::Cancelled);
+        }
+
+        let (done_tx, done_rx) = oneshot::channel();
+        tokio::spawn(poll_oauth_attempt(poll_ctx, abort, done_tx));
+
+        Ok(SigninBeginOutcome::Pending(PendingSignin {
+            response: begin_info.response,
+            completion: done_rx,
+        }))
+    }
+
+    async fn signin_token(&self, provider: Option<&str>, token: &str) -> Result<(), HarnessError> {
+        let token = validate_token(token)?;
+
+        // /api/integration を先に取得してサーバー側のインテグレーション一覧を初期化する
+        let integrations_body = self
+            .get_text_with_restart_no_body("/api/integration", "インテグレーション一覧の取得")
+            .await?;
+        let integrations = parse_integrations(&integrations_body)?;
+        let integration_id = select_key_integration(&integrations, provider)?;
+
+        let endpoint = self.server.ensure_ready().await?;
+        let connect_url = format!(
+            "{}/api/integration/{integration_id}/connect/key",
+            endpoint.base_url
+        );
+        let resp = self
+            .http
+            .post(&connect_url)
+            .basic_auth(OPENCODE_BASIC_AUTH_USER, Some(&endpoint.password))
+            .timeout(self.request_timeout)
+            .json(&json!({ "key": token }))
+            .send()
+            .await
+            .map_err(|err| reqwest_signin_err(err, "API キーの登録"))?;
+
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        // トークンがエラー本文へ混入するのを避けるため、レスポンス本文は転載しない
+        if status == reqwest::StatusCode::BAD_REQUEST || status == reqwest::StatusCode::NOT_FOUND {
+            return Err(HarnessError::InvalidParam(format!(
+                "OpenCode への API キー登録が拒否されました（HTTP {status}）"
+            )));
+        }
+        Err(HarnessError::CommandFailed(format!(
+            "OpenCode への API キー登録に失敗しました（HTTP {status}）"
+        )))
     }
 
     async fn start(&self, req: RunRequest) -> Result<Run, HarnessError> {
@@ -857,10 +1061,163 @@ async fn http_error_from_response(resp: reqwest::Response, context: &str) -> Har
     }
 }
 
+fn http_status_error_no_body(status: reqwest::StatusCode, context: &str) -> HarnessError {
+    let msg = format!("{context}に失敗しました（HTTP {status}）");
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        HarnessError::Protocol(msg)
+    } else {
+        HarnessError::CommandFailed(msg)
+    }
+}
+
+fn reqwest_signin_err(err: reqwest::Error, context: &str) -> HarnessError {
+    let kind = if err.is_timeout() {
+        "タイムアウト"
+    } else if err.is_connect() {
+        "接続失敗"
+    } else {
+        "通信エラー"
+    };
+    HarnessError::Io(std::io::Error::other(format!(
+        "{context}の通信に失敗しました（{kind}）"
+    )))
+}
+
 fn reqwest_err_to_harness(err: reqwest::Error, context: &str) -> HarnessError {
     HarnessError::Io(std::io::Error::other(format!(
         "{context}の通信に失敗しました: {err}"
     )))
+}
+
+struct OAuthPollContext {
+    http: reqwest::Client,
+    endpoint: ServerEndpoint,
+    integration_id: String,
+    attempt_id: String,
+    request_timeout: Duration,
+    poll_interval: Duration,
+    expires_in: u64,
+}
+
+async fn poll_oauth_attempt(
+    ctx: OAuthPollContext,
+    mut abort_signal: AbortSignal,
+    done_tx: oneshot::Sender<SigninWaitOutcome>,
+) {
+    let status_url = format!(
+        "{}/api/integration/{}/connect/oauth/{}",
+        ctx.endpoint.base_url, ctx.integration_id, ctx.attempt_id
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(ctx.expires_in);
+    let mut consecutive_errors = 0usize;
+
+    let outcome = loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            cancel_oauth_attempt(&ctx).await;
+            break SigninWaitOutcome::Expired;
+        }
+
+        let wait_for = (deadline - now).min(ctx.poll_interval);
+        tokio::select! {
+            biased;
+            () = abort_signal.cancelled() => {
+                cancel_oauth_attempt(&ctx).await;
+                break SigninWaitOutcome::Cancelled;
+            }
+            () = tokio::time::sleep(wait_for) => {}
+        }
+
+        if tokio::time::Instant::now() >= deadline {
+            cancel_oauth_attempt(&ctx).await;
+            break SigninWaitOutcome::Expired;
+        }
+
+        let req_fut = ctx
+            .http
+            .get(&status_url)
+            .basic_auth(OPENCODE_BASIC_AUTH_USER, Some(&ctx.endpoint.password))
+            .timeout(ctx.request_timeout)
+            .send();
+
+        let res = tokio::select! {
+            biased;
+            () = abort_signal.cancelled() => {
+                cancel_oauth_attempt(&ctx).await;
+                break SigninWaitOutcome::Cancelled;
+            }
+            res = req_fut => res,
+        };
+
+        match res {
+            Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => {
+                break SigninWaitOutcome::Expired;
+            }
+            Ok(resp) if resp.status().is_success() => {
+                consecutive_errors = 0;
+                let body = match resp.text().await {
+                    Ok(text) => text,
+                    Err(_) => {
+                        consecutive_errors += 1;
+                        if consecutive_errors >= MAX_OAUTH_POLL_CONSECUTIVE_ERRORS {
+                            break SigninWaitOutcome::Failed(
+                                "OAuth 状態の読み取りに失敗しました".to_string(),
+                            );
+                        }
+                        continue;
+                    }
+                };
+                match parse_oauth_status_response(&body) {
+                    Ok(OAuthPollStatus::Pending) => {}
+                    Ok(OAuthPollStatus::Complete) => break SigninWaitOutcome::Completed,
+                    Ok(OAuthPollStatus::Expired) => break SigninWaitOutcome::Expired,
+                    Ok(OAuthPollStatus::Failed) => {
+                        break SigninWaitOutcome::Failed(
+                            "OpenCode の OAuth 認証に失敗しました".to_string(),
+                        );
+                    }
+                    Err(_) => {
+                        break SigninWaitOutcome::Failed(
+                            "OAuth 状態応答の解釈に失敗しました".to_string(),
+                        );
+                    }
+                }
+            }
+            Ok(resp) => {
+                consecutive_errors += 1;
+                let status = resp.status();
+                if consecutive_errors >= MAX_OAUTH_POLL_CONSECUTIVE_ERRORS {
+                    break SigninWaitOutcome::Failed(format!(
+                        "OAuth 状態の確認に失敗しました（HTTP {status}）"
+                    ));
+                }
+            }
+            Err(_) => {
+                consecutive_errors += 1;
+                if consecutive_errors >= MAX_OAUTH_POLL_CONSECUTIVE_ERRORS {
+                    break SigninWaitOutcome::Failed(
+                        "OAuth 状態の確認通信に失敗しました".to_string(),
+                    );
+                }
+            }
+        }
+    };
+
+    let _ = done_tx.send(outcome);
+}
+
+async fn cancel_oauth_attempt(ctx: &OAuthPollContext) {
+    let url = format!(
+        "{}/api/integration/{}/connect/oauth/{}",
+        ctx.endpoint.base_url, ctx.integration_id, ctx.attempt_id
+    );
+    let _ = ctx
+        .http
+        .delete(&url)
+        .basic_auth(OPENCODE_BASIC_AUTH_USER, Some(&ctx.endpoint.password))
+        .timeout(ctx.request_timeout)
+        .send()
+        .await;
 }
 
 fn truncate_http_detail(s: &str) -> String {

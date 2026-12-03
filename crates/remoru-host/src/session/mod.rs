@@ -9,6 +9,7 @@
 //! それ以外（`chat.abort` / `shell.*` / `hist.*` など）は受信ループのその場で処理する。
 //! git やサインイン確認が詰まっても `chat.abort` / `shell.abort` などは止まらない。
 
+mod ai;
 mod chat;
 mod hist;
 mod shell;
@@ -414,11 +415,13 @@ pub fn build_dispatcher_with_host_info(
     host_info: &RuntimeHostInfo,
 ) -> Dispatcher {
     let gitops = Arc::new(crate::gitops::GitOps::new(store.clone()));
-    build_dispatcher_with_handlers(
+    let ai_handler = Arc::new(ai::AiHandler::new(host_info.registry.clone()));
+    build_dispatcher_with_all_handlers(
         store,
         gateway,
         Arc::clone(&host_info.shell_handler),
         Arc::clone(&host_info.chat_handler),
+        ai_handler,
         gitops,
     )
 }
@@ -464,15 +467,24 @@ fn build_dispatcher_with_parts(
     gitops: Arc<crate::gitops::GitOps>,
     registry: HarnessRegistry,
 ) -> Dispatcher {
-    let chat_handler = Arc::new(chat::ChatHandler::new(registry));
-    build_dispatcher_with_handlers(store, gateway, shell_handler, chat_handler, gitops)
+    let chat_handler = Arc::new(chat::ChatHandler::new(registry.clone()));
+    let ai_handler = Arc::new(ai::AiHandler::new(registry));
+    build_dispatcher_with_all_handlers(
+        store,
+        gateway,
+        shell_handler,
+        chat_handler,
+        ai_handler,
+        gitops,
+    )
 }
 
-fn build_dispatcher_with_handlers(
+fn build_dispatcher_with_all_handlers(
     store: StoreHandle,
     gateway: GatewaySender,
     shell_handler: Arc<shell::ShellHandler>,
     chat_handler: Arc<chat::ChatHandler>,
+    ai_handler: Arc<ai::AiHandler>,
     gitops: Arc<crate::gitops::GitOps>,
 ) -> Dispatcher {
     // 削除の前にシェル・チャットの実行を止められるよう、両ハンドラを実行を止める口として登録する
@@ -494,6 +506,9 @@ fn build_dispatcher_with_handlers(
 
     // #15 chat.*
     dispatcher.register_prefix("chat.", chat_handler);
+
+    // #16 ai.*
+    dispatcher.register_prefix("ai.", ai_handler);
 
     dispatcher
 }
