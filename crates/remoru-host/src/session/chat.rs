@@ -21,6 +21,7 @@ use remoru_protocol::hist::{HistKind, HistRole, HistStatus};
 use remoru_protocol::{Envelope, ErrorCode, HarnessKind, PROTOCOL_VERSION, Part};
 use tokio::sync::watch;
 
+use crate::filesvc::RunWatchGuard;
 use crate::harness::registry::HarnessRegistry;
 use crate::harness::{AbortHandle, Harness, RunDone, RunEvent, RunRequest};
 use crate::id::new_ulid;
@@ -274,11 +275,15 @@ impl ChatHandler {
         .unwrap_or(serde_json::Value::Null);
         ctx.reply_ok(&req, resp).await;
 
+        let file_watch = ctx
+            .begin_file_watch(&session.session_id, &run_req.cwd)
+            .await;
+
         let task_ctx = ctx.clone();
         let active_runs = Arc::clone(&self.active_runs);
         let harness_kind = payload.harness;
         tokio::spawn(async move {
-            // chat.done の記録まで終えたら drop して待ち手に知らせる
+            // chat.done と file.changed の記録まで終えたら drop して待ち手に知らせる
             let _done = done_tx;
             run_chat_task(
                 task_ctx,
@@ -290,6 +295,7 @@ impl ChatHandler {
                 run_id,
                 assistant_msg.seq,
                 run_req,
+                file_watch,
             )
             .await;
         });
@@ -405,6 +411,7 @@ async fn run_chat_task(
     run_id: String,
     assistant_seq: u64,
     req: RunRequest,
+    file_watch: Option<RunWatchGuard>,
 ) {
     // chat.done を記録した後、関数を抜けるときに chunk の貯めを捨てる（途中で抜けても残さない）
     let _chunks = ctx.gateway().run_guard(&run_id);
@@ -588,7 +595,7 @@ async fn run_chat_task(
         );
     }
 
-    // 5. アクティブ一覧から外して状態変化を通知する（この関数を抜けると _chunks → _done の順に drop）
+    // 5. アクティブ一覧から外して状態変化を通知する
     {
         let mut guard = active_runs
             .lock()
@@ -596,6 +603,11 @@ async fn run_chat_task(
         guard.remove(&run_id);
     }
     ctx.gateway().notify_status_changed();
+
+    // 6. ワークツリー内の変更をまとめて file.changed（★）として 1 回送る（抜けると _chunks → _done の順に drop）
+    if let Some(watch) = file_watch {
+        watch.finish_and_emit(&ctx).await;
+    }
 }
 
 fn chat_status_to_hist_status(status: ChatStatus) -> HistStatus {
