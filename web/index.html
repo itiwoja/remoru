@@ -300,6 +300,28 @@
   </div>
 </div>
 
+<!-- SCR-013: 衝突確認 -->
+<div class="overlay" id="fileConflictModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="fileConflictTitle">
+    <div class="modal-head">
+      <h2 id="fileConflictTitle"></h2>
+      <button class="icon-btn modal-close" id="closeFileConflict" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body modal-form">
+      <div class="modal-target" id="fileConflictPath"></div>
+      <p class="modal-warning" id="fileConflictDesc"></p>
+      <div class="field-error" id="fileConflictError" role="alert" hidden></div>
+      <div class="modal-actions file-conflict-actions">
+        <button type="button" class="btn btn-primary" id="fileConflictOverwrite"></button>
+        <button type="button" class="btn btn-ghost" id="fileConflictReload"></button>
+        <button type="button" class="btn btn-ghost" id="fileConflictCancel"></button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <svg width="0" height="0" class="svg-defs" aria-hidden="true" focusable="false">
   <filter id="crayon" x="-20%" y="-40%" width="140%" height="180%">
     <feTurbulence type="fractalNoise" baseFrequency=".55" numOctaves="2" seed="3" result="wobble"/>
