@@ -4,6 +4,7 @@
 mod runner;
 
 use async_trait::async_trait;
+use remoru_protocol::conn::ActiveRun;
 use remoru_protocol::{Envelope, ErrorCode};
 
 use super::{DispatchContext, MessageHandler};
@@ -19,6 +20,10 @@ impl ShellHandler {
         Self {
             runner: ShellRunner::new(),
         }
+    }
+
+    pub fn active_runs(&self) -> Vec<ActiveRun> {
+        self.runner.active_runs()
     }
 }
 

@@ -18,7 +18,7 @@ use gateway::token::{
     PairingToken, TokenFileSource, load_or_create_token, replace_token, revoke_token, token_path,
 };
 use gateway::web::{INDEX_PATH, SharedWebSource, WebAssets};
-use gateway::{DefaultHostInfo, GatewayState, bind_listener, serve};
+use gateway::{GatewayState, HostInfoProvider, bind_listener, serve};
 use rust_embed::RustEmbed;
 use store::handle::StoreHandle;
 
@@ -130,14 +130,11 @@ async fn run_serve() -> std::result::Result<(), Box<dyn std::error::Error>> {
             tracing::error!(error = %err, "中断された clone の起動時復旧に失敗しました");
         }
     }
-    let (state, inbound_rx) = GatewayState::with_token_source(
-        store.clone(),
+    let (state, dispatcher, inbound_rx) = build_serve_runtime(
+        store,
         Arc::new(TokenFileSource::new(data_dir.clone())),
         GatewayConfig::default(),
-        Arc::new(DefaultHostInfo),
     );
-
-    let dispatcher = session::build_dispatcher(store, state.sender());
     tokio::spawn(dispatcher.run(inbound_rx));
 
     if <WebAssets as RustEmbed>::get(INDEX_PATH).is_none() {
@@ -263,5 +260,254 @@ fn tailscale_web_origin() -> Option<String> {
         None
     } else {
         Some(format!("https://{name}"))
+    }
+}
+
+/// `run_serve()` のゲートウェイとディスパッチャを組み立てる。
+fn build_serve_runtime(
+    store: StoreHandle,
+    token_source: Arc<dyn gateway::token::PairingTokenSource>,
+    config: GatewayConfig,
+) -> (
+    GatewayState,
+    session::Dispatcher,
+    tokio::sync::mpsc::Receiver<remoru_protocol::Envelope>,
+) {
+    let host_info = session::build_runtime_host_info();
+    let (state, inbound_rx) = GatewayState::with_token_source(
+        store.clone(),
+        token_source,
+        config,
+        Arc::clone(&host_info) as Arc<dyn HostInfoProvider>,
+    );
+    let dispatcher = session::build_dispatcher_with_host_info(store, state.sender(), &host_info);
+    (state, dispatcher, inbound_rx)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use futures_util::{SinkExt, StreamExt};
+    use remoru_protocol::chat::{
+        ShellAbort, ShellExec, ShellExecResponse, ShellExit, ShellExitStatus,
+    };
+    use remoru_protocol::conn::{ActiveRun, ClientOs, ConnHello, ConnWelcome, HostStatus, RunKind};
+    use remoru_protocol::repo::RepoStatus;
+    use remoru_protocol::{Envelope, HarnessKind, PROTOCOL_VERSION};
+    use tempfile::TempDir;
+    use tokio::net::TcpListener;
+    use tokio::time::timeout;
+    use tokio_tungstenite::tungstenite::Message as ClientMessage;
+
+    use crate::gateway::config::{GatewayConfig, WS_PATH};
+    use crate::gateway::router;
+    use crate::gateway::token::load_or_create_token;
+    use crate::gateway::web::TestAssets;
+    use crate::id::new_ulid;
+    use crate::store::handle::StoreHandle;
+    use crate::store::model::RepoRecord;
+
+    use super::build_serve_runtime;
+
+    type WsClient = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    async fn recv_envelope(ws: &mut WsClient, wait: Duration) -> Envelope {
+        let frame = timeout(wait, ws.next())
+            .await
+            .expect("WebSocket 受信がタイムアウトしました")
+            .expect("WebSocket ストリームが閉じました")
+            .expect("WebSocket 受信エラー");
+        match frame {
+            ClientMessage::Text(text) => serde_json::from_str(&text).unwrap(),
+            other => panic!("想定外のフレーム: {other:?}"),
+        }
+    }
+
+    async fn send_envelope(ws: &mut WsClient, env: &Envelope) {
+        ws.send(ClientMessage::Text(
+            serde_json::to_string(env).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+    }
+
+    async fn connect_and_hello(
+        url: &str,
+        token: &str,
+        hello_id: &str,
+    ) -> (WsClient, ConnWelcome, HostStatus) {
+        let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        let hello = Envelope {
+            v: PROTOCOL_VERSION,
+            id: hello_id.to_string(),
+            kind: "conn.hello".to_string(),
+            r#ref: None,
+            seq: None,
+            data: serde_json::to_value(ConnHello {
+                token: token.to_string(),
+                client_version: "0.1.0".to_string(),
+                client_os: ClientOs::Web,
+                user_agent: None,
+            })
+            .unwrap(),
+            error: None,
+        };
+        send_envelope(&mut ws, &hello).await;
+
+        let welcome_env = recv_envelope(&mut ws, Duration::from_secs(5)).await;
+        assert_eq!(welcome_env.kind, "conn.welcome");
+        let welcome: ConnWelcome = serde_json::from_value(welcome_env.data).unwrap();
+
+        let status_env = recv_envelope(&mut ws, Duration::from_secs(5)).await;
+        assert_eq!(status_env.kind, "host.status");
+        let status: HostStatus = serde_json::from_value(status_env.data).unwrap();
+
+        (ws, welcome, status)
+    }
+
+    #[tokio::test]
+    async fn silent_running_shell_appears_in_active_runs_on_reconnect_welcome_and_host_status() {
+        let root = TempDir::new().unwrap();
+        let data_dir = root.path().join("data");
+        let worktree_dir = root.path().join("wt-main");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&worktree_dir).unwrap();
+
+        let db_path = data_dir.join("remoru.redb");
+        let store = StoreHandle::open(&db_path).await.unwrap();
+        let token = load_or_create_token(&data_dir).unwrap();
+
+        let repo_id = new_ulid();
+        let session_id = new_ulid();
+        store
+            .put_repo(
+                repo_id.clone(),
+                RepoRecord {
+                    name: "demo".to_string(),
+                    remote_url: "https://example.com/demo.git".to_string(),
+                    path: worktree_dir.to_string_lossy().to_string(),
+                    default_harness: HarnessKind::Pi,
+                    clone_state: RepoStatus::Ready,
+                    created_at: 1,
+                },
+            )
+            .await
+            .unwrap();
+        store
+            .create_worktree_with_session(
+                repo_id,
+                "main".to_string(),
+                session_id.clone(),
+                worktree_dir.to_string_lossy().to_string(),
+                1,
+            )
+            .await
+            .unwrap();
+
+        let (state, dispatcher, inbound_rx) =
+            build_serve_runtime(store, Arc::new(token.clone()), GatewayConfig::default());
+        let dispatcher_handle = tokio::spawn(dispatcher.run(inbound_rx));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = router(state, Arc::new(TestAssets));
+        let server_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let url = format!("ws://{addr}{WS_PATH}");
+        let (mut ws1, welcome1, status1) =
+            connect_and_hello(&url, token.as_str(), "c-000001").await;
+        assert!(welcome1.active_runs.is_empty());
+        assert_eq!(status1.active_runs, 0);
+
+        // 無出力のコマンドを起動する（shell.chunk が出ない状態で実行中になる）
+        let exec_req = Envelope {
+            v: PROTOCOL_VERSION,
+            id: "c-000002".to_string(),
+            kind: "shell.exec".to_string(),
+            r#ref: None,
+            seq: None,
+            data: serde_json::to_value(ShellExec {
+                session_id: session_id.clone(),
+                command: "sleep 30".to_string(),
+            })
+            .unwrap(),
+            error: None,
+        };
+        send_envelope(&mut ws1, &exec_req).await;
+
+        let exec_res: ShellExecResponse = loop {
+            let env = recv_envelope(&mut ws1, Duration::from_secs(5)).await;
+            if env.r#ref.as_deref() == Some("c-000002") {
+                assert!(env.error.is_none(), "shell.exec が失敗: {:?}", env.error);
+                break serde_json::from_value(env.data).unwrap();
+            }
+        };
+
+        // 実行中に切断して再接続する
+        let _ = ws1.close(None).await;
+
+        let (mut ws2, welcome2, status2) =
+            connect_and_hello(&url, token.as_str(), "c-000010").await;
+        assert_eq!(
+            welcome2.active_runs,
+            vec![ActiveRun {
+                run_id: exec_res.run_id.clone(),
+                session_id: session_id.clone(),
+                kind: RunKind::Shell,
+            }],
+            "実行中の無出力シェルが conn.welcome.activeRuns に載ること"
+        );
+        assert_eq!(
+            status2.active_runs, 1,
+            "実行中の無出力シェルが host.status.activeRuns に載ること"
+        );
+
+        // 後片付け: 中断して 0 件へ戻ることも確認
+        let abort_req = Envelope {
+            v: PROTOCOL_VERSION,
+            id: "c-000011".to_string(),
+            kind: "shell.abort".to_string(),
+            r#ref: None,
+            seq: None,
+            data: serde_json::to_value(ShellAbort {
+                run_id: exec_res.run_id.clone(),
+            })
+            .unwrap(),
+            error: None,
+        };
+        send_envelope(&mut ws2, &abort_req).await;
+
+        let mut saw_exit = false;
+        let mut saw_zero_status = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !(saw_exit && saw_zero_status) {
+            let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+            assert!(
+                !rem.is_zero(),
+                "abort 後の終了イベントまたは host.status(0) が届きません"
+            );
+            let env = recv_envelope(&mut ws2, rem).await;
+            if env.kind == "shell.exit" {
+                let exit: ShellExit = serde_json::from_value(env.data).unwrap();
+                assert_eq!(exit.run_id, exec_res.run_id);
+                assert_eq!(exit.status, ShellExitStatus::Aborted);
+                saw_exit = true;
+            } else if env.kind == "host.status" {
+                let st: HostStatus = serde_json::from_value(env.data).unwrap();
+                if st.active_runs == 0 {
+                    saw_zero_status = true;
+                }
+            }
+        }
+
+        server_handle.abort();
+        dispatcher_handle.abort();
     }
 }
