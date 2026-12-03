@@ -5,14 +5,13 @@ import { mountAiSignin, type AiSigninController } from "./ai-signin";
 import { mountChatUi, type ChatUiController } from "./chat-ui";
 import { ConnClient, isPlainHttp, loadSavedLang } from "./conn";
 import { mountConnectView } from "./connect";
-import { t } from "./i18n";
+import { mountFilesUi, type FilesUiController } from "./files-ui";
 import { createConnStore } from "./state";
 import { mountShellUi, type ShellUiController } from "./shell-ui";
 import { mountHistoryView } from "./history";
 import type {
   AiSigninBeginResponse,
   AiSigninStatusResponse,
-  FileReadResponse,
 } from "./protocol.gen";
 import {
   AI_SIGNIN_REQUEST_TIMEOUT_MS,
@@ -36,29 +35,16 @@ export const uiClient = createUiClient(client);
 let bridgeRef: UiBridgeController | null = null;
 let aiSigninRef: AiSigninController | null = null;
 let chatUiRef: ChatUiController | null = null;
+let filesUiRef: FilesUiController | null = null;
 
 function handleOpenFile(path: string): void {
-  const sessionId = ui.getActiveSelection()?.sessionId;
-  if (!sessionId) return;
-  ui.setFilesOpen(true);
-  void uiClient
-    .request<FileReadResponse>("file.read", { sessionId, path })
-    .then((file) => {
-      ui.renderFileContent(file);
-    })
-    .catch(() => {
-      const filesBody = document.getElementById("filesBody");
-      if (filesBody) {
-        const note = document.createElement("div");
-        note.className = "files-note";
-        note.setAttribute("role", "alert");
-        note.textContent = t(ui.getSettings().lang, "error.unknown");
-        filesBody.replaceChildren(note);
-      }
-    });
+  if (!filesUiRef) return;
+  void filesUiRef.openFile(path);
 }
 
 const threadEl = document.getElementById("thread");
+const filesBodyEl = document.getElementById("filesBody");
+const conflictModalEl = document.getElementById("fileConflictModal");
 
 export const historyView = threadEl
   ? mountHistoryView({
@@ -72,6 +58,8 @@ export const historyView = threadEl
 export const ui = initUi({
   client: uiClient,
   manageThread: !historyView,
+  manageFiles: !(filesBodyEl && threadEl),
+  onOpenFile: handleOpenFile,
   onSelectSession: (sessionId, repoId, branch) => {
     bridgeRef?.handleSelectSession(sessionId, repoId, branch);
   },
@@ -93,6 +81,27 @@ export const ui = initUi({
     aiSigninRef?.onClose();
   },
 });
+
+export const filesUi: FilesUiController | null =
+  filesBodyEl && threadEl
+    ? mountFilesUi({
+        transport: {
+          request: (type, data) => uiClient.request(type, data),
+          onMessage: (listener) => client.onMessage(listener),
+        },
+        filesBodyEl,
+        threadEl,
+        conflictModalEl,
+        getLang: () => ui.getSettings().lang,
+        isConnected: () => store.getState().phase === "connected",
+        isFilesOpen: () => ui.getSettings().filesOpen,
+        setFilesOpen: (open) => {
+          ui.setFilesOpen(open);
+        },
+        getHistoryMessages: () => historyView?.getMessages() ?? [],
+      })
+    : null;
+filesUiRef = filesUi;
 
 const aiSigninRoot = document.getElementById("aiSigninSection");
 export const aiSignin: AiSigninController | null = aiSigninRoot
@@ -213,6 +222,7 @@ export const bridge: UiBridgeController = bindUiBridge({
   historyView,
   shellUi,
   chatUi,
+  filesUi,
   threadEl,
   manageThread: !historyView,
   hostLabel: window.location.host,
@@ -236,6 +246,7 @@ store.subscribe((state) => {
   shellUi.setLang(state.lang);
   chatUi?.setLang(state.lang);
   chatUi?.setPlainHttp(state.isPlainHttp);
+  filesUi?.setLang(state.lang);
   aiSignin?.setLang(state.lang);
   aiSignin?.setPlainHttp(state.isPlainHttp);
 });

@@ -19,6 +19,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::{oneshot, watch};
 
+use crate::filesvc::RunWatchGuard;
 use crate::id::new_ulid;
 use crate::session::DispatchContext;
 use crate::store::model::{NewMessage, SHELL_CHUNK_SIZE};
@@ -177,6 +178,10 @@ impl ShellRunner {
             return;
         }
 
+        let file_watch = ctx
+            .begin_file_watch(&session.session_id, &worktree_path)
+            .await;
+
         let mut cmd = build_shell_command(&payload.command, &worktree_path);
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -265,6 +270,7 @@ impl ShellRunner {
                 child,
                 saved_pgid,
                 abort_rx,
+                file_watch,
             )
             .await;
         });
@@ -451,6 +457,7 @@ async fn run_shell_task(
     mut child: tokio::process::Child,
     saved_pgid: SavedPgid,
     abort_rx: oneshot::Receiver<()>,
+    file_watch: Option<RunWatchGuard>,
 ) {
     // shell.exit を記録した後、関数を抜けるときに chunk の貯めを捨てる（途中で抜けても残さない）
     let _chunks = ctx.gateway().run_guard(&run_id);
@@ -659,6 +666,10 @@ async fn run_shell_task(
             error = %err,
             "shell.exit のジャーナル記録に失敗しました"
         );
+    }
+
+    if let Some(watch) = file_watch {
+        watch.finish_and_emit(&ctx).await;
     }
 }
 

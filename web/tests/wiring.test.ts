@@ -13,6 +13,7 @@ describe("M2 の起動結線", () => {
     expect(mod.historyView, "historyView").not.toBeNull();
     expect(mod.ui, "ui").toBeDefined();
     expect(mod.shellUi, "shellUi").toBeDefined();
+    expect(mod.filesUi, "filesUi").not.toBeNull();
     expect(mod.connectView, "connectView").toBeDefined();
   });
 });
