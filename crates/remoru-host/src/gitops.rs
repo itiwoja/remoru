@@ -51,6 +51,10 @@ pub(crate) const DEFAULT_CLONE_TIMEOUT: Duration = Duration::from_secs(600);
 /// ワークツリー操作・参照確認など通常の git コマンドの既定タイムアウト。
 pub(crate) const DEFAULT_GIT_OP_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// 削除の前に、対象セッションの実行（シェル・AI）が中断されて終わるのを待つ上限。
+/// 超えたら warn を出して削除を続ける。
+pub(crate) const RUN_ABORT_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// `repo.*` / `tree.*` を扱うハンドラ。
 pub struct GitOps {
     store: StoreHandle,
@@ -490,6 +494,14 @@ impl GitOps {
                 }
             };
 
+        // 配下の全セッションで動いている実行（シェル・AI）を中断し、終わりを待ってから消す
+        let session_ids: Vec<String> = worktrees
+            .iter()
+            .map(|wt| wt.record.session_id.clone())
+            .collect();
+        ctx.abort_runs_and_wait(&session_ids, RUN_ABORT_WAIT_TIMEOUT)
+            .await;
+
         // 実体を先に削除し、成功した場合だけ DB から削除する（失敗時は DB の参照を保持してエラー応答）
         let repo_container = repos_root.join(&payload.repo_id);
         let main_expected = repo_container.join("main");
@@ -908,6 +920,13 @@ impl GitOps {
             ctx.reply_error(req, ErrorCode::Internal, msg, None).await;
             return;
         }
+
+        // 対象セッションで動いている実行（シェル・AI）を中断し、終わりを待ってから消す
+        ctx.abort_runs_and_wait(
+            std::slice::from_ref(&session.session_id),
+            RUN_ABORT_WAIT_TIMEOUT,
+        )
+        .await;
 
         // 実体を先に削除し、成功した場合だけ DB から削除する（失敗時は DB の参照を保持してエラー応答）
         let remove_res = if let Some(repo) = &repo {

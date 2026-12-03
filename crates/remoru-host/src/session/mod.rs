@@ -3,11 +3,16 @@
 //! gateway の `inbound_rx` から届く `Envelope` を `Envelope.kind` で各ドメインのハンドラへ振り分ける。
 //! #8 は `repo.*` / `tree.*` を登録し、以降の #10（`shell.*`）・#11（`hist.*`）などは
 //! [`build_dispatcher`] にハンドラ登録を追記するだけで差し込める。
+//!
+//! `repo.*` / `tree.*`（git を長く待ちうる操作）は専用キューと 1 本のワーカータスクで順に処理し、
+//! それ以外（`shell.*` / `hist.*` など）は受信ループのその場で処理する。
+//! git が詰まっても `shell.abort` などは止まらない。
 
 mod shell;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use remoru_protocol::conn::ActiveRun;
@@ -21,17 +26,77 @@ use crate::store::error::StoreError;
 use crate::store::handle::StoreHandle;
 use crate::store::model::JournalEntry;
 
-/// ハンドラへ渡す実行コンテキスト（ストアとゲートウェイ送信口）。
-#[derive(Clone, Debug)]
+/// 専用キューで順に処理する `Envelope.kind` のプレフィックス（git を待つ操作）。
+const SERIAL_PREFIXES: &[&str] = &["repo.", "tree."];
+
+/// 専用キューに積める件数の上限。超えたら INTERNAL を返して捨てる。
+const SERIAL_QUEUE_CAPACITY: usize = 256;
+
+/// セッションで動いている実行（シェル・将来は AI）を止める口。
+///
+/// ハーネスやシェルごとの違いは実装側に閉じ込め、呼び出し側はセッション ID だけを渡す。
+#[async_trait]
+pub trait RunControl: Send + Sync {
+    /// `session_ids` のセッションで動いている実行をすべて中断し、終わりの記録まで待つ。
+    /// `timeout` を過ぎたら待つのをやめて戻る（止めきれなかった実行は残る）。
+    async fn abort_and_wait(&self, session_ids: &[String], timeout: Duration);
+}
+
+/// ハンドラへ渡す実行コンテキスト（ストアとゲートウェイ送信口、実行を止める口）。
+#[derive(Clone)]
 pub struct DispatchContext {
     store: StoreHandle,
     gateway: GatewaySender,
+    run_controls: Vec<Arc<dyn RunControl>>,
+}
+
+impl std::fmt::Debug for DispatchContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DispatchContext")
+            .field("store", &self.store)
+            .field("gateway", &self.gateway)
+            .field("run_controls", &self.run_controls.len())
+            .finish()
+    }
 }
 
 #[allow(dead_code)]
 impl DispatchContext {
     pub fn new(store: StoreHandle, gateway: GatewaySender) -> Self {
-        Self { store, gateway }
+        Self {
+            store,
+            gateway,
+            run_controls: Vec::new(),
+        }
+    }
+
+    /// 実行を止める口を登録する（シェル・将来は AI のチャット）。
+    pub fn with_run_control(mut self, control: Arc<dyn RunControl>) -> Self {
+        self.run_controls.push(control);
+        self
+    }
+
+    /// 登録済みのすべての口で `session_ids` の実行を中断し、終わりを待つ。
+    ///
+    /// `timeout` を過ぎたら warn を出して戻る（呼び出し側は処理を続ける）。
+    pub async fn abort_runs_and_wait(&self, session_ids: &[String], timeout: Duration) {
+        if session_ids.is_empty() || self.run_controls.is_empty() {
+            return;
+        }
+        let waits = self
+            .run_controls
+            .iter()
+            .map(|control| control.abort_and_wait(session_ids, timeout));
+        if tokio::time::timeout(timeout, futures_util::future::join_all(waits))
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                sessions = ?session_ids,
+                timeout_ms = timeout.as_millis() as u64,
+                "実行の中断が期限内に終わりませんでした。処理を続けます"
+            );
+        }
     }
 
     pub fn store(&self) -> &StoreHandle {
@@ -156,29 +221,117 @@ impl Dispatcher {
         self.prefix_handlers.push((prefix.into(), handler));
     }
 
-    /// 1 件の `Envelope` を該当ハンドラへ振り分ける。
-    pub async fn dispatch(&self, envelope: Envelope) {
-        if let Some(handler) = self.exact_handlers.get(&envelope.kind) {
-            handler.handle(&self.ctx, envelope).await;
-            return;
+    /// ハンドラへ渡すコンテキスト。
+    pub fn context(&self) -> &DispatchContext {
+        &self.ctx
+    }
+
+    fn find_handler(&self, kind: &str) -> Option<&Arc<dyn MessageHandler>> {
+        if let Some(handler) = self.exact_handlers.get(kind) {
+            return Some(handler);
         }
-        for (prefix, handler) in &self.prefix_handlers {
-            if envelope.kind.starts_with(prefix.as_str()) {
-                handler.handle(&self.ctx, envelope).await;
-                return;
-            }
-        }
+        self.prefix_handlers
+            .iter()
+            .find(|(prefix, _)| kind.starts_with(prefix.as_str()))
+            .map(|(_, handler)| handler)
+    }
+
+    async fn reply_unknown_kind(&self, envelope: &Envelope) {
         tracing::debug!(kind = %envelope.kind, "未登録のメッセージ種別を受信しました");
         let msg = format!("未対応のメッセージ種別です: {}", envelope.kind);
         self.ctx
-            .reply_error(&envelope, ErrorCode::InvalidParam, msg, None)
+            .reply_error(envelope, ErrorCode::InvalidParam, msg, None)
             .await;
     }
 
-    /// `inbound_rx` が閉じるまで受信メッセージを順に振り分け続ける。
+    /// 1 件の `Envelope` を該当ハンドラへ振り分け、その場で処理を待つ。
+    pub async fn dispatch(&self, envelope: Envelope) {
+        match self.find_handler(&envelope.kind) {
+            Some(handler) => handler.handle(&self.ctx, envelope).await,
+            None => self.reply_unknown_kind(&envelope).await,
+        }
+    }
+
+    /// `inbound_rx` が閉じるまで受信メッセージを振り分け続ける。
+    ///
+    /// `repo.*` / `tree.*` は専用キューへ積み、1 本のワーカーが受信順に処理する。
+    /// それ以外はこのループのその場で処理する。受信口が閉じる（またはこの future が
+    /// drop される）とキューの送信側が閉じ、ワーカーは積まれた分を処理して終わる。
     pub async fn run(self, mut inbound_rx: mpsc::Receiver<Envelope>) {
+        let (serial_tx, serial_rx) = mpsc::channel(SERIAL_QUEUE_CAPACITY);
+        tokio::spawn(run_serial_worker(self.ctx.clone(), serial_rx));
+
         while let Some(envelope) = inbound_rx.recv().await {
-            self.dispatch(envelope).await;
+            if !is_serial_kind(&envelope.kind) {
+                self.dispatch(envelope).await;
+                continue;
+            }
+            let Some(handler) = self.find_handler(&envelope.kind).cloned() else {
+                self.reply_unknown_kind(&envelope).await;
+                continue;
+            };
+            match serial_tx.try_send((handler, envelope)) {
+                Ok(()) => {}
+                Err(mpsc::error::TrySendError::Full((_, envelope))) => {
+                    tracing::warn!(kind = %envelope.kind, "git 操作の待ち行列があふれました");
+                    self.ctx
+                        .reply_error(
+                            &envelope,
+                            ErrorCode::Internal,
+                            "git 操作の待ち行列があふれました",
+                            None,
+                        )
+                        .await;
+                }
+                Err(mpsc::error::TrySendError::Closed((_, envelope))) => {
+                    tracing::warn!(kind = %envelope.kind, "git 操作のワーカーが止まっています");
+                    self.ctx
+                        .reply_error(
+                            &envelope,
+                            ErrorCode::Internal,
+                            "git 操作のワーカーが止まっています",
+                            None,
+                        )
+                        .await;
+                }
+            }
+        }
+    }
+}
+
+fn is_serial_kind(kind: &str) -> bool {
+    SERIAL_PREFIXES.iter().any(|p| kind.starts_with(p))
+}
+
+/// 専用キューの要求を 1 件ずつ順に処理する。
+///
+/// 各要求は別タスクで動かして終わりを待つ。ハンドラが panic したらその要求に
+/// INTERNAL を返し、次の要求へ進む。キューの送信側が閉じたら終わる。
+async fn run_serial_worker(
+    ctx: DispatchContext,
+    mut serial_rx: mpsc::Receiver<(Arc<dyn MessageHandler>, Envelope)>,
+) {
+    while let Some((handler, envelope)) = serial_rx.recv().await {
+        let task_ctx = ctx.clone();
+        let task_env = envelope.clone();
+        let joined = tokio::spawn(async move {
+            handler.handle(&task_ctx, task_env).await;
+        })
+        .await;
+        if let Err(err) = joined {
+            tracing::error!(
+                kind = %envelope.kind,
+                id = %envelope.id,
+                error = %err,
+                "git 操作のハンドラが異常終了しました"
+            );
+            ctx.reply_error(
+                &envelope,
+                ErrorCode::Internal,
+                "処理中に内部エラーが発生しました",
+                None,
+            )
+            .await;
         }
     }
 }
@@ -230,11 +383,33 @@ fn build_dispatcher_with_shell(
     gateway: GatewaySender,
     shell_handler: Arc<shell::ShellHandler>,
 ) -> Dispatcher {
-    let ctx = DispatchContext::new(store.clone(), gateway);
+    let gitops = Arc::new(crate::gitops::GitOps::new(store.clone()));
+    build_dispatcher_with_parts(store, gateway, shell_handler, gitops)
+}
+
+/// テスト用に `GitOps`（保存先などを差し替えたもの）を渡してディスパッチャを組み立てる。
+#[cfg(test)]
+pub(crate) fn build_dispatcher_with_gitops(
+    store: StoreHandle,
+    gateway: GatewaySender,
+    gitops: Arc<crate::gitops::GitOps>,
+) -> Dispatcher {
+    build_dispatcher_with_parts(store, gateway, Arc::new(shell::ShellHandler::new()), gitops)
+}
+
+fn build_dispatcher_with_parts(
+    store: StoreHandle,
+    gateway: GatewaySender,
+    shell_handler: Arc<shell::ShellHandler>,
+    gitops: Arc<crate::gitops::GitOps>,
+) -> Dispatcher {
+    // 削除の前にシェルの実行を止められるよう、ShellHandler を実行を止める口として登録する
+    // （将来の chat の実行も同じ口に登録する）
+    let ctx = DispatchContext::new(store, gateway)
+        .with_run_control(Arc::clone(&shell_handler) as Arc<dyn RunControl>);
     let mut dispatcher = Dispatcher::new(ctx);
 
     // #8 gitops（repo.* / tree.*）
-    let gitops = Arc::new(crate::gitops::GitOps::new(store));
     dispatcher.register_prefix("repo.", Arc::clone(&gitops) as Arc<dyn MessageHandler>);
     dispatcher.register_prefix("tree.", gitops);
 

@@ -3,11 +3,13 @@
 #[path = "../shell.rs"]
 mod runner;
 
+use std::time::Duration;
+
 use async_trait::async_trait;
 use remoru_protocol::conn::ActiveRun;
 use remoru_protocol::{Envelope, ErrorCode};
 
-use super::{DispatchContext, MessageHandler};
+use super::{DispatchContext, MessageHandler, RunControl};
 use runner::ShellRunner;
 
 /// `shell.exec` / `shell.abort` を扱うハンドラ。
@@ -24,6 +26,15 @@ impl ShellHandler {
 
     pub fn active_runs(&self) -> Vec<ActiveRun> {
         self.runner.active_runs()
+    }
+}
+
+#[async_trait]
+impl RunControl for ShellHandler {
+    async fn abort_and_wait(&self, session_ids: &[String], timeout: Duration) {
+        self.runner
+            .abort_sessions_and_wait(session_ids, timeout)
+            .await;
     }
 }
 

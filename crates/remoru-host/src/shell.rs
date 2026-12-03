@@ -17,7 +17,7 @@ use remoru_protocol::hist::{HistKind, HistRole, HistStatus};
 use remoru_protocol::{Envelope, ErrorCode, PROTOCOL_VERSION};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::id::new_ulid;
 use crate::session::DispatchContext;
@@ -46,6 +46,8 @@ const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 struct ActiveShellEntry {
     session_id: String,
     abort_tx: Option<oneshot::Sender<()>>,
+    /// 実行タスクが終わる（`shell.exit` を記録し終える）と送信側が drop され、`changed()` が Err を返す。
+    done_rx: watch::Receiver<()>,
 }
 
 /// シェル実行を管理するランナー。
@@ -74,6 +76,47 @@ impl ShellRunner {
                 kind: RunKind::Shell,
             })
             .collect()
+    }
+
+    /// `session_ids` のセッションで動いているシェルをすべて中断し、終わりを待つ。
+    ///
+    /// 中断は `shell.abort` と同じ（SIGINT → `ABORT_KILL_GRACE` 後に SIGKILL）。
+    /// 待つのは実行タスクが `active_runs` から外れ、`shell.exit` を記録し終えるまで。
+    /// `timeout` を過ぎたら warn を出して戻る。
+    pub async fn abort_sessions_and_wait(&self, session_ids: &[String], timeout: Duration) {
+        let waits: Vec<(String, watch::Receiver<()>)> = {
+            let mut guard = self
+                .active_runs
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard
+                .iter_mut()
+                .filter(|(_, entry)| session_ids.contains(&entry.session_id))
+                .map(|(run_id, entry)| {
+                    if let Some(tx) = entry.abort_tx.take() {
+                        let _ = tx.send(());
+                    }
+                    (run_id.clone(), entry.done_rx.clone())
+                })
+                .collect()
+        };
+        if waits.is_empty() {
+            return;
+        }
+        let run_ids: Vec<String> = waits.iter().map(|(id, _)| id.clone()).collect();
+        let all_done = futures_util::future::join_all(waits.into_iter().map(|(_, mut rx)| {
+            async move {
+                // 送信側（実行タスク）が drop されるまで待つ
+                while rx.changed().await.is_ok() {}
+            }
+        }));
+        if tokio::time::timeout(timeout, all_done).await.is_err() {
+            tracing::warn!(
+                run_ids = ?run_ids,
+                timeout_ms = timeout.as_millis() as u64,
+                "シェルの中断が期限内に終わりませんでした"
+            );
+        }
     }
 
     /// `shell.exec` を処理し、ワークツリーを cwd として子プロセスを起動する。
@@ -185,6 +228,7 @@ impl ShellRunner {
 
         let run_id = new_ulid();
         let (abort_tx, abort_rx) = oneshot::channel();
+        let (done_tx, done_rx) = watch::channel(());
         {
             let mut guard = self
                 .active_runs
@@ -195,6 +239,7 @@ impl ShellRunner {
                 ActiveShellEntry {
                     session_id: session.session_id.clone(),
                     abort_tx: Some(abort_tx),
+                    done_rx,
                 },
             );
         }
@@ -209,6 +254,8 @@ impl ShellRunner {
         let task_ctx = ctx.clone();
         let active_runs = Arc::clone(&self.active_runs);
         tokio::spawn(async move {
+            // shell.exit の記録まで終えたら drop して待ち手に知らせる
+            let _done = done_tx;
             run_shell_task(
                 task_ctx,
                 active_runs,
