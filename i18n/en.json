@@ -122,5 +122,18 @@
   "common.delete": "Delete",
   "common.stop": "Keep",
   "common.ok": "OK",
-  "error.title": "Error"
+  "error.title": "Error",
+  "error.authFailed": "Authentication failed",
+  "error.protocolMismatch": "Host and client versions do not match",
+  "error.superseded": "Disconnected because another client connected",
+  "error.invalidParam": "The input is not valid",
+  "error.notFound": "Not found",
+  "error.cloneFailed": "Clone failed",
+  "error.harnessNotSignedIn": "Not signed in to the AI tool",
+  "error.harnessUnavailable": "The AI tool is not available",
+  "error.fileConflict": "The file was changed elsewhere",
+  "error.sessionExists": "A session for this branch already exists",
+  "error.seqTooOld": "History is too old; reloading",
+  "error.internal": "An internal error occurred on the host",
+  "error.unknown": "Something went wrong"
 }

@@ -6,8 +6,12 @@ import type {
   HistLoadResponse,
   HistMessage,
   HistMore,
-  Part,
 } from "./protocol.gen";
+import {
+  buildMessageElement as renderMessageElement,
+  mergeOlderMessages,
+  sortAscendingUnique,
+} from "./render-message";
 import type { ConnStore } from "./state";
 
 export const DEFAULT_HIST_MORE_LIMIT = 500;
@@ -64,32 +68,6 @@ export interface HistoryViewController {
   dispose(): void;
 }
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function createSvgIcon(paths: Array<{ d: string }>): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  for (const item of paths) {
-    const p = document.createElementNS(SVG_NS, "path");
-    p.setAttribute("d", item.d);
-    svg.appendChild(p);
-  }
-  return svg;
-}
-
-const iconTerminal = () => createSvgIcon([{ d: "m4 17 6-6-6-6M12 19h8" }]);
-const iconFile = () =>
-  createSvgIcon([
-    { d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" },
-    { d: "M14 3v5h5" },
-  ]);
-
 function formatTemplate(template: string, vars: Record<string, string>): string {
   let out = template;
   for (const [k, v] of Object.entries(vars)) {
@@ -106,34 +84,6 @@ function isHistLoadResponse(data: unknown): data is HistLoadResponse {
     (rec.oldestSeq === null || typeof rec.oldestSeq === "number") &&
     typeof rec.hasMore === "boolean"
   );
-}
-
-/**
- * メッセージ配列を `seq` 昇順（画面の古い→新しい順）に整列し、重複 `seq` を除く。
- */
-function sortAscendingUnique(list: ReadonlyArray<HistMessage>): HistMessage[] {
-  const bySeq = new Map<number, HistMessage>();
-  for (const m of list) {
-    bySeq.set(m.seq, m);
-  }
-  return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
-}
-
-/**
- * `hist.more` で届いた古いメッセージを既存メッセージの先頭に統合する。
- */
-function mergeOlderMessages(
-  older: ReadonlyArray<HistMessage>,
-  existing: ReadonlyArray<HistMessage>,
-): HistMessage[] {
-  const bySeq = new Map<number, HistMessage>();
-  for (const m of older) {
-    bySeq.set(m.seq, m);
-  }
-  for (const m of existing) {
-    bySeq.set(m.seq, m);
-  }
-  return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
 }
 
 export function mountHistoryView(options: HistoryViewOptions): HistoryViewController {
@@ -163,143 +113,8 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
 
   const msg = (key: Key): string => t(lang, key);
 
-  function buildPartElement(part: Part): HTMLElement {
-    if (part.kind === "text") {
-      const p = document.createElement("p");
-      p.className = "hist-part-text";
-      p.dataset.partKind = "text";
-      p.textContent = part.text;
-      return p;
-    }
-
-    if (part.kind === "tool") {
-      const step = document.createElement("div");
-      step.className = "step";
-      step.dataset.partKind = "tool";
-      step.dataset.toolId = part.toolId;
-      step.dataset.toolState = part.state;
-
-      const head = document.createElement("div");
-      head.className = "step-head";
-      head.appendChild(iconTerminal());
-      const grow = document.createElement("span");
-      grow.className = "grow";
-      grow.textContent = msg("chat.ran");
-      head.appendChild(grow);
-      if (part.name) {
-        const nameEl = document.createElement("span");
-        nameEl.className = "hist-tool-name";
-        nameEl.textContent = part.name;
-        head.appendChild(nameEl);
-      }
-      step.appendChild(head);
-
-      const body = document.createElement("pre");
-      body.className = "step-body";
-      body.textContent = part.summary || part.name;
-      step.appendChild(body);
-      return step;
-    }
-
-    const step = document.createElement("div");
-    step.className = "step";
-    step.dataset.partKind = "file_edit";
-
-    const head = document.createElement("div");
-    head.className = "step-head";
-    head.appendChild(iconFile());
-    const grow = document.createElement("span");
-    grow.className = "grow";
-    grow.textContent = msg("chat.edited");
-    head.appendChild(grow);
-
-    const addSpan = document.createElement("span");
-    addSpan.className = "add";
-    addSpan.textContent = `+${part.added}`;
-    const delSpan = document.createElement("span");
-    delSpan.className = "del";
-    delSpan.textContent = `−${part.removed}`;
-    head.appendChild(addSpan);
-    head.appendChild(delSpan);
-    step.appendChild(head);
-
-    const fileBtn = document.createElement("button");
-    fileBtn.type = "button";
-    fileBtn.className = "diff-file";
-    fileBtn.dataset.file = part.path;
-    const fileName = document.createElement("span");
-    fileName.className = "grow";
-    fileName.textContent = part.path;
-    const fileAdd = document.createElement("span");
-    fileAdd.className = "add";
-    fileAdd.textContent = `+${part.added}`;
-    const fileDel = document.createElement("span");
-    fileDel.className = "del";
-    fileDel.textContent = `−${part.removed}`;
-    fileBtn.appendChild(fileName);
-    fileBtn.appendChild(fileAdd);
-    fileBtn.appendChild(fileDel);
-    if (onOpenFile) {
-      fileBtn.addEventListener("click", () => {
-        onOpenFile(part.path);
-      });
-    }
-    step.appendChild(fileBtn);
-    return step;
-  }
-
   function buildMessageElement(m: HistMessage): HTMLElement {
-    if (m.kind === "shell") {
-      if (renderShellMessage) {
-        const custom = renderShellMessage(m);
-        if (!custom.dataset.seq) {
-          custom.dataset.seq = String(m.seq);
-        }
-        return custom;
-      }
-      // #10 が cwd・exit code の色付きカードを担当するため、ここでは最小の中立表示のみ行う
-      const card = document.createElement("div");
-      card.className = "msg-shell hist-shell-fallback";
-      card.dataset.seq = String(m.seq);
-      card.dataset.kind = "shell";
-      const head = document.createElement("div");
-      head.className = "shell-head";
-      const prompt = document.createElement("span");
-      prompt.className = "prompt";
-      prompt.textContent = "$";
-      const cmd = document.createElement("span");
-      cmd.className = "cmd";
-      cmd.textContent = m.content;
-      head.appendChild(prompt);
-      head.appendChild(cmd);
-      card.appendChild(head);
-      return card;
-    }
-
-    if (m.role === "user") {
-      const wrap = document.createElement("div");
-      wrap.className = "msg-user-wrap";
-      wrap.dataset.seq = String(m.seq);
-      const bubble = document.createElement("div");
-      bubble.className = "msg-user";
-      bubble.textContent = m.content;
-      wrap.appendChild(bubble);
-      return wrap;
-    }
-
-    const ai = document.createElement("div");
-    ai.className = "msg-ai";
-    ai.dataset.seq = String(m.seq);
-    if (m.parts && m.parts.length > 0) {
-      for (const part of m.parts) {
-        ai.appendChild(buildPartElement(part));
-      }
-    } else if (m.content) {
-      const p = document.createElement("p");
-      p.textContent = m.content;
-      ai.appendChild(p);
-    }
-    return ai;
+    return renderMessageElement(m, { msg, onOpenFile, renderShellMessage });
   }
 
   function renderEmpty(): void {

@@ -1,4 +1,5 @@
 import { t, type Lang } from "./i18n";
+import { errorMessageKey, setErrorText } from "./render-message";
 import type {
   Envelope,
   ShellAbort,
@@ -631,7 +632,7 @@ export function mountShellUi(options: ShellUiOptions): ShellUiController {
       if (env.error) {
         run.statusEl.className = "shell-status err";
         run.statusEl.dataset.state = "error";
-        run.statusEl.textContent = env.error.message;
+        setErrorText(run.statusEl, msg(errorMessageKey(env.error.code)), env.error.message);
         run.chunks = [];
         run.chunkHead = 0;
         if (activeRun === run) {

@@ -292,15 +292,17 @@ export class ConnClient {
    */
   start(): void {
     const fromHash = consumeTokenFromHash(this.location, this.history);
-    if (fromHash) {
-      this.connect(fromHash, { dontRemember: false, auto: true });
-      return;
-    }
-
     const saved = loadSavedToken({
       localStorage: this.localStorage,
       sessionStorage: this.sessionStorage,
     });
+    if (fromHash) {
+      // 現在の「記憶しない」設定に従う（保存済みトークンがあればその保存先、なければストアの設定）
+      const dontRemember = saved?.dontRemember ?? this.store.getState().dontRemember;
+      this.connect(fromHash, { dontRemember, auto: true });
+      return;
+    }
+
     if (saved) {
       this.connect(saved.token, { dontRemember: saved.dontRemember, auto: true });
       return;
@@ -598,6 +600,12 @@ export class ConnClient {
     }
 
     if (env.error.code === "SEQ_TOO_OLD") {
+      // 履歴は全件取り直すので、カーソルを現在位置まで進めて次の再接続での再読込を防ぐ
+      const welcomeSeq = this.store.getState().welcome?.currentSeq ?? 0;
+      const currentSeq = this.store.getState().lastSeq;
+      if (welcomeSeq > currentSeq) {
+        this.store.update({ lastSeq: welcomeSeq });
+      }
       for (const listener of this.seqTooOldListeners) {
         listener();
       }

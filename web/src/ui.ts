@@ -1,4 +1,5 @@
 import { t, type Key, type Lang } from "./i18n";
+import { buildMessageElement, errorMessageKey, setErrorText } from "./render-message";
 import type {
   CloneFailedDetails,
   ErrorBody,
@@ -6,7 +7,6 @@ import type {
   FileReadResponse,
   HarnessKind,
   HistMessage,
-  Part,
   RepoAdd,
   RepoAddResponse,
   RepoCloneProgress,
@@ -148,8 +148,6 @@ const iconFolder = () =>
   createSvgIcon([
     { tag: "path", attrs: { d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" } },
   ]);
-const iconTerminal = () =>
-  createSvgIcon([{ tag: "path", attrs: { d: "m4 17 6-6-6-6M12 19h8" } }]);
 
 function loadSettings(): UiSettings {
   try {
@@ -1113,13 +1111,22 @@ export function initUi(options: UiOptions = {}): UiController {
       repoAddProgress.hidden = true;
       const body = extractErrorBody(err);
       if (body?.code === "CLONE_FAILED") {
-        const reason = isCloneFailedDetails(body.details) ? body.details.reason : body.message;
-        repoAddError.textContent = reason ? `${msg("repo.cloneFailed")}: ${reason}` : msg("repo.cloneFailed");
+        // details.reason は git の失敗理由（ホストが整形した構造化情報）なので補足として本文に添える
+        const reason = isCloneFailedDetails(body.details) ? body.details.reason : "";
+        setErrorText(
+          repoAddError,
+          reason ? `${msg("repo.cloneFailed")}: ${reason}` : msg("repo.cloneFailed"),
+          body.message,
+        );
         repoAddRetryBtn.hidden = false;
       } else if (body?.code === "INVALID_PARAM") {
-        repoAddError.textContent = msg("repo.invalidUrl");
+        setErrorText(repoAddError, msg("repo.invalidUrl"), body.message);
       } else {
-        repoAddError.textContent = body?.message || msg("repo.cloneFailed");
+        setErrorText(
+          repoAddError,
+          body ? msg(errorMessageKey(body.code)) : msg("repo.cloneFailed"),
+          body?.message,
+        );
         repoAddRetryBtn.hidden = false;
       }
       repoAddError.hidden = false;
@@ -1249,12 +1256,12 @@ export function initUi(options: UiOptions = {}): UiController {
         const body = extractErrorBody(err);
         if (body?.code === "SESSION_EXISTS" && isSessionExistsDetails(body.details)) {
           existingSessionId = body.details.sessionId;
-          treeCreateError.textContent = msg("tree.exists");
+          setErrorText(treeCreateError, msg("tree.exists"), body.message);
           treeCreateError.hidden = false;
           treeOpenExistingBtn.textContent = msg("tree.openExisting");
           treeOpenExistingBtn.hidden = false;
         } else {
-          treeCreateError.textContent = body?.message || msg("error.title");
+          setErrorText(treeCreateError, msg(errorMessageKey(body?.code)), body?.message);
           treeCreateError.hidden = false;
         }
       } finally {
@@ -1319,7 +1326,7 @@ export function initUi(options: UiOptions = {}): UiController {
         closeModal();
       } catch (err) {
         const body = extractErrorBody(err);
-        deleteConfirmError.textContent = body?.message || msg("error.title");
+        setErrorText(deleteConfirmError, msg(errorMessageKey(body?.code)), body?.message);
         deleteConfirmError.hidden = false;
       } finally {
         deleteConfirmSubmit.disabled = false;
@@ -1497,69 +1504,6 @@ export function initUi(options: UiOptions = {}): UiController {
     threadEl.replaceChildren(loader);
   }
 
-  function buildPartElement(part: Part): HTMLElement {
-    if (part.kind === "text") {
-      const p = document.createElement("p");
-      p.textContent = part.text;
-      return p;
-    }
-    if (part.kind === "tool") {
-      const step = document.createElement("div");
-      step.className = "step";
-      const head = document.createElement("div");
-      head.className = "step-head";
-      head.appendChild(iconTerminal());
-      const grow = document.createElement("span");
-      grow.className = "grow";
-      grow.textContent = msg("chat.ran");
-      head.appendChild(grow);
-      step.appendChild(head);
-
-      const body = document.createElement("pre");
-      body.className = "step-body";
-      body.textContent = part.summary || part.name;
-      step.appendChild(body);
-      return step;
-    }
-    const step = document.createElement("div");
-    step.className = "step";
-    const head = document.createElement("div");
-    head.className = "step-head";
-    head.appendChild(iconFile());
-    const grow = document.createElement("span");
-    grow.className = "grow";
-    grow.textContent = msg("chat.edited");
-    head.appendChild(grow);
-    const addSpan = document.createElement("span");
-    addSpan.className = "add";
-    addSpan.textContent = `+${part.added}`;
-    const delSpan = document.createElement("span");
-    delSpan.className = "del";
-    delSpan.textContent = `−${part.removed}`;
-    head.appendChild(addSpan);
-    head.appendChild(delSpan);
-    step.appendChild(head);
-
-    const fileBtn = document.createElement("button");
-    fileBtn.type = "button";
-    fileBtn.className = "diff-file";
-    fileBtn.dataset.file = part.path;
-    const fileName = document.createElement("span");
-    fileName.className = "grow";
-    fileName.textContent = part.path;
-    const fileAdd = document.createElement("span");
-    fileAdd.className = "add";
-    fileAdd.textContent = `+${part.added}`;
-    const fileDel = document.createElement("span");
-    fileDel.className = "del";
-    fileDel.textContent = `−${part.removed}`;
-    fileBtn.appendChild(fileName);
-    fileBtn.appendChild(fileAdd);
-    fileBtn.appendChild(fileDel);
-    step.appendChild(fileBtn);
-    return step;
-  }
-
   function renderThreadMessages(messages: HistMessage[]): void {
     currentMessages = messages;
     loadingThread = false;
@@ -1573,71 +1517,48 @@ export function initUi(options: UiOptions = {}): UiController {
     inner.className = "thread-inner";
 
     for (const m of messages) {
-      if (m.kind === "shell") {
-        const card = document.createElement("div");
-        card.className = "msg-shell";
-
-        const head = document.createElement("div");
-        head.className = "shell-head";
-        const prompt = document.createElement("span");
-        prompt.className = "prompt";
-        prompt.textContent = "$";
-        const cmd = document.createElement("span");
-        cmd.className = "cmd";
-        cmd.textContent = m.role === "user" ? m.content : "";
-        head.appendChild(prompt);
-        head.appendChild(cmd);
-
-        const status = document.createElement("span");
-        if (m.status === "running") {
-          status.className = "shell-status running";
-          status.textContent = msg("shell.running");
-        } else if (m.exitCode !== null) {
-          status.className = m.exitCode === 0 ? "shell-status ok" : "shell-status err";
-          status.textContent = formatTemplate(msg("shell.exit"), { code: String(m.exitCode) });
-        } else if (m.status === "interrupted") {
-          status.className = "shell-status err";
-          status.textContent = msg("shell.aborted");
-        }
-        head.appendChild(status);
-        card.appendChild(head);
-
-        if (m.role !== "user" && m.content) {
-          const out = document.createElement("pre");
-          out.className = "shell-out";
-          out.textContent = m.content;
-          card.appendChild(out);
-        }
-        inner.appendChild(card);
-        continue;
-      }
-
-      if (m.role === "user") {
-        const wrap = document.createElement("div");
-        wrap.className = "msg-user-wrap";
-        const bubble = document.createElement("div");
-        bubble.className = "msg-user";
-        bubble.textContent = m.content;
-        wrap.appendChild(bubble);
-        inner.appendChild(wrap);
-        continue;
-      }
-
-      const ai = document.createElement("div");
-      ai.className = "msg-ai";
-      if (m.parts && m.parts.length > 0) {
-        for (const part of m.parts) {
-          ai.appendChild(buildPartElement(part));
-        }
-      } else {
-        const p = document.createElement("p");
-        p.textContent = m.content;
-        ai.appendChild(p);
-      }
-      inner.appendChild(ai);
+      inner.appendChild(buildMessageElement(m, { msg, renderShellMessage: buildShellCard }));
     }
 
     threadEl.replaceChildren(inner);
+  }
+
+  function buildShellCard(m: HistMessage): HTMLElement {
+    const card = document.createElement("div");
+    card.className = "msg-shell";
+
+    const head = document.createElement("div");
+    head.className = "shell-head";
+    const prompt = document.createElement("span");
+    prompt.className = "prompt";
+    prompt.textContent = "$";
+    const cmd = document.createElement("span");
+    cmd.className = "cmd";
+    cmd.textContent = m.role === "user" ? m.content : "";
+    head.appendChild(prompt);
+    head.appendChild(cmd);
+
+    const status = document.createElement("span");
+    if (m.status === "running") {
+      status.className = "shell-status running";
+      status.textContent = msg("shell.running");
+    } else if (m.exitCode !== null) {
+      status.className = m.exitCode === 0 ? "shell-status ok" : "shell-status err";
+      status.textContent = formatTemplate(msg("shell.exit"), { code: String(m.exitCode) });
+    } else if (m.status === "interrupted") {
+      status.className = "shell-status err";
+      status.textContent = msg("shell.aborted");
+    }
+    head.appendChild(status);
+    card.appendChild(head);
+
+    if (m.role !== "user" && m.content) {
+      const out = document.createElement("pre");
+      out.className = "shell-out";
+      out.textContent = m.content;
+      card.appendChild(out);
+    }
+    return card;
   }
 
   function renderFileList(entries: FileEntry[], dirPath = ""): void {

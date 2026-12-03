@@ -5,6 +5,7 @@ import {
   type StorageLike,
 } from "./conn";
 import type { HistoryViewController } from "./history";
+import { mergeOlderMessages, sortAscendingUnique } from "./render-message";
 import type {
   Envelope,
   ErrorBody,
@@ -129,28 +130,6 @@ function isRepoCloneProgress(data: unknown): data is RepoCloneProgress {
   if (!data || typeof data !== "object") return false;
   const rec = data as Record<string, unknown>;
   return typeof rec.repoId === "string" && typeof rec.phase === "string";
-}
-
-function sortAscendingUnique(list: ReadonlyArray<HistMessage>): HistMessage[] {
-  const bySeq = new Map<number, HistMessage>();
-  for (const m of list) {
-    bySeq.set(m.seq, m);
-  }
-  return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
-}
-
-function mergeMessagesAscending(
-  older: ReadonlyArray<HistMessage>,
-  existing: ReadonlyArray<HistMessage>,
-): HistMessage[] {
-  const bySeq = new Map<number, HistMessage>();
-  for (const m of older) {
-    bySeq.set(m.seq, m);
-  }
-  for (const m of existing) {
-    bySeq.set(m.seq, m);
-  }
-  return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
 }
 
 interface CardReconcileMeta {
@@ -828,7 +807,7 @@ export function bindUiBridge(options: BindUiBridgeOptions): UiBridgeController {
 
     if (env.type === "hist.more") {
       if (!env.error && isHistLoadResponse(env.data)) {
-        threadMessages = mergeMessagesAscending(env.data.messages, threadMessages);
+        threadMessages = mergeOlderMessages(env.data.messages, threadMessages);
         renderHistoryToUi(threadMessages);
       }
       return;

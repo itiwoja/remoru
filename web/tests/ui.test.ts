@@ -778,6 +778,55 @@ describe("Web UI (#9)", () => {
       expect(editor!.value).toBe(malicious);
       expect(filesBody.textContent).toContain(file.path);
     });
+
+    it("シェルカード：exitCode 0 は .shell-status.ok、非 0 は err、出力は .shell-out に textContent で入る", () => {
+      ui = initUi({});
+
+      const shell = (seq: number, role: "user" | "assistant", content: string, exitCode: number | null): HistMessage => ({
+        seq,
+        role,
+        kind: "shell",
+        content,
+        harness: null,
+        model: null,
+        effort: null,
+        status: "complete",
+        exitCode,
+        outputBytes: null,
+        outputTruncated: null,
+        createdAt: "2026-12-02T00:00:00Z",
+        parts: null,
+      });
+      const okOut = "hello\n<img src=x onerror=alert(1)>";
+      const errOut = "ls: cannot access 'x': No such file or directory";
+      ui.renderThreadMessages([
+        shell(1, "user", "echo hello", null),
+        shell(2, "assistant", okOut, 0),
+        shell(3, "user", "ls x", null),
+        shell(4, "assistant", errOut, 2),
+      ]);
+
+      const thread = document.getElementById("thread")!;
+      const cards = Array.from(thread.querySelectorAll<HTMLElement>(".msg-shell"));
+      expect(cards).toHaveLength(4);
+
+      const okCard = thread.querySelector<HTMLElement>('.msg-shell[data-seq="2"]')!;
+      const okStatus = okCard.querySelector<HTMLElement>(".shell-status")!;
+      expect(okStatus.classList.contains("ok")).toBe(true);
+      expect(okStatus.classList.contains("err")).toBe(false);
+      expect(okCard.querySelector(".shell-out")!.textContent).toBe(okOut);
+      expect(okCard.querySelector("img")).toBeNull();
+
+      const errCard = thread.querySelector<HTMLElement>('.msg-shell[data-seq="4"]')!;
+      const errStatus = errCard.querySelector<HTMLElement>(".shell-status")!;
+      expect(errStatus.classList.contains("err")).toBe(true);
+      expect(errStatus.classList.contains("ok")).toBe(false);
+      expect(errCard.querySelector(".shell-out")!.textContent).toBe(errOut);
+
+      const cmdCard = thread.querySelector<HTMLElement>('.msg-shell[data-seq="1"]')!;
+      expect(cmdCard.querySelector(".cmd")!.textContent).toBe("echo hello");
+      expect(cmdCard.querySelector(".shell-out")).toBeNull();
+    });
   });
 
   describe("10. レビュー指摘修正の検証", () => {
