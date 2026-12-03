@@ -94,6 +94,28 @@ interface RunOutcome {
 }
 
 const STORAGE_KEY = "remoru.chat";
+const FRESH_KEY = "remoru.chat.fresh";
+
+function readFreshMap(): Map<string, boolean> {
+  const map = new Map<string, boolean>();
+  try {
+    const raw = JSON.parse(localStorage.getItem(FRESH_KEY) ?? "{}") as unknown;
+    if (raw && typeof raw === "object") {
+      for (const [k, v] of Object.entries(raw)) if (typeof v === "boolean") map.set(k, v);
+    }
+  } catch {
+    // 壊れた値は無視
+  }
+  return map;
+}
+
+function writeFreshMap(map: Map<string, boolean>): void {
+  try {
+    localStorage.setItem(FRESH_KEY, JSON.stringify(Object.fromEntries(map)));
+  } catch {
+    // 保存できなくても動作は続ける
+  }
+}
 const COPY_FEEDBACK_MS = 1_500;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ALL_HARNESSES: ReadonlyArray<HarnessKind> = ["pi", "opencode", "claude-code"];
@@ -315,7 +337,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
   let signinStatuses: HarnessStatus[] | null = null;
   let signinError: ErrorBody | null = null;
-  const confirmedFreshByKey = new Map<string, boolean>();
+  const confirmedFreshByKey = readFreshMap();
   let runOutcome: RunOutcome | null = null;
   let truncatedNotice = false;
 
@@ -1073,6 +1095,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         run.cardEl.dataset.runId = res.runId;
         notifiableRunIds.add(res.runId);
         confirmedFreshByKey.set(`${sessionId}:${selection.harness}`, Boolean(res.harnessContextFresh));
+        writeFreshMap(confirmedFreshByKey);
         renderNotices();
 
         if (run.abortPending) {

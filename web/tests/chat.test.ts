@@ -439,8 +439,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
 
   describe("R2: ストリーミング描画・1秒以内・Thinking・XSS防止・状態表示・ファイル遷移", () => {
     it("chat.chunk 到着から 1 秒以内に反映し、text 追記・同一 toolId 上書き・file_edit 追記・file_edit クリックで onOpenFile を呼ぶ", async () => {
-      let currentMs = 100;
-      const ctx = setupChat({ now: () => currentMs });
+      const ctx = setupChat();
       activeController = ctx.controller;
       await flushMicrotasks();
 
@@ -452,21 +451,22 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       expect(ctx.dom.threadEl.textContent).toContain(t("ja", "chat.thinking"));
 
       // text 追記
-      const t0 = currentMs;
+      const t0 = performance.now();
       const c1: ChatChunk = {
         sessionId: "sess-1",
         runId: "run-1",
         part: { kind: "text", text: "こんにちは" },
       };
       ctx.transport.emit(makeEnvelope("chat.chunk", c1));
-      currentMs += 15;
+      // emit 直後（await なし）で DOM に反映されていること
+      expect(ctx.dom.threadEl.querySelector(".hist-part-text")?.textContent).toBe("こんにちは");
       const c2: ChatChunk = {
         sessionId: "sess-1",
         runId: "run-1",
         part: { kind: "text", text: "世界" },
       };
       ctx.transport.emit(makeEnvelope("chat.chunk", c2));
-      const elapsed = currentMs - t0;
+      const elapsed = performance.now() - t0;
       expect(elapsed).toBeLessThan(1000);
 
       const textParts = ctx.dom.threadEl.querySelectorAll(".hist-part-text");
@@ -725,6 +725,19 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       ctx.setSessionFlag("sess-1", "pi");
       await flushMicrotasks();
       expect(ctx.dom.sendBtn.dataset.action).toBe("chat-abort");
+    });
+
+    it("chat.send 応答の harnessContextFresh 確定値を localStorage に永続化する", async () => {
+      localStorage.removeItem("remoru.chat.fresh");
+      const ctx = setupChat({ sessionId: "sess-1", repoHarness: "pi" });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.controller.submit("こんにちは");
+      await flushMicrotasks();
+
+      const saved = JSON.parse(localStorage.getItem("remoru.chat.fresh") || "{}") as Record<string, boolean>;
+      expect(Object.keys(saved).some((k) => k.startsWith("sess-1:"))).toBe(true);
     });
 
     it("壊れた remoru.chat JSON は無視して既定値に戻し、シェルモードでは #effort を隠す", async () => {
