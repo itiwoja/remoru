@@ -63,6 +63,10 @@ export interface UiOptions {
 export interface UiController {
   getSettings: () => UiSettings;
   setSettings: (patch: Partial<UiSettings>) => void;
+  getActiveSelection: () => { repoId: string; branch: string; sessionId: string | null } | null;
+  getRepos: () => ReadonlyArray<RepoInfo>;
+  getActiveRepoHarness: () => HarnessKind | null;
+  getActiveThreadLabel: () => string | null;
   setConnected: (connected: boolean, hostLabel?: string) => void;
   setRepos: (repos: RepoInfo[], worktreesByRepo?: Record<string, WorktreeInfo[]>) => void;
   handleCloneProgress: (progress: RepoCloneProgress) => void;
@@ -661,8 +665,10 @@ export function initUi(options: UiOptions = {}): UiController {
     inputEl.placeholder = msg("chat.placeholder");
     setText("shellBadgeLabel", msg("shell.mode"));
     setTitle("attachBtn", msg("chat.attach"));
-    setTitle("send", msg("chat.send"));
-    sendBtn.setAttribute("aria-label", msg("chat.send"));
+    if (sendBtn.dataset.action !== "chat-abort" && sendBtn.dataset.action !== "shell-abort") {
+      setTitle("send", msg("chat.send"));
+      sendBtn.setAttribute("aria-label", msg("chat.send"));
+    }
 
     setText("filesTitle", msg("files.title"));
     setTitle("filesClose", msg("pane.closeFiles"));
@@ -1889,8 +1895,10 @@ export function initUi(options: UiOptions = {}): UiController {
     const isShell = inputEl.value.startsWith("!");
     composerEl.classList.toggle("shell-mode", isShell);
     effortEl.hidden = isShell;
-    const trimmed = isShell ? inputEl.value.slice(1).trim() : inputEl.value.trim();
-    sendBtn.disabled = trimmed.length === 0;
+    if (sendBtn.dataset.action !== "chat-abort" && sendBtn.dataset.action !== "shell-abort") {
+      const trimmed = isShell ? inputEl.value.slice(1).trim() : inputEl.value.trim();
+      sendBtn.disabled = trimmed.length === 0;
+    }
   }
 
   inputEl.addEventListener("input", autosize, { signal });
@@ -1910,6 +1918,9 @@ export function initUi(options: UiOptions = {}): UiController {
   sendBtn.addEventListener(
     "click",
     () => {
+      if (sendBtn.dataset.action === "chat-abort" || sendBtn.dataset.action === "shell-abort") {
+        return;
+      }
       const text = inputEl.value.trim();
       if (text) options.onSend?.(text);
     },
@@ -1964,6 +1975,17 @@ export function initUi(options: UiOptions = {}): UiController {
 
   return {
     getSettings: () => ({ ...settings }),
+    getActiveSelection: () => (activeSelection ? { ...activeSelection } : null),
+    getRepos: () => repos.slice(),
+    getActiveRepoHarness: () => {
+      if (!activeSelection) return null;
+      return repos.find((r) => r.repoId === activeSelection?.repoId)?.harness ?? null;
+    },
+    getActiveThreadLabel: () => {
+      if (!activeSelection) return null;
+      const repo = repos.find((r) => r.repoId === activeSelection?.repoId);
+      return repo ? `${repo.name}/${activeSelection.branch}` : activeSelection.branch;
+    },
     setSettings: (patch) => {
       const prevLang = settings.lang;
       Object.assign(settings, patch);

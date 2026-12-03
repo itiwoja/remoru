@@ -1,0 +1,1204 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { t, type Lang } from "../src/i18n";
+import type {
+  ActiveRun,
+  AiModel,
+  AiModelsResponse,
+  AiSigninStatusResponse,
+  ChatChunk,
+  ChatDone,
+  ChatSendResponse,
+  ConnWelcome,
+  Envelope,
+  ErrorBody,
+  HarnessKind,
+  HistMessage,
+  Part,
+} from "../src/protocol.gen";
+import {
+  mountChatUi,
+  type ChatUiController,
+  type ChatUiOptions,
+  type ChatUiTransport,
+} from "../src/chat-ui";
+
+type RequestMock = ReturnType<typeof vi.fn<(type: string, data: unknown) => Promise<unknown>>>;
+
+interface FakeTransport extends ChatUiTransport {
+  request: RequestMock & ChatUiTransport["request"];
+  emit: (env: Envelope) => void;
+  listenerCount: () => number;
+}
+
+function createFakeTransport(): FakeTransport {
+  const listeners = new Set<(env: Envelope) => void>();
+  const request = vi.fn<(type: string, data: unknown) => Promise<unknown>>() as RequestMock &
+    ChatUiTransport["request"];
+  return {
+    request,
+    onMessage(listener: (env: Envelope) => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    emit(env: Envelope) {
+      for (const listener of Array.from(listeners)) {
+        listener(env);
+      }
+    },
+    listenerCount() {
+      return listeners.size;
+    },
+  };
+}
+
+function makeEnvelope(
+  type: string,
+  data: unknown,
+  overrides: Partial<Envelope> = {},
+): Envelope {
+  return {
+    v: 1,
+    id: overrides.id ?? "h-1",
+    type,
+    ref: overrides.ref ?? null,
+    seq: overrides.seq ?? null,
+    data,
+    error: overrides.error ?? null,
+  };
+}
+
+function makeMessage(seq: number, overrides: Partial<HistMessage> = {}): HistMessage {
+  return {
+    seq,
+    role: "assistant",
+    kind: "chat",
+    content: `msg-${seq}`,
+    harness: "claude-code",
+    model: "claude-sonnet-4",
+    effort: "medium",
+    status: "complete",
+    exitCode: null,
+    outputBytes: null,
+    outputTruncated: null,
+    createdAt: "2026-12-03T00:00:00Z",
+    parts: null,
+    ...overrides,
+  };
+}
+
+function mountChatDom(): {
+  threadEl: HTMLElement;
+  composerEl: HTMLElement;
+  inputEl: HTMLTextAreaElement;
+  sendBtn: HTMLButtonElement;
+  effortEl: HTMLElement;
+  effortBtn: HTMLButtonElement;
+  effortMenu: HTMLElement;
+  modelTextEl: HTMLElement;
+  effortTextEl: HTMLElement;
+} {
+  document.body.innerHTML = `
+    <main class="main" id="main">
+      <section class="thread" id="thread"></section>
+      <div class="composer-wrap">
+        <div class="composer" id="composer">
+          <textarea id="input" rows="1"></textarea>
+          <div class="composer-bar">
+            <span class="shell-badge"><span id="shellBadgeLabel"></span> <small id="shellWhere"></small></span>
+            <button class="tool-btn" id="attachBtn" type="button"></button>
+            <span class="spacer"></span>
+            <div class="effort" id="effort">
+              <button class="effort-btn" id="effortBtn" type="button" aria-haspopup="menu" aria-expanded="false">
+                <span id="modelText"></span><span class="sep">·</span><span id="effortText"></span>
+              </button>
+              <div class="effort-menu" id="effortMenu" role="menu" hidden></div>
+            </div>
+            <button class="send" id="send" type="button" disabled></button>
+          </div>
+        </div>
+      </div>
+    </main>
+  `;
+  return {
+    threadEl: document.getElementById("thread")!,
+    composerEl: document.getElementById("composer")!,
+    inputEl: document.getElementById("input") as HTMLTextAreaElement,
+    sendBtn: document.getElementById("send") as HTMLButtonElement,
+    effortEl: document.getElementById("effort")!,
+    effortBtn: document.getElementById("effortBtn") as HTMLButtonElement,
+    effortMenu: document.getElementById("effortMenu")!,
+    modelTextEl: document.getElementById("modelText")!,
+    effortTextEl: document.getElementById("effortText")!,
+  };
+}
+
+async function flushMicrotasks(count = 6): Promise<void> {
+  for (let i = 0; i < count; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+const DEFAULT_MODELS: Record<HarnessKind, AiModel[]> = {
+  pi: [
+    { id: "anthropic/claude-sonnet-4", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    { id: "openai/gpt-4.1-mini", efforts: [], defaultEffort: null },
+  ],
+  opencode: [
+    { id: "opencode/big-pickle", efforts: ["low", "high"], defaultEffort: "low" },
+  ],
+  "claude-code": [
+    { id: "claude-sonnet-4-5", efforts: ["low", "medium", "high", "max"], defaultEffort: "high" },
+    { id: "claude-haiku-4-5", efforts: [], defaultEffort: null },
+  ],
+};
+
+interface HarnessSetupOptions {
+  lang?: Lang;
+  sessionId?: string | null;
+  repoHarness?: HarnessKind | null;
+  plainHttp?: boolean;
+  connected?: boolean;
+  capabilities?: HarnessKind[];
+  activeRuns?: ActiveRun[];
+  historyMessages?: HistMessage[];
+  modelsByHarness?: Partial<Record<HarnessKind, AiModel[]>>;
+  signinStatuses?: AiSigninStatusResponse["statuses"];
+  inactive?: boolean;
+  useNativeNotification?: boolean;
+  now?: () => number;
+}
+
+function setupChat(opts: HarnessSetupOptions = {}) {
+  const dom = mountChatDom();
+  const transport = createFakeTransport();
+
+  let lang: Lang = opts.lang ?? "ja";
+  let sessionId: string | null = opts.sessionId !== undefined ? opts.sessionId : "sess-1";
+  let repoHarness: HarnessKind | null = opts.repoHarness !== undefined ? opts.repoHarness : "pi";
+  let plainHttp = opts.plainHttp ?? false;
+  let connected = opts.connected ?? true;
+  let capabilities: HarnessKind[] = opts.capabilities ?? ["pi", "opencode", "claude-code"];
+  let activeRuns: ActiveRun[] = opts.activeRuns ?? [];
+  let historyMessages: HistMessage[] = opts.historyMessages ?? [];
+  let inactive = opts.inactive ?? false;
+
+  const modelsMap: Record<HarnessKind, AiModel[]> = {
+    ...DEFAULT_MODELS,
+    ...(opts.modelsByHarness ?? {}),
+  };
+  const signinStatuses: AiSigninStatusResponse["statuses"] = opts.signinStatuses ?? [
+    { harness: "pi", provider: "anthropic", signedIn: true },
+    { harness: "opencode", provider: null, signedIn: true },
+    { harness: "claude-code", provider: null, signedIn: true },
+  ];
+
+  const reloadHistory = vi.fn();
+  const onOpenSignin = vi.fn();
+  const onOpenFile = vi.fn();
+  const onFocusThread = vi.fn();
+  const notify = vi.fn();
+
+  transport.request.mockImplementation((type: string, data: unknown) => {
+    if (type === "ai.models") {
+      const h = (data as { harness: HarnessKind }).harness;
+      const res: AiModelsResponse = { models: modelsMap[h] ?? [] };
+      return Promise.resolve(res);
+    }
+    if (type === "ai.signin.status") {
+      const res: AiSigninStatusResponse = { statuses: signinStatuses };
+      return Promise.resolve(res);
+    }
+    if (type === "chat.send") {
+      const res: ChatSendResponse = { runId: "run-1", harnessContextFresh: false };
+      return Promise.resolve(res);
+    }
+    if (type === "chat.abort") {
+      return Promise.resolve({});
+    }
+    return Promise.resolve({});
+  });
+
+  const chatOptions: ChatUiOptions = {
+    transport,
+    ...dom,
+    getLang: () => lang,
+    getSessionId: () => sessionId,
+    getRepoHarness: () => repoHarness,
+    isPlainHttp: () => plainHttp,
+    isConnected: () => connected,
+    getCapabilities: () => capabilities,
+    getActiveRuns: () => activeRuns,
+    getHistoryMessages: () => historyMessages,
+    reloadHistory,
+    onOpenSignin,
+    onOpenFile,
+    onFocusThread,
+    ...(opts.useNativeNotification ? {} : { notify }),
+    now: opts.now,
+    isInactive: () => inactive,
+  };
+
+  const controller = mountChatUi(chatOptions);
+
+  return {
+    dom,
+    transport,
+    controller,
+    reloadHistory,
+    onOpenSignin,
+    onOpenFile,
+    onFocusThread,
+    notify,
+    setConnected(v: boolean) {
+      connected = v;
+    },
+    setPlainHttpFlag(v: boolean) {
+      plainHttp = v;
+      controller.setPlainHttp(v);
+    },
+    setLangFlag(v: Lang) {
+      lang = v;
+      controller.setLang(v);
+    },
+    setSessionFlag(id: string | null, h?: HarnessKind | null) {
+      sessionId = id;
+      if (h !== undefined) repoHarness = h;
+      controller.setSession(id, h);
+    },
+    setHistory(msgs: HistMessage[]) {
+      historyMessages = msgs;
+    },
+    setInactive(v: boolean) {
+      inactive = v;
+    },
+    setCapabilities(caps: HarnessKind[]) {
+      capabilities = caps;
+    },
+    setActiveRuns(runs: ActiveRun[]) {
+      activeRuns = runs;
+    },
+  };
+}
+
+describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
+  let activeController: ChatUiController | null = null;
+  const originalNotification = globalThis.Notification;
+  const originalClipboard = navigator.clipboard;
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    document.body.innerHTML = "";
+  });
+
+  afterEach(() => {
+    activeController?.destroy();
+    activeController = null;
+    vi.restoreAllMocks();
+    Object.defineProperty(globalThis, "Notification", {
+      configurable: true,
+      writable: true,
+      value: originalNotification,
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: originalClipboard,
+    });
+  });
+
+  describe("R1: 送信・停止・二重送信ガード・入力制御", () => {
+    it("chat.send を正しいペイロードで送り runId を保持し、実行中は二重送信できず停止ボタンで chat.abort を送る", async () => {
+      const ctx = setupChat();
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.dom.inputEl.value = "バグを直して";
+      const ok = ctx.controller.submit("バグを直して");
+      expect(ok).toBe(true);
+      await flushMicrotasks();
+
+      const sendCalls = ctx.transport.request.mock.calls.filter(([type]) => type === "chat.send");
+      expect(sendCalls).toHaveLength(1);
+      expect(sendCalls[0][1]).toEqual({
+        sessionId: "sess-1",
+        harness: "pi",
+        model: "anthropic/claude-sonnet-4",
+        effort: "medium",
+        text: "バグを直して",
+      });
+      expect(ctx.controller.getActiveRunId()).toBe("run-1");
+
+      // 二重送信ガード
+      expect(ctx.controller.submit("2通目")).toBe(false);
+      expect(
+        ctx.transport.request.mock.calls.filter(([type]) => type === "chat.send"),
+      ).toHaveLength(1);
+
+      // 送信ボタンが「停止」になり、押すと chat.abort を送る
+      expect(ctx.dom.sendBtn.disabled).toBe(false);
+      expect(ctx.dom.sendBtn.getAttribute("aria-label")).toBe(t("ja", "chat.abort"));
+      ctx.dom.sendBtn.click();
+      await flushMicrotasks();
+
+      const abortCalls = ctx.transport.request.mock.calls.filter(([type]) => type === "chat.abort");
+      expect(abortCalls).toHaveLength(1);
+      expect(abortCalls[0][1]).toEqual({ runId: "run-1" });
+    });
+
+    it("chat.send 応答前の停止でも runId 到着後に chat.abort を送り、chat.done(aborted) で待機状態に戻る", async () => {
+      const ctx = setupChat();
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      let resolveSend!: (value: ChatSendResponse) => void;
+      ctx.transport.request.mockImplementation((type: string, data: unknown) => {
+        if (type === "chat.send") {
+          return new Promise<ChatSendResponse>((res) => {
+            resolveSend = res;
+          });
+        }
+        if (type === "chat.abort") return Promise.resolve({});
+        if (type === "ai.models") {
+          const h = (data as { harness: HarnessKind }).harness;
+          return Promise.resolve({ models: DEFAULT_MODELS[h] });
+        }
+        return Promise.resolve({});
+      });
+
+      expect(ctx.controller.submit("すぐ止めたい")).toBe(true);
+      expect(ctx.controller.getActiveRunId()).toBeNull();
+
+      // 応答前に停止を押す
+      ctx.dom.sendBtn.click();
+      expect(
+        ctx.transport.request.mock.calls.filter(([type]) => type === "chat.abort"),
+      ).toHaveLength(0);
+
+      // chat.send が応答すると直ちに chat.abort を送る
+      resolveSend({ runId: "run-early-abort", harnessContextFresh: false });
+      await flushMicrotasks();
+
+      const abortCalls = ctx.transport.request.mock.calls.filter(([type]) => type === "chat.abort");
+      expect(abortCalls).toHaveLength(1);
+      expect(abortCalls[0][1]).toEqual({ runId: "run-early-abort" });
+      expect(ctx.controller.getActiveRunId()).toBe("run-early-abort");
+
+      // chat.done(aborted) で状態が戻る
+      const done: ChatDone = {
+        sessionId: "sess-1",
+        runId: "run-early-abort",
+        status: "aborted",
+        error: null,
+        usage: null,
+        truncated: false,
+      };
+      ctx.transport.emit(makeEnvelope("chat.done", done));
+
+      expect(ctx.controller.getActiveRunId()).toBeNull();
+      expect(ctx.dom.sendBtn.getAttribute("aria-label")).toBe(t("ja", "chat.send"));
+    });
+
+    it("! 始まり・空文字・IME 変換中・切断中は送信せず、下書きを残す", async () => {
+      const ctx = setupChat();
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      // ! 始まりは送らない
+      ctx.dom.inputEl.value = "!ls -la";
+      expect(ctx.controller.submit("!ls -la")).toBe(false);
+      expect(ctx.dom.inputEl.value).toBe("!ls -la");
+
+      // 空・空白のみは送らない
+      ctx.dom.inputEl.value = "   ";
+      expect(ctx.controller.submit("   ")).toBe(false);
+
+      // IME 変換中は送らない
+      ctx.dom.inputEl.value = "にほんご";
+      ctx.dom.inputEl.dispatchEvent(new Event("compositionstart"));
+      expect(ctx.controller.submit("にほんご")).toBe(false);
+      expect(ctx.dom.inputEl.value).toBe("にほんご");
+
+      // Enter keydown with isComposing も送らない
+      ctx.dom.inputEl.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }),
+      );
+      ctx.dom.inputEl.dispatchEvent(new Event("compositionend"));
+
+      // 切断中は送らず下書きを残す
+      ctx.setConnected(false);
+      ctx.dom.inputEl.value = "切断中の下書き";
+      expect(ctx.controller.submit("切断中の下書き")).toBe(false);
+      expect(ctx.dom.inputEl.value).toBe("切断中の下書き");
+
+      const sendCalls = ctx.transport.request.mock.calls.filter(([type]) => type === "chat.send");
+      expect(sendCalls).toHaveLength(0);
+    });
+  });
+
+  describe("R2: ストリーミング描画・1秒以内・Thinking・XSS防止・状態表示・ファイル遷移", () => {
+    it("chat.chunk 到着から 1 秒以内に反映し、text 追記・同一 toolId 上書き・file_edit 追記・file_edit クリックで onOpenFile を呼ぶ", async () => {
+      let currentMs = 100;
+      const ctx = setupChat({ now: () => currentMs });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.controller.submit("ファイル直して");
+      await flushMicrotasks();
+
+      // Thinking 表示が出ている
+      expect(ctx.dom.threadEl.querySelector(".thinking")).toBeTruthy();
+      expect(ctx.dom.threadEl.textContent).toContain(t("ja", "chat.thinking"));
+
+      // text 追記
+      const t0 = currentMs;
+      const c1: ChatChunk = {
+        sessionId: "sess-1",
+        runId: "run-1",
+        part: { kind: "text", text: "こんにちは" },
+      };
+      ctx.transport.emit(makeEnvelope("chat.chunk", c1));
+      currentMs += 15;
+      const c2: ChatChunk = {
+        sessionId: "sess-1",
+        runId: "run-1",
+        part: { kind: "text", text: "世界" },
+      };
+      ctx.transport.emit(makeEnvelope("chat.chunk", c2));
+      const elapsed = currentMs - t0;
+      expect(elapsed).toBeLessThan(1000);
+
+      const textParts = ctx.dom.threadEl.querySelectorAll(".hist-part-text");
+      expect(textParts).toHaveLength(1);
+      expect(textParts[0].textContent).toBe("こんにちは世界");
+
+      // tool は同じ toolId を state ごとに上書き
+      const tRunning: ChatChunk = {
+        sessionId: "sess-1",
+        runId: "run-1",
+        part: { kind: "tool", toolId: "tool-1", name: "bash", summary: "npm test", state: "running" },
+      };
+      ctx.transport.emit(makeEnvelope("chat.chunk", tRunning));
+      let toolEls = ctx.dom.threadEl.querySelectorAll<HTMLElement>('[data-tool-id="tool-1"]');
+      expect(toolEls).toHaveLength(1);
+      expect(toolEls[0].dataset.toolState).toBe("running");
+
+      const tDone: ChatChunk = {
+        sessionId: "sess-1",
+        runId: "run-1",
+        part: { kind: "tool", toolId: "tool-1", name: "bash", summary: "npm test (ok)", state: "done" },
+      };
+      ctx.transport.emit(makeEnvelope("chat.chunk", tDone));
+      toolEls = ctx.dom.threadEl.querySelectorAll<HTMLElement>('[data-tool-id="tool-1"]');
+      expect(toolEls).toHaveLength(1);
+      expect(toolEls[0].dataset.toolState).toBe("done");
+      expect(toolEls[0].textContent).toContain("npm test (ok)");
+
+      // file_edit は追記され、ファイル名クリックで onOpenFile(path) を呼ぶ
+      const fe1: ChatChunk = {
+        sessionId: "sess-1",
+        runId: "run-1",
+        part: { kind: "file_edit", path: "src/app.ts", added: 10, removed: 2 },
+      };
+      const fe2: ChatChunk = {
+        sessionId: "sess-1",
+        runId: "run-1",
+        part: { kind: "file_edit", path: "src/util.ts", added: 3, removed: 1 },
+      };
+      ctx.transport.emit(makeEnvelope("chat.chunk", fe1));
+      ctx.transport.emit(makeEnvelope("chat.chunk", fe2));
+
+      const fileBtns = ctx.dom.threadEl.querySelectorAll<HTMLButtonElement>("button.diff-file");
+      expect(fileBtns).toHaveLength(2);
+      fileBtns[0].click();
+      expect(ctx.onOpenFile).toHaveBeenCalledWith("src/app.ts");
+    });
+
+    it("<script> や <img onerror> を含む AI 出力・コマンド・パスが HTML 要素にならず文字列として描画される", async () => {
+      const ctx = setupChat();
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.controller.submit("xss test");
+      await flushMicrotasks();
+
+      const parts: Part[] = [
+        { kind: "text", text: '<script>window.__xss=1</script><img src=x onerror="window.__xss=2">' },
+        { kind: "tool", toolId: "t-xss", name: "<b>sh</b>", summary: "<img src=x onerror=alert(1)>", state: "done" },
+        { kind: "file_edit", path: "<script>evil.ts</script>", added: 1, removed: 0 },
+      ];
+      for (const part of parts) {
+        ctx.transport.emit(
+          makeEnvelope("chat.chunk", { sessionId: "sess-1", runId: "run-1", part } satisfies ChatChunk),
+        );
+      }
+
+      expect(ctx.dom.threadEl.querySelector("script")).toBeNull();
+      expect(ctx.dom.threadEl.querySelector("img")).toBeNull();
+      expect(ctx.dom.threadEl.textContent).toContain("<script>window.__xss=1</script>");
+      expect(ctx.dom.threadEl.textContent).toContain('<img src=x onerror="window.__xss=2">');
+      expect(ctx.dom.threadEl.textContent).toContain("<script>evil.ts</script>");
+    });
+
+    it("chat.done の completed / aborted / failed と chat.done.error を正しく表示する", async () => {
+      const ctx = setupChat();
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      // 1) aborted
+      ctx.controller.submit("run 1");
+      await flushMicrotasks();
+      ctx.transport.emit(
+        makeEnvelope("chat.done", {
+          sessionId: "sess-1",
+          runId: "run-1",
+          status: "aborted",
+          error: null,
+          usage: null,
+          truncated: false,
+        } satisfies ChatDone),
+      );
+      expect(ctx.dom.threadEl.querySelector(".thinking")).toBeNull();
+      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "chat.statusAborted"));
+
+      // 2) failed + error
+      ctx.transport.request.mockImplementation((type: string) => {
+        if (type === "chat.send") return Promise.resolve({ runId: "run-2", harnessContextFresh: false });
+        return Promise.resolve({});
+      });
+      ctx.controller.submit("run 2");
+      await flushMicrotasks();
+      const errBody: ErrorBody = {
+        code: "INTERNAL",
+        message: "raw host failure <script>x</script>",
+        details: null,
+      };
+      ctx.transport.emit(
+        makeEnvelope("chat.done", {
+          sessionId: "sess-1",
+          runId: "run-2",
+          status: "failed",
+          error: errBody,
+          usage: null,
+          truncated: false,
+        } satisfies ChatDone),
+      );
+      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "chat.statusFailed"));
+      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "error.internal"));
+      expect(ctx.dom.composerEl.querySelector("script")).toBeNull();
+
+      // 3) completed はエラー表示をクリアする
+      ctx.transport.request.mockImplementation((type: string) => {
+        if (type === "chat.send") return Promise.resolve({ runId: "run-3", harnessContextFresh: false });
+        return Promise.resolve({});
+      });
+      ctx.controller.submit("run 3");
+      await flushMicrotasks();
+      ctx.transport.emit(
+        makeEnvelope("chat.done", {
+          sessionId: "sess-1",
+          runId: "run-3",
+          status: "completed",
+          error: null,
+          usage: null,
+          truncated: false,
+        } satisfies ChatDone),
+      );
+      expect(ctx.dom.composerEl.textContent).not.toContain(t("ja", "chat.statusFailed"));
+      expect(ctx.dom.composerEl.textContent).not.toContain(t("ja", "chat.statusAborted"));
+    });
+  });
+
+  describe("R3: ハーネス・モデル・エフォートの 3 段メニューと永続化", () => {
+    it("ai.models から 3 段メニューを組み立て、efforts が空なら effort 段を隠して effort: null にし、Pi の provider/モデル名 を 4 段目に分けず表示する", async () => {
+      const ctx = setupChat({ repoHarness: "pi" });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      expect(ctx.controller.getSelection()).toEqual({
+        harness: "pi",
+        model: "anthropic/claude-sonnet-4",
+        effort: "medium",
+      });
+      expect(ctx.dom.modelTextEl.textContent).toBe("anthropic/claude-sonnet-4");
+      expect(ctx.dom.effortTextEl.textContent).toBe(t("ja", "chat.effortMedium"));
+
+      // メニューを開く
+      ctx.dom.effortBtn.click();
+      expect(ctx.dom.effortMenu.hidden).toBe(false);
+
+      // Pi のモデル id はそのまま 2 段目のモデル一覧にあり、プロバイダ段は増えない
+      const modelButtons = ctx.dom.effortMenu.querySelectorAll<HTMLButtonElement>("[data-model]");
+      expect(Array.from(modelButtons).map((b) => b.dataset.model)).toEqual([
+        "anthropic/claude-sonnet-4",
+        "openai/gpt-4.1-mini",
+      ]);
+      expect(ctx.dom.effortMenu.querySelector("[data-provider]")).toBeNull();
+
+      // efforts: [] のモデルを選ぶと effort 段が隠れ effort: null
+      const miniBtn = ctx.dom.effortMenu.querySelector<HTMLButtonElement>(
+        '[data-model="openai/gpt-4.1-mini"]',
+      )!;
+      miniBtn.click();
+
+      expect(ctx.controller.getSelection()).toEqual({
+        harness: "pi",
+        model: "openai/gpt-4.1-mini",
+        effort: null,
+      });
+      const effortSection = ctx.dom.effortMenu.querySelector<HTMLElement>('[data-section="effort"]');
+      expect(effortSection?.hidden).toBe(true);
+      expect(ctx.dom.effortTextEl.textContent).toBe("");
+    });
+
+    it("ハーネス切替で ai.models を再取得し、選択をスレッドごとに localStorage['remoru.chat'] へ保存・復元する", async () => {
+      const ctx = setupChat({ sessionId: "sess-1", repoHarness: "pi" });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.dom.effortBtn.click();
+      const claudeBtn = ctx.dom.effortMenu.querySelector<HTMLButtonElement>(
+        '[data-harness="claude-code"]',
+      )!;
+      claudeBtn.click();
+      await flushMicrotasks();
+
+      const modelReqs = ctx.transport.request.mock.calls.filter(([type]) => type === "ai.models");
+      expect(modelReqs.some(([, data]) => (data as { harness: string }).harness === "claude-code")).toBe(
+        true,
+      );
+      expect(ctx.controller.getSelection()).toEqual({
+        harness: "claude-code",
+        model: "claude-sonnet-4-5",
+        effort: "high",
+      });
+
+      // effort を max に変更
+      const maxBtn = ctx.dom.effortMenu.querySelector<HTMLButtonElement>('[data-effort="max"]')!;
+      maxBtn.click();
+      expect(ctx.controller.getSelection()).toEqual({
+        harness: "claude-code",
+        model: "claude-sonnet-4-5",
+        effort: "max",
+      });
+
+      // localStorage["remoru.chat"] に保存されている
+      const saved = JSON.parse(localStorage.getItem("remoru.chat") || "{}");
+      expect(saved["sess-1"]).toEqual({
+        harness: "claude-code",
+        model: "claude-sonnet-4-5",
+        effort: "max",
+      });
+
+      // 別スレッドに切り替えると初期値（opencode）になり、戻すと sess-1 の選択が復元される
+      ctx.setSessionFlag("sess-2", "opencode");
+      await flushMicrotasks();
+      expect(ctx.controller.getSelection()).toEqual({
+        harness: "opencode",
+        model: "opencode/big-pickle",
+        effort: "low",
+      });
+
+      ctx.setSessionFlag("sess-1", "pi");
+      await flushMicrotasks();
+      expect(ctx.controller.getSelection()).toEqual({
+        harness: "claude-code",
+        model: "claude-sonnet-4-5",
+        effort: "max",
+      });
+    });
+
+    it("壊れた remoru.chat JSON は無視して既定値に戻し、シェルモードでは #effort を隠す", async () => {
+      localStorage.setItem("remoru.chat", "{invalid-json");
+      const ctx = setupChat({ sessionId: "sess-1", repoHarness: "pi" });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      expect(ctx.controller.getSelection()).toEqual({
+        harness: "pi",
+        model: "anthropic/claude-sonnet-4",
+        effort: "medium",
+      });
+
+      // シェルモードで非表示
+      ctx.dom.effortBtn.click();
+      expect(ctx.dom.effortMenu.hidden).toBe(false);
+
+      ctx.dom.inputEl.value = "!git status";
+      ctx.dom.inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(ctx.dom.effortEl.hidden).toBe(true);
+      expect(ctx.dom.effortMenu.hidden).toBe(true);
+
+      // 通常入力に戻すと再表示
+      ctx.dom.inputEl.value = "こんにちは";
+      ctx.dom.inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(ctx.dom.effortEl.hidden).toBe(false);
+    });
+  });
+
+  describe("R4: サインイン状態の確認と初めて使うハーネスの警告", () => {
+    it("全件未サインインなら案内と SCR-007 導線を表示し送信できず、Pi で 1 件でも signedIn なら送れる", async () => {
+      const ctx = setupChat({
+        repoHarness: "pi",
+        signinStatuses: [
+          { harness: "pi", provider: "anthropic", signedIn: false },
+          { harness: "pi", provider: "openai", signedIn: false },
+          { harness: "claude-code", provider: null, signedIn: true },
+        ],
+      });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "chat.signinRequired"));
+      const openBtn = ctx.dom.composerEl.querySelector<HTMLButtonElement>(
+        '[data-action="open-signin"]',
+      )!;
+      expect(openBtn).toBeTruthy();
+      openBtn.click();
+      expect(ctx.onOpenSignin).toHaveBeenCalledTimes(1);
+
+      // 未サインインなので送れない
+      expect(ctx.controller.submit("hello")).toBe(false);
+
+      // Pi のプロバイダのうち 1 件が signedIn になると送れる
+      ctx.transport.emit(
+        makeEnvelope("ai.signin.status", {
+          statuses: [
+            { harness: "pi", provider: "anthropic", signedIn: false },
+            { harness: "pi", provider: "openai", signedIn: true },
+          ],
+        } satisfies AiSigninStatusResponse),
+      );
+      expect(ctx.dom.composerEl.querySelector('[data-action="open-signin"]')).toBeNull();
+      expect(ctx.controller.submit("hello")).toBe(true);
+    });
+
+    it("HARNESS_NOT_SIGNED_IN / HARNESS_UNAVAILABLE で案内を出し、自動切替・自動再送しない", async () => {
+      const ctx = setupChat({ repoHarness: "pi" });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.transport.request.mockImplementation((type: string) => {
+        if (type === "chat.send") {
+          return Promise.reject({
+            code: "HARNESS_NOT_SIGNED_IN",
+            message: "not signed in",
+            details: null,
+          } satisfies ErrorBody);
+        }
+        return Promise.resolve({});
+      });
+
+      ctx.controller.submit("試す");
+      await flushMicrotasks();
+
+      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "error.harnessNotSignedIn"));
+      expect(ctx.dom.composerEl.querySelector('[data-action="open-signin"]')).toBeTruthy();
+      // ハーネスは自動で切り替わらず、自動再送もしない
+      expect(ctx.controller.getSelection()?.harness).toBe("pi");
+      expect(
+        ctx.transport.request.mock.calls.filter(([type]) => type === "chat.send"),
+      ).toHaveLength(1);
+    });
+
+    it("履歴に無いハーネスは送る前に警告し、chat.send 応答の harnessContextFresh と食い違ったら応答を正として確定する", async () => {
+      const ctx = setupChat({
+        repoHarness: "pi",
+        historyMessages: [makeMessage(1, { harness: "claude-code" })],
+      });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      // 履歴には claude-code しか無いので、pi 選択時は送る前から警告が出る
+      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "chat.harnessFresh"));
+
+      // chat.send 応答が harnessContextFresh: false を返したら、応答を正として警告を消す
+      ctx.transport.request.mockImplementation((type: string, data: unknown) => {
+        if (type === "ai.models") {
+          const h = (data as { harness: HarnessKind }).harness;
+          return Promise.resolve({ models: DEFAULT_MODELS[h] ?? [] });
+        }
+        if (type === "chat.send") {
+          return Promise.resolve({ runId: "run-1", harnessContextFresh: false } satisfies ChatSendResponse);
+        }
+        return Promise.resolve({});
+      });
+      ctx.controller.submit("続き");
+      await flushMicrotasks();
+      expect(ctx.dom.composerEl.textContent).not.toContain(t("ja", "chat.harnessFresh"));
+
+      // 完了後、今度は履歴に pi がある状態で推定 false だが応答が true のケース
+      ctx.transport.emit(
+        makeEnvelope("chat.done", {
+          sessionId: "sess-1",
+          runId: "run-1",
+          status: "completed",
+          error: null,
+          usage: null,
+          truncated: false,
+        } satisfies ChatDone),
+      );
+      ctx.setHistory([makeMessage(1, { harness: "pi" })]);
+      ctx.setSessionFlag("sess-2", "pi");
+      await flushMicrotasks();
+
+      expect(ctx.dom.composerEl.textContent).not.toContain(t("ja", "chat.harnessFresh"));
+      ctx.transport.request.mockImplementation((type: string, data: unknown) => {
+        if (type === "ai.models") {
+          const h = (data as { harness: HarnessKind }).harness;
+          return Promise.resolve({ models: DEFAULT_MODELS[h] ?? [] });
+        }
+        if (type === "chat.send") {
+          return Promise.resolve({ runId: "run-2", harnessContextFresh: true } satisfies ChatSendResponse);
+        }
+        return Promise.resolve({});
+      });
+      expect(ctx.controller.submit("新しいコンテキスト")).toBe(true);
+      await flushMicrotasks();
+      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "chat.harnessFresh"));
+    });
+  });
+
+  describe("R5: ブラウザ通知（非アクティブ時・重複なし・再同期除外・HTTPS限定）", () => {
+    it("非アクティブ時のみ completed / failed を runId ごとに 1 回通知し、クリックで onFocusThread を呼ぶ", async () => {
+      const ctx = setupChat({ inactive: false });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      // アクティブ時は通知しない
+      ctx.controller.submit("active run");
+      await flushMicrotasks();
+      ctx.transport.emit(
+        makeEnvelope("chat.done", {
+          sessionId: "sess-1",
+          runId: "run-1",
+          status: "completed",
+          error: null,
+          usage: null,
+          truncated: false,
+        } satisfies ChatDone),
+      );
+      expect(ctx.notify).not.toHaveBeenCalled();
+
+      // 非アクティブ時に completed → 1 回だけ通知
+      ctx.setInactive(true);
+      ctx.transport.request.mockImplementation((type: string) => {
+        if (type === "chat.send") return Promise.resolve({ runId: "run-2", harnessContextFresh: false });
+        return Promise.resolve({});
+      });
+      ctx.controller.submit("bg run");
+      await flushMicrotasks();
+
+      const done2: ChatDone = {
+        sessionId: "sess-1",
+        runId: "run-2",
+        status: "completed",
+        error: null,
+        usage: null,
+        truncated: false,
+      };
+      ctx.transport.emit(makeEnvelope("chat.done", done2));
+      ctx.transport.emit(makeEnvelope("chat.done", done2)); // 同一 runId の重複
+
+      expect(ctx.notify).toHaveBeenCalledTimes(1);
+      const [title, body, onClick] = ctx.notify.mock.calls[0] as [string, string, () => void];
+      expect(title).toBe(t("ja", "chat.notificationTitle"));
+      expect(body).toContain("sess-1");
+      onClick();
+      expect(ctx.onFocusThread).toHaveBeenCalledTimes(1);
+
+      // failed も通知する
+      ctx.transport.request.mockImplementation((type: string) => {
+        if (type === "chat.send") return Promise.resolve({ runId: "run-3", harnessContextFresh: false });
+        return Promise.resolve({});
+      });
+      ctx.controller.submit("fail run");
+      await flushMicrotasks();
+      ctx.transport.emit(
+        makeEnvelope("chat.done", {
+          sessionId: "sess-1",
+          runId: "run-3",
+          status: "failed",
+          error: { code: "INTERNAL", message: "err", details: null },
+          usage: null,
+          truncated: false,
+        } satisfies ChatDone),
+      );
+      expect(ctx.notify).toHaveBeenCalledTimes(2);
+    });
+
+    it("aborted・conn.resync 再送の chat.done・shell.exit・cloneProgress・平文 HTTP では通知しない", async () => {
+      const ctx = setupChat({ inactive: true });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      // aborted は通知しない
+      ctx.controller.submit("abort me");
+      await flushMicrotasks();
+      ctx.transport.emit(
+        makeEnvelope("chat.done", {
+          sessionId: "sess-1",
+          runId: "run-1",
+          status: "aborted",
+          error: null,
+          usage: null,
+          truncated: false,
+        } satisfies ChatDone),
+      );
+      expect(ctx.notify).not.toHaveBeenCalled();
+
+      // このページで開始していない runId（conn.resync の再送）は通知しない
+      ctx.transport.emit(
+        makeEnvelope("chat.done", {
+          sessionId: "sess-1",
+          runId: "run-resync-old",
+          status: "completed",
+          error: null,
+          usage: null,
+          truncated: false,
+        } satisfies ChatDone),
+      );
+      expect(ctx.notify).not.toHaveBeenCalled();
+
+      // 再接続後、conn.welcome.activeRuns に含まれない runId の再送 chat.done も通知しない
+      ctx.transport.request.mockImplementation((type: string) => {
+        if (type === "chat.send") return Promise.resolve({ runId: "run-lost", harnessContextFresh: false });
+        if (type === "ai.models") return Promise.resolve({ models: DEFAULT_MODELS.pi });
+        if (type === "ai.signin.status") {
+          return Promise.resolve({ statuses: [{ harness: "pi", provider: "anthropic", signedIn: true }] });
+        }
+        return Promise.resolve({});
+      });
+      ctx.controller.submit("disconnect during run");
+      await flushMicrotasks();
+      const welcome: ConnWelcome = {
+        hostVersion: "0.1.0",
+        currentSeq: 20,
+        capabilities: ["pi"],
+        activeRuns: [],
+      };
+      ctx.transport.emit(makeEnvelope("conn.welcome", welcome));
+      ctx.transport.emit(
+        makeEnvelope("chat.done", {
+          sessionId: "sess-1",
+          runId: "run-lost",
+          status: "completed",
+          error: null,
+          usage: null,
+          truncated: false,
+        } satisfies ChatDone),
+      );
+      expect(ctx.notify).not.toHaveBeenCalled();
+
+      // shell.exit / repo.cloneProgress は通知しない
+      ctx.transport.emit(
+        makeEnvelope("shell.exit", {
+          sessionId: "sess-1",
+          runId: "sh-1",
+          status: "exited",
+          exitCode: 0,
+          truncated: false,
+        }),
+      );
+      ctx.transport.emit(
+        makeEnvelope("repo.cloneProgress", {
+          repoId: "r-1",
+          phase: "done",
+          receivedBytes: 100,
+          message: null,
+        }),
+      );
+      expect(ctx.notify).not.toHaveBeenCalled();
+
+      // 平文 HTTP では通知しない
+      ctx.setPlainHttpFlag(true);
+      ctx.transport.request.mockImplementation((type: string) => {
+        if (type === "chat.send") return Promise.resolve({ runId: "run-http", harnessContextFresh: false });
+        return Promise.resolve({});
+      });
+      ctx.controller.submit("plain http");
+      await flushMicrotasks();
+      ctx.transport.emit(
+        makeEnvelope("chat.done", {
+          sessionId: "sess-1",
+          runId: "run-http",
+          status: "completed",
+          error: null,
+          usage: null,
+          truncated: false,
+        } satisfies ChatDone),
+      );
+      expect(ctx.notify).not.toHaveBeenCalled();
+    });
+
+    it("Notification API を直接使うとき、HTTPS で初回に許可を求め、許可済みなら通知を作成する", async () => {
+      const created: Array<{ title: string; options?: NotificationOptions; onclick: (() => void) | null }> = [];
+      const requestPermission = vi.fn().mockImplementation(async () => {
+        FakeNotification.permission = "granted";
+        return "granted" as NotificationPermission;
+      });
+      class FakeNotification {
+        static permission: NotificationPermission = "default";
+        static requestPermission = requestPermission;
+        onclick: (() => void) | null = null;
+        close = vi.fn();
+        constructor(title: string, options?: NotificationOptions) {
+          const rec = { title, options, onclick: null as (() => void) | null };
+          created.push(rec);
+          Object.defineProperty(this, "onclick", {
+            get: () => rec.onclick,
+            set: (fn) => {
+              rec.onclick = fn;
+            },
+          });
+        }
+      }
+      Object.defineProperty(globalThis, "Notification", {
+        configurable: true,
+        writable: true,
+        value: FakeNotification,
+      });
+
+      const ctx = setupChat({ inactive: true, useNativeNotification: true, plainHttp: false });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.controller.submit("hello native notify");
+      await flushMicrotasks();
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+
+      ctx.transport.emit(
+        makeEnvelope("chat.done", {
+          sessionId: "sess-1",
+          runId: "run-1",
+          status: "completed",
+          error: null,
+          usage: null,
+          truncated: false,
+        } satisfies ChatDone),
+      );
+      await flushMicrotasks();
+
+      expect(created).toHaveLength(1);
+      expect(created[0].title).toBe(t("ja", "chat.notificationTitle"));
+      created[0].onclick?.();
+      expect(ctx.onFocusThread).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("R6: activeRuns 復元・truncated・ライブカードと履歴の重複回避", () => {
+    it("conn.welcome.activeRuns の chat を実行中として復元し、chat.done 後にライブカードを削除してから reloadHistory を呼ぶ", async () => {
+      const ctx = setupChat();
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      const welcome: ConnWelcome = {
+        hostVersion: "0.1.0",
+        currentSeq: 10,
+        capabilities: ["pi", "claude-code"],
+        activeRuns: [{ runId: "run-restored", sessionId: "sess-1", kind: "chat" }],
+      };
+      ctx.transport.emit(makeEnvelope("conn.welcome", welcome));
+      await flushMicrotasks();
+
+      expect(ctx.controller.getActiveRunId()).toBe("run-restored");
+      expect(ctx.dom.sendBtn.getAttribute("aria-label")).toBe(t("ja", "chat.abort"));
+      const liveCard = ctx.dom.threadEl.querySelector<HTMLElement>(
+        'div.msg-ai[data-chat-live="1"][data-run-id="run-restored"]',
+      );
+      expect(liveCard).toBeTruthy();
+
+      // reloadHistory 呼び出し時点で既にライブカードが DOM から消えていることを検証
+      let liveCountDuringReload = -1;
+      ctx.reloadHistory.mockImplementation(() => {
+        liveCountDuringReload = ctx.dom.threadEl.querySelectorAll('[data-chat-live="1"]').length;
+      });
+
+      ctx.transport.emit(
+        makeEnvelope("chat.done", {
+          sessionId: "sess-1",
+          runId: "run-restored",
+          status: "completed",
+          error: null,
+          usage: null,
+          truncated: true,
+        } satisfies ChatDone),
+      );
+
+      expect(ctx.reloadHistory).toHaveBeenCalledTimes(1);
+      expect(liveCountDuringReload).toBe(0);
+      expect(ctx.dom.threadEl.querySelectorAll('[data-chat-live="1"]')).toHaveLength(0);
+      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "chat.truncated"));
+    });
+  });
+
+  describe("R7: 自分の発言のコピーボタンと平文 HTTP ガード", () => {
+    it("自分の発言に data-action='copy' ボタンが付き、クリックで clipboard.writeText を呼んで「コピーしました」を出す", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText },
+      });
+
+      const ctx = setupChat({ plainHttp: false });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      const inner = document.createElement("div");
+      inner.className = "thread-inner";
+      const wrap = document.createElement("div");
+      wrap.className = "msg-user-wrap";
+      const bubble = document.createElement("div");
+      bubble.className = "msg-user";
+      bubble.textContent = "コピーしたい発言";
+      wrap.appendChild(bubble);
+      inner.appendChild(wrap);
+      ctx.dom.threadEl.appendChild(inner);
+      await flushMicrotasks();
+
+      const copyBtn = wrap.querySelector<HTMLButtonElement>('button[data-action="copy"]')!;
+      expect(copyBtn).toBeTruthy();
+      expect(copyBtn.disabled).toBe(false);
+
+      copyBtn.click();
+      await flushMicrotasks();
+
+      expect(writeText).toHaveBeenCalledWith("コピーしたい発言");
+      expect(wrap.textContent).toContain(t("ja", "chat.copied"));
+    });
+
+    it("平文 HTTP では data-action='copy' ボタンが無効になり conn.httpWarning が title に付く", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText },
+      });
+
+      const ctx = setupChat({ plainHttp: true });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      const inner = document.createElement("div");
+      inner.className = "thread-inner";
+      const wrap = document.createElement("div");
+      wrap.className = "msg-user-wrap";
+      const bubble = document.createElement("div");
+      bubble.className = "msg-user";
+      bubble.textContent = "平文HTTPの発言";
+      wrap.appendChild(bubble);
+      inner.appendChild(wrap);
+      ctx.dom.threadEl.appendChild(inner);
+      await flushMicrotasks();
+
+      const copyBtn = wrap.querySelector<HTMLButtonElement>('button[data-action="copy"]')!;
+      expect(copyBtn).toBeTruthy();
+      expect(copyBtn.disabled).toBe(true);
+      expect(copyBtn.title).toBe(t("ja", "conn.httpWarning"));
+
+      copyBtn.click();
+      await flushMicrotasks();
+      expect(writeText).not.toHaveBeenCalled();
+    });
+  });
+});

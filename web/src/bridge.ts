@@ -1,3 +1,4 @@
+import type { ChatUiController } from "./chat-ui";
 import {
   clearSavedToken,
   type HistoryReloadReason,
@@ -11,6 +12,7 @@ import type {
   ErrorBody,
   ErrorCode,
   ErrorDetails,
+  HarnessKind,
   HistLoad,
   HistLoadResponse,
   HistMessage,
@@ -81,6 +83,7 @@ export interface BindUiBridgeOptions {
   store?: ConnStore;
   historyView?: HistoryViewController | null;
   shellUi?: ShellUiController | null;
+  chatUi?: ChatUiController | null;
   threadEl?: HTMLElement | null;
   manageThread?: boolean;
   hostLabel?: string;
@@ -93,6 +96,7 @@ export interface UiBridgeController {
   handleSelectSession(sessionId: string | null, repoId: string, branch: string): void;
   handleForgetToken(): void;
   setShellUi(shellUi: ShellUiController | null): void;
+  setChatUi(chatUi: ChatUiController | null): void;
   setHistoryView(historyView: HistoryViewController | null): void;
   dispose(): void;
 }
@@ -689,21 +693,46 @@ export function bindUiBridge(options: BindUiBridgeOptions): UiBridgeController {
 
   let historyView: HistoryViewController | null = options.historyView ?? null;
   let shellUi: ShellUiController | null = options.shellUi ?? null;
+  let chatUi: ChatUiController | null = options.chatUi ?? null;
   let activeSessionId: string | null = null;
   let threadMessages: HistMessage[] = [];
   let lastConnected: boolean | null = null;
   let externalReloadHandledInTurn = false;
   let disposed = false;
   const repoNames = new Map<string, string>();
+  const repoHarnesses = new Map<string, HarnessKind>();
 
   const reconciler = createShellHistoryReconciler({
     threadEl,
     getShellUi: () => shellUi,
   });
 
+  function reconcileMessages(
+    messages: ReadonlyArray<HistMessage>,
+    sessionId: string | null,
+  ): HistMessage[] {
+    const shellReconciled = reconciler.reconcileForRender(messages, sessionId);
+    if (!chatUi || !sessionId || sessionId !== activeSessionId) {
+      return shellReconciled;
+    }
+    const activeChatRunId = chatUi.getActiveRunId();
+    if (!activeChatRunId) {
+      return shellReconciled;
+    }
+    // 実行中のライブチャットカードがある間、履歴の running assistant との重複を避ける
+    if (threadEl && shellReconciled.some((m) => m.kind === "chat" && m.role === "user")) {
+      for (const el of Array.from(threadEl.querySelectorAll<HTMLElement>('[data-chat-live-user="1"]'))) {
+        el.remove();
+      }
+    }
+    return shellReconciled.filter(
+      (m) => !(m.kind === "chat" && m.role === "assistant" && m.status === "running"),
+    );
+  }
+
   function attachHistoryView(view: HistoryViewController | null): void {
     view?.setPrepareRender?.((messages, ctx) =>
-      reconciler.reconcileForRender(messages, ctx.sessionId),
+      reconcileMessages(messages, ctx.sessionId),
     );
   }
 
@@ -711,8 +740,10 @@ export function bindUiBridge(options: BindUiBridgeOptions): UiBridgeController {
 
   function rememberRepos(repos: ReadonlyArray<RepoInfo>): void {
     repoNames.clear();
+    repoHarnesses.clear();
     for (const repo of repos) {
       repoNames.set(repo.repoId, repo.name);
+      repoHarnesses.set(repo.repoId, repo.harness);
     }
   }
 
@@ -728,7 +759,7 @@ export function bindUiBridge(options: BindUiBridgeOptions): UiBridgeController {
   }
 
   function renderHistoryToUi(nextMessages: HistMessage[]): void {
-    const filtered = reconciler.reconcileForRender(nextMessages, activeSessionId);
+    const filtered = reconcileMessages(nextMessages, activeSessionId);
     ui.renderThreadMessages(filtered);
   }
 
@@ -842,6 +873,11 @@ export function bindUiBridge(options: BindUiBridgeOptions): UiBridgeController {
       const cwd = sessionId ? resolveWorktreeCwd(repoId, branch) : "";
       shellUi.setSession(sessionId, cwd);
     }
+
+    if (chatUi) {
+      const repoHarness = repoHarnesses.get(repoId) ?? ui.getActiveRepoHarness?.() ?? null;
+      chatUi.setSession(sessionId, repoHarness);
+    }
   }
 
   function handleForgetToken(): void {
@@ -863,6 +899,9 @@ export function bindUiBridge(options: BindUiBridgeOptions): UiBridgeController {
     handleForgetToken,
     setShellUi(next) {
       shellUi = next;
+    },
+    setChatUi(next) {
+      chatUi = next;
     },
     setHistoryView(next) {
       if (historyView && historyView !== next) {
