@@ -15,6 +15,7 @@ import type {
   FileReadResponse,
 } from "./protocol.gen";
 import {
+  AI_SIGNIN_REQUEST_TIMEOUT_MS,
   bindUiBridge,
   createUiClient,
   type UiBridgeController,
@@ -114,8 +115,13 @@ export const aiSignin: AiSigninController | null = aiSigninRoot
       client: {
         getStatus: () => uiClient.request<AiSigninStatusResponse>("ai.signin.status", {}),
         beginSignin: (req) =>
-          uiClient.request<AiSigninBeginResponse | AiSigninStatusResponse>("ai.signin.begin", req),
-        submitToken: (req) => uiClient.request<AiSigninStatusResponse>("ai.signin.token", req),
+          uiClient.request<AiSigninBeginResponse | AiSigninStatusResponse>("ai.signin.begin", req, {
+            timeoutMs: AI_SIGNIN_REQUEST_TIMEOUT_MS,
+          }),
+        submitToken: (req) =>
+          uiClient.request<AiSigninStatusResponse>("ai.signin.token", req, {
+            timeoutMs: AI_SIGNIN_REQUEST_TIMEOUT_MS,
+          }),
       },
     })
   : null;

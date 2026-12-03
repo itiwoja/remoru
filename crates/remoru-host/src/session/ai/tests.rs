@@ -369,6 +369,7 @@ impl Harness for FakeAiHarness {
                 expires_in: 600,
             },
             completion: done_rx,
+            code_input: None,
         }))
     }
 
@@ -1860,6 +1861,7 @@ async fn signin_begin_generation_inversion_discards_older_and_keeps_newer() {
                         expires_in: 600,
                     },
                     completion: done_rx,
+                    code_input: None,
                 }))
             } else {
                 // 後続要求 B: 即座に返る
@@ -1885,6 +1887,7 @@ async fn signin_begin_generation_inversion_discards_older_and_keeps_newer() {
                         expires_in: 600,
                     },
                     completion: done_rx,
+                    code_input: None,
                 }))
             }
         }
@@ -2361,4 +2364,790 @@ async fn cancel_and_wait_returns_false_when_stop_is_not_confirmed() {
             .await,
         "停止完了を確認できないときは false を返す"
     );
+}
+
+// =========================================================================
+// Issue #48: Pi の PTY サインイン（TTY 必須・code#state・中断・タイムアウト・出力上限）
+// =========================================================================
+
+/// 偽の PTY 必須 Pi CLI を使い、URL / デバイスコード取得、`anthropic` の `code#state`
+/// 貼り付け完了・失敗・待機なし拒否・API キーフォールバックを一通り検証する。
+#[tokio::test]
+async fn pi_pty_signin_url_and_code_state_flow() {
+    let dir = TempDir::new().unwrap();
+    let auth_path = dir.path().join("pi-agent").join("auth.json");
+    let flag_path = dir.path().join("device-done");
+    let pid_file = dir.path().join("pty-anthropic.pid");
+    let expected_code = format!("authcode-{}#state-ok", std::process::id());
+    let error_canary = format!("pty-secret-canary-{}", std::process::id());
+
+    let script = format!(
+        r#"#!/bin/sh
+AUTH_PATH="{auth}"
+FLAG_PATH="{flag}"
+PID_FILE="{pid}"
+EXPECTED_CODE="{expected_code}"
+ERROR_CANARY="{canary}"
+if [ "$1" = "--mode" ] && [ "$2" = "rpc" ]; then
+  while IFS= read -r line; do
+    if printf '%s' "$line" | grep -q 'get_available_models'; then
+      python3 - "$AUTH_PATH" <<'PY'
+import json, os, sys
+p = sys.argv[1]
+models = []
+if os.path.exists(p):
+    with open(p) as f:
+        data = json.load(f)
+    for prov in sorted(data.keys()):
+        models.append({{"id": "demo-model", "provider": prov, "type": "chat", "reasoning": True}})
+print(json.dumps({{"type": "response", "id": "remoru-models", "command": "get_available_models", "success": True, "data": {{"models": models}}}}), flush=True)
+PY
+    fi
+  done
+  exit 0
+fi
+if [ "$1" = "auth" ] && [ "$2" = "login" ]; then
+  if [ ! -t 0 ] || [ ! -t 1 ]; then
+    echo '"pi auth login <provider> [--api-key] [--no-browser]" requires an interactive terminal' >&2
+    exit 1
+  fi
+  PROVIDER="$3"
+  if [ "$PROVIDER" = "openai-codex" ]; then
+    echo "Select OpenAI Codex login method: Device code login (headless)"
+    echo "Open https://auth.example.test/pi-pty-device and enter code: PTY9-CODE"
+    echo "Waiting for authentication..."
+    i=0
+    while [ ! -f "$FLAG_PATH" ] && [ "$i" -lt 100 ]; do
+      sleep 0.05
+      i=$((i + 1))
+    done
+    mkdir -p "$(dirname "$AUTH_PATH")"
+    python3 - "$AUTH_PATH" "$PROVIDER" <<'PY'
+import json, os, sys
+p, prov = sys.argv[1], sys.argv[2]
+data = {{}}
+if os.path.exists(p):
+    with open(p) as f:
+        data = json.load(f)
+data[prov] = {{"type": "oauth", "access": "a", "refresh": "r", "expires": 9999999999999}}
+with open(p, "w") as f:
+    json.dump(data, f)
+PY
+    exit 0
+  fi
+  if [ "$PROVIDER" = "anthropic" ]; then
+    echo $$ > "$PID_FILE"
+    echo "Select Anthropic login method: Copy code login (headless)"
+    echo "Open this URL to sign in:"
+    echo "  https://claude.ai/oauth/authorize?code=true&client_id=test&state=state-ok"
+    printf "Paste the code Anthropic shows after you sign in: (code#state): "
+    IFS= read -r pasted || exit 1
+    pasted=$(printf '%s' "$pasted" | tr -d '\r')
+    if [ "$pasted" != "$EXPECTED_CODE" ]; then
+      echo "Failed to log in to Anthropic: OAuth state mismatch ($ERROR_CANARY / $pasted)" >&2
+      exit 1
+    fi
+    mkdir -p "$(dirname "$AUTH_PATH")"
+    python3 - "$AUTH_PATH" "$PROVIDER" <<'PY'
+import json, os, sys
+p, prov = sys.argv[1], sys.argv[2]
+data = {{}}
+if os.path.exists(p):
+    with open(p) as f:
+        data = json.load(f)
+data[prov] = {{"type": "oauth", "access": "oauth-access", "refresh": "oauth-refresh", "expires": 9999999999999}}
+with open(p, "w") as f:
+    json.dump(data, f)
+PY
+    echo "Logged in to Anthropic."
+    exit 0
+  fi
+fi
+exit 1
+"#,
+        auth = auth_path.display(),
+        flag = flag_path.display(),
+        pid = pid_file.display(),
+        expected_code = expected_code,
+        canary = error_canary,
+    );
+    let fake_pi = write_executable_script(dir.path(), "fake-pty-pi", &script);
+    let harness = Arc::new(
+        PiHarness::with_command(&fake_pi)
+            .with_auth_path(&auth_path)
+            .with_rpc_timeout(Duration::from_secs(5)),
+    );
+    let mut server = AiTestServer::start(vec![harness as Arc<dyn Harness>]).await;
+
+    // 1. TTY 必須のデバイスコードログインが PTY 経由で通る
+    let codex_begin = server
+        .request(
+            "ai.signin.begin",
+            serde_json::to_value(AiSigninBegin {
+                harness: HarnessKind::Pi,
+                provider: Some("openai-codex".to_string()),
+            })
+            .unwrap(),
+        )
+        .await;
+    assert!(
+        codex_begin.error.is_none(),
+        "PTY 経由で認証 URL を返せるべき: {:?}",
+        codex_begin.error
+    );
+    let codex_resp: AiSigninBeginResponse = serde_json::from_value(codex_begin.data).unwrap();
+    assert_eq!(
+        codex_resp.auth_url,
+        "https://auth.example.test/pi-pty-device"
+    );
+    assert_eq!(codex_resp.user_code.as_deref(), Some("PTY9-CODE"));
+
+    fs::write(&flag_path, "done").unwrap();
+    let _codex_event = server
+        .recv_matching(Duration::from_secs(5), |e| {
+            e.kind == "ai.signin.status"
+                && e.seq.is_some()
+                && serde_json::from_value::<AiSigninStatusResponse>(e.data.clone())
+                    .map(|st| {
+                        st.statuses
+                            .iter()
+                            .any(|s| s.provider.as_deref() == Some("openai-codex") && s.signed_in)
+                    })
+                    .unwrap_or(false)
+        })
+        .await;
+
+    // 2. 待機中サインインが無い状態で code#state を送ると INVALID_PARAM（auth.json へ誤保存しない）
+    let orphan_reply = server
+        .request(
+            "ai.signin.token",
+            serde_json::to_value(AiSigninToken {
+                harness: HarnessKind::Pi,
+                provider: Some("anthropic".to_string()),
+                token: "orphan-code#orphan-state".to_string(),
+            })
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(
+        orphan_reply.error.as_ref().map(|e| e.code),
+        Some(ErrorCode::InvalidParam)
+    );
+    let saved_after_orphan: Value =
+        serde_json::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
+    assert!(
+        saved_after_orphan.get("anthropic").is_none(),
+        "待機なし code#state で auth.json に保存されてはいけません"
+    );
+
+    // 3. anthropic の begin → 不正な code#state を送ると失敗し、機密・コード文字列は漏らさない
+    let anth_begin_bad = server
+        .request(
+            "ai.signin.begin",
+            serde_json::to_value(AiSigninBegin {
+                harness: HarnessKind::Pi,
+                provider: Some("anthropic".to_string()),
+            })
+            .unwrap(),
+        )
+        .await;
+    assert!(anth_begin_bad.error.is_none());
+    let anth_resp_bad: AiSigninBeginResponse = serde_json::from_value(anth_begin_bad.data).unwrap();
+    assert_eq!(
+        anth_resp_bad.auth_url,
+        "https://claude.ai/oauth/authorize?code=true&client_id=test&state=state-ok"
+    );
+    assert_eq!(anth_resp_bad.user_code, None);
+
+    let wrong_code = "wrong-code#bad-state";
+    let bad_token_reply = server
+        .request(
+            "ai.signin.token",
+            serde_json::to_value(AiSigninToken {
+                harness: HarnessKind::Pi,
+                provider: Some("anthropic".to_string()),
+                token: wrong_code.to_string(),
+            })
+            .unwrap(),
+        )
+        .await;
+    let bad_err = bad_token_reply
+        .error
+        .as_ref()
+        .expect("不正な code#state はエラー応答になるべき");
+    assert_eq!(bad_err.code, ErrorCode::HarnessUnavailable);
+    assert!(!bad_err.message.contains(&error_canary));
+    assert!(!bad_err.message.contains(wrong_code));
+    let saved_after_bad: Value =
+        serde_json::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
+    assert!(
+        saved_after_bad.get("anthropic").is_none(),
+        "失敗した code#state が api_key として保存されてはいけません"
+    );
+
+    // 4. anthropic の begin → 正しい code#state を ai.signin.token で渡して OAuth 完了
+    let anth_begin_ok = server
+        .request(
+            "ai.signin.begin",
+            serde_json::to_value(AiSigninBegin {
+                harness: HarnessKind::Pi,
+                provider: Some("anthropic".to_string()),
+            })
+            .unwrap(),
+        )
+        .await;
+    assert!(anth_begin_ok.error.is_none());
+
+    let ok_token_reply = server
+        .request(
+            "ai.signin.token",
+            serde_json::to_value(AiSigninToken {
+                harness: HarnessKind::Pi,
+                provider: Some("anthropic".to_string()),
+                token: expected_code.clone(),
+            })
+            .unwrap(),
+        )
+        .await;
+    assert!(
+        ok_token_reply.error.is_none(),
+        "正しい code#state で完了すべき: {:?}",
+        ok_token_reply.error
+    );
+    let ok_status: AiSigninStatusResponse = serde_json::from_value(ok_token_reply.data).unwrap();
+    assert!(
+        ok_status
+            .statuses
+            .iter()
+            .any(|s| s.provider.as_deref() == Some("anthropic") && s.signed_in)
+    );
+    let saved_after_ok: Value =
+        serde_json::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
+    assert_eq!(
+        saved_after_ok["anthropic"]["type"], "oauth",
+        "code#state 完了後は Pi が保存した oauth 資格情報になっているべき"
+    );
+
+    // 5. 別の未認証プロバイダ（openrouter）でも、通常 API キーなら進行中 PTY を止めて api_key 保存する
+    // テスト用に auth.json から anthropic を消して再度 begin → API キー送信を確認
+    let mut cleaned: serde_json::Map<String, Value> =
+        serde_json::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
+    cleaned.remove("anthropic");
+    fs::write(&auth_path, serde_json::to_string(&cleaned).unwrap()).unwrap();
+
+    let anth_begin_key = server
+        .request(
+            "ai.signin.begin",
+            serde_json::to_value(AiSigninBegin {
+                harness: HarnessKind::Pi,
+                provider: Some("anthropic".to_string()),
+            })
+            .unwrap(),
+        )
+        .await;
+    assert!(anth_begin_key.error.is_none());
+
+    let api_key_reply = server
+        .request(
+            "ai.signin.token",
+            serde_json::to_value(AiSigninToken {
+                harness: HarnessKind::Pi,
+                provider: Some("anthropic".to_string()),
+                token: format!("sk-ant-fallback-{}", std::process::id()),
+            })
+            .unwrap(),
+        )
+        .await;
+    assert!(api_key_reply.error.is_none());
+    let raw_pid: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        !crate::harness::process::is_group_alive(nix::unistd::Pid::from_raw(raw_pid)),
+        "API キー登録時に待機中の PTY プロセスグループは停止しているべき"
+    );
+    let saved_after_key: Value =
+        serde_json::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
+    assert_eq!(saved_after_key["anthropic"]["type"], "api_key");
+}
+
+/// 偽の PTY 必須 Pi CLI で中断（プロセスグループ停止）・タイムアウト・出力上限超過を検証する。
+#[tokio::test]
+async fn pi_pty_signin_abort_timeout_and_output_limit() {
+    let dir = TempDir::new().unwrap();
+    let auth_path = dir.path().join("pi-agent").join("auth.json");
+    let pid_file = dir.path().join("pty-child.pid");
+    let bg_pid_file = dir.path().join("pty-grandchild.pid");
+    let secret_url = "https://secret.example.test/should-not-leak-in-error";
+
+    let script = format!(
+        r#"#!/bin/sh
+AUTH_PATH="{auth}"
+PID_FILE="{pid}"
+BG_PID_FILE="{bg_pid}"
+SECRET_URL="{secret_url}"
+if [ "$1" = "--mode" ] && [ "$2" = "rpc" ]; then
+  while IFS= read -r line; do
+    if printf '%s' "$line" | grep -q 'get_available_models'; then
+      printf '%s\n' '{{"type":"response","id":"remoru-models","command":"get_available_models","success":true,"data":{{"models":[]}}}}'
+    fi
+  done
+  exit 0
+fi
+if [ "$1" = "auth" ] && [ "$2" = "login" ]; then
+  if [ ! -t 0 ] || [ ! -t 1 ]; then
+    echo 'requires an interactive terminal' >&2
+    exit 1
+  fi
+  PROVIDER="$3"
+  echo $$ > "$PID_FILE"
+  if [ "$PROVIDER" = "abort-prov" ]; then
+    sh -c 'trap "" TERM; echo $$ > "$1"; sleep 60' sh "$BG_PID_FILE" </dev/null >/dev/null 2>&1 &
+    while [ ! -f "$BG_PID_FILE" ]; do sleep 0.01; done
+    echo "Open https://auth.example.test/abort-me"
+    sleep 60
+    exit 0
+  fi
+  if [ "$PROVIDER" = "timeout-prov" ]; then
+    echo "initializing login without url..."
+    sleep 60
+    exit 0
+  fi
+  if [ "$PROVIDER" = "flood-prov" ]; then
+    python3 - <<'PY'
+import sys
+line = "X" * 1023 + "\n"
+for _ in range(160):
+    sys.stdout.write(line)
+sys.stdout.flush()
+PY
+    echo "Open $SECRET_URL"
+    sleep 60
+    exit 0
+  fi
+fi
+exit 1
+"#,
+        auth = auth_path.display(),
+        pid = pid_file.display(),
+        bg_pid = bg_pid_file.display(),
+        secret_url = secret_url,
+    );
+    let fake_pi = write_executable_script(dir.path(), "fake-pty-limits-pi", &script);
+    let harness = Arc::new(
+        PiHarness::with_command(&fake_pi)
+            .with_auth_path(&auth_path)
+            .with_rpc_timeout(Duration::from_millis(400)),
+    );
+    let mut server = AiTestServer::start(vec![harness as Arc<dyn Harness>]).await;
+
+    // 1. タイムアウト: URL を出さない PTY CLI は期限で失敗しプロセスグループごと止まる
+    let started = tokio::time::Instant::now();
+    let timeout_reply = server
+        .request(
+            "ai.signin.begin",
+            serde_json::to_value(AiSigninBegin {
+                harness: HarnessKind::Pi,
+                provider: Some("timeout-prov".to_string()),
+            })
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(
+        timeout_reply.error.as_ref().map(|e| e.code),
+        Some(ErrorCode::HarnessUnavailable)
+    );
+    assert!(started.elapsed() < Duration::from_secs(4));
+    let timeout_pgid: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        !crate::harness::process::is_group_alive(nix::unistd::Pid::from_raw(timeout_pgid)),
+        "タイムアウト後に PTY プロセスグループが停止しているべき"
+    );
+
+    // 2. 出力上限: 64 KiB を超える非 URL 出力で即座に失敗し、URL・出力を漏らさずプロセスグループ停止
+    let _ = fs::remove_file(&pid_file);
+    let flood_reply = server
+        .request(
+            "ai.signin.begin",
+            serde_json::to_value(AiSigninBegin {
+                harness: HarnessKind::Pi,
+                provider: Some("flood-prov".to_string()),
+            })
+            .unwrap(),
+        )
+        .await;
+    let flood_err = flood_reply
+        .error
+        .as_ref()
+        .expect("出力上限超過はエラーになるべき");
+    assert_eq!(flood_err.code, ErrorCode::HarnessUnavailable);
+    assert!(!flood_err.message.contains(secret_url));
+    assert!(!flood_err.message.contains("XXXXXXXX"));
+    let flood_pgid: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        !crate::harness::process::is_group_alive(nix::unistd::Pid::from_raw(flood_pgid)),
+        "出力上限超過後に PTY プロセスグループが停止しているべき"
+    );
+
+    // 3. 中断: 進行中の PTY サインインを別要求で上書き中断すると、SIGTERM 無視の孫ごと停止する
+    let _ = fs::remove_file(&pid_file);
+    let _ = fs::remove_file(&bg_pid_file);
+    let abort_begin = server
+        .request(
+            "ai.signin.begin",
+            serde_json::to_value(AiSigninBegin {
+                harness: HarnessKind::Pi,
+                provider: Some("abort-prov".to_string()),
+            })
+            .unwrap(),
+        )
+        .await;
+    assert!(abort_begin.error.is_none());
+    let abort_pgid: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        crate::harness::process::is_group_alive(nix::unistd::Pid::from_raw(abort_pgid)),
+        "中断前は PTY プロセスグループが生存しているべき"
+    );
+
+    // API キー送信で進行中 PTY を中断し、プロセスグループ全滅を確認する
+    // （SIGTERM 無視の孫を止めるため ABORT_GRACE_PERIOD=5s を超える待機枠を取る）
+    let cancel_req_id = server
+        .send_req(
+            "ai.signin.token",
+            serde_json::to_value(AiSigninToken {
+                harness: HarnessKind::Pi,
+                provider: Some("abort-prov".to_string()),
+                token: format!("tok-cancel-{}", std::process::id()),
+            })
+            .unwrap(),
+        )
+        .await;
+    let cancel_reply = server
+        .recv_matching(Duration::from_secs(12), |e| {
+            e.r#ref.as_deref() == Some(cancel_req_id.as_str())
+        })
+        .await;
+    assert!(cancel_reply.error.is_none());
+    assert!(
+        !crate::harness::process::is_group_alive(nix::unistd::Pid::from_raw(abort_pgid)),
+        "中断後に SIGTERM 無視の孫を含む PTY プロセスグループが停止しているべき"
+    );
+}
+
+/// Sol 指摘 1 の回帰テスト: `ai.signin.token`（`code#state` の OAuth 交換待ち）実行中でも
+/// `Dispatcher` が次の要求（`chat.abort` / `ai.models`）を止めずに即座に処理し、
+/// その後バックグラウンドから OAuth 完了応答と ★ イベントを返せることを確認する。
+#[tokio::test]
+async fn ai_signin_token_code_exchange_does_not_block_dispatcher_for_chat_abort() {
+    let dir = TempDir::new().unwrap();
+    let auth_path = dir.path().join("pi-agent").join("auth.json");
+    let received_flag = dir.path().join("code-received");
+    let release_flag = dir.path().join("release-exchange");
+    let expected_code = format!("slowcode-{}#state-ok", std::process::id());
+
+    let script = format!(
+        r#"#!/bin/sh
+AUTH_PATH="{auth}"
+RECEIVED_FLAG="{received}"
+RELEASE_FLAG="{release}"
+EXPECTED_CODE="{expected}"
+if [ "$1" = "--mode" ] && [ "$2" = "rpc" ]; then
+  while IFS= read -r line; do
+    if printf '%s' "$line" | grep -q 'get_available_models'; then
+      python3 - "$AUTH_PATH" <<'PY'
+import json, os, sys
+p = sys.argv[1]
+models = []
+if os.path.exists(p):
+    with open(p) as f:
+        data = json.load(f)
+    for prov in sorted(data.keys()):
+        models.append({{"id": "demo-model", "provider": prov, "type": "chat", "reasoning": True}})
+print(json.dumps({{"type": "response", "id": "remoru-models", "command": "get_available_models", "success": True, "data": {{"models": models}}}}), flush=True)
+PY
+    fi
+  done
+  exit 0
+fi
+if [ "$1" = "auth" ] && [ "$2" = "login" ]; then
+  if [ ! -t 0 ] || [ ! -t 1 ]; then
+    echo 'requires an interactive terminal' >&2
+    exit 1
+  fi
+  PROVIDER="$3"
+  echo "Open this URL to sign in:"
+  echo "  https://claude.ai/oauth/authorize?code=true&client_id=test&state=state-ok"
+  printf "Paste the code: "
+  IFS= read -r pasted || exit 1
+  pasted=$(printf '%s' "$pasted" | tr -d '\r')
+  if [ "$pasted" != "$EXPECTED_CODE" ]; then
+    exit 1
+  fi
+  echo "ok" > "$RECEIVED_FLAG"
+  i=0
+  while [ ! -f "$RELEASE_FLAG" ] && [ "$i" -lt 200 ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  mkdir -p "$(dirname "$AUTH_PATH")"
+  python3 - "$AUTH_PATH" "$PROVIDER" <<'PY'
+import json, os, sys
+p, prov = sys.argv[1], sys.argv[2]
+data = {{}}
+if os.path.exists(p):
+    with open(p) as f:
+        data = json.load(f)
+data[prov] = {{"type": "oauth", "access": "oauth-access", "refresh": "oauth-refresh", "expires": 9999999999999}}
+with open(p, "w") as f:
+    json.dump(data, f)
+PY
+  exit 0
+fi
+exit 1
+"#,
+        auth = auth_path.display(),
+        received = received_flag.display(),
+        release = release_flag.display(),
+        expected = expected_code,
+    );
+    let fake_pi = write_executable_script(dir.path(), "fake-slow-code-pi", &script);
+    let pi = Arc::new(
+        PiHarness::with_command(&fake_pi)
+            .with_auth_path(&auth_path)
+            .with_rpc_timeout(Duration::from_secs(5)),
+    );
+    let claude = FakeAiHarness::new(HarnessKind::ClaudeCode, true);
+    let mut server =
+        AiTestServer::start(vec![pi as Arc<dyn Harness>, claude as Arc<dyn Harness>]).await;
+
+    let begin_reply = server
+        .request(
+            "ai.signin.begin",
+            serde_json::to_value(AiSigninBegin {
+                harness: HarnessKind::Pi,
+                provider: Some("anthropic".to_string()),
+            })
+            .unwrap(),
+        )
+        .await;
+    assert!(begin_reply.error.is_none());
+
+    // code#state を送り、PTY 側がコードを受け取って交換待ちに入るまで待つ
+    let token_req_id = server
+        .send_req(
+            "ai.signin.token",
+            serde_json::to_value(AiSigninToken {
+                harness: HarnessKind::Pi,
+                provider: Some("anthropic".to_string()),
+                token: expected_code.clone(),
+            })
+            .unwrap(),
+        )
+        .await;
+    let recv_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !received_flag.exists() {
+        assert!(
+            tokio::time::Instant::now() < recv_deadline,
+            "PTY プロセスが認証コードを受け取るはず"
+        );
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+
+    // 交換待ち中でも chat.abort や ai.models がディスパッチャで詰まらず即応答する
+    let abort_start = tokio::time::Instant::now();
+    let abort_reply = server
+        .request("chat.abort", json!({ "runId": "nonexistent-run" }))
+        .await;
+    assert!(abort_reply.error.is_none());
+    assert!(
+        abort_start.elapsed() < Duration::from_millis(200),
+        "complete_code_signin 待機中に chat.abort が詰まってはいけません（経過: {:?}）",
+        abort_start.elapsed()
+    );
+
+    let models_start = tokio::time::Instant::now();
+    let models_reply = server
+        .request(
+            "ai.models",
+            serde_json::to_value(AiModels {
+                harness: HarnessKind::ClaudeCode,
+            })
+            .unwrap(),
+        )
+        .await;
+    assert!(models_reply.error.is_none());
+    assert!(
+        models_start.elapsed() < Duration::from_millis(200),
+        "complete_code_signin 待機中に ai.models が詰まってはいけません（経過: {:?}）",
+        models_start.elapsed()
+    );
+
+    // 交換待ちを解放すると、後続で ai.signin.token の成功応答が届く
+    fs::write(&release_flag, "go").unwrap();
+    let token_reply = server
+        .recv_matching(Duration::from_secs(5), |e| {
+            e.r#ref.as_deref() == Some(token_req_id.as_str())
+        })
+        .await;
+    assert!(
+        token_reply.error.is_none(),
+        "解放後に ai.signin.token が完了するべき: {:?}",
+        token_reply.error
+    );
+    let status: AiSigninStatusResponse = serde_json::from_value(token_reply.data).unwrap();
+    assert!(
+        status
+            .statuses
+            .iter()
+            .any(|s| s.provider.as_deref() == Some("anthropic") && s.signed_in)
+    );
+}
+
+/// `handle_signin_token` を直接呼んでも `complete_code_signin` の完了待ちで戻りをブロックせず、
+/// コード交換がタイムアウトした場合は PTY プロセスグループを停止して `HARNESS_UNAVAILABLE` を返す。
+#[tokio::test]
+async fn complete_code_signin_detaches_and_aborts_pty_on_exchange_timeout() {
+    use super::AiHandler;
+    use crate::session::DispatchContext;
+
+    let dir = TempDir::new().unwrap();
+    let auth_path = dir.path().join("pi-agent").join("auth.json");
+    let pid_file = dir.path().join("hung-pty.pid");
+    let secret_code = format!("timeoutcode-{}#state-secret", std::process::id());
+
+    let script = format!(
+        r#"#!/bin/sh
+PID_FILE="{pid}"
+if [ "$1" = "--mode" ] && [ "$2" = "rpc" ]; then
+  while IFS= read -r line; do
+    if printf '%s' "$line" | grep -q 'get_available_models'; then
+      printf '%s\n' '{{"type":"response","id":"remoru-models","command":"get_available_models","success":true,"data":{{"models":[]}}}}'
+    fi
+  done
+  exit 0
+fi
+if [ "$1" = "auth" ] && [ "$2" = "login" ]; then
+  echo $$ > "$PID_FILE"
+  echo "Open https://claude.ai/oauth/authorize?code=true&client_id=test"
+  printf "Paste code: "
+  IFS= read -r _pasted || exit 1
+  sleep 60
+  exit 0
+fi
+exit 1
+"#,
+        pid = pid_file.display(),
+    );
+    let fake_pi = write_executable_script(dir.path(), "fake-timeout-code-pi", &script);
+    let pi = Arc::new(
+        PiHarness::with_command(&fake_pi)
+            .with_auth_path(&auth_path)
+            .with_rpc_timeout(Duration::from_secs(5)),
+    );
+
+    let data_dir = dir.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let store = StoreHandle::open(&data_dir.join("remoru.redb"))
+        .await
+        .unwrap();
+    let token = load_or_create_token(&data_dir).unwrap();
+    let registry = HarnessRegistry::from_harnesses(vec![pi as Arc<dyn Harness>]);
+    let host_info = build_runtime_host_info_with_registry(registry.clone());
+    let (gateway, _inbound_rx) = GatewayState::new(
+        store.clone(),
+        token.clone(),
+        GatewayConfig::default(),
+        Arc::clone(&host_info) as Arc<dyn HostInfoProvider>,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = router(gateway.clone(), Arc::new(TestAssets));
+    let server_handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let (mut ws, _welcome) = connect_and_hello(addr, &token).await;
+
+    let ctx = DispatchContext::new(store, gateway.sender());
+    let handler = AiHandler::new(registry).with_code_exchange_timeout(Duration::from_millis(250));
+
+    let begin_env = Envelope {
+        v: PROTOCOL_VERSION,
+        id: "c-begin-timeout".to_string(),
+        kind: "ai.signin.begin".to_string(),
+        r#ref: None,
+        seq: None,
+        data: serde_json::to_value(AiSigninBegin {
+            harness: HarnessKind::Pi,
+            provider: Some("anthropic".to_string()),
+        })
+        .unwrap(),
+        error: None,
+    };
+    handler.handle_signin_begin(&ctx, begin_env).await;
+    let begin_reply = recv_envelope(&mut ws, Duration::from_secs(5)).await;
+    assert!(begin_reply.error.is_none());
+
+    let token_env = Envelope {
+        v: PROTOCOL_VERSION,
+        id: "c-token-timeout".to_string(),
+        kind: "ai.signin.token".to_string(),
+        r#ref: None,
+        seq: None,
+        data: serde_json::to_value(AiSigninToken {
+            harness: HarnessKind::Pi,
+            provider: Some("anthropic".to_string()),
+            token: secret_code.clone(),
+        })
+        .unwrap(),
+        error: None,
+    };
+
+    // handle_signin_token 自体はコード交換の完了を待たずに即座に返る（別タスクへ逃がす）
+    let call_start = tokio::time::Instant::now();
+    handler.handle_signin_token(&ctx, token_env).await;
+    assert!(
+        call_start.elapsed() < Duration::from_millis(100),
+        "handle_signin_token 自体はコード交換待ちをブロックしてはいけません（経過: {:?}）",
+        call_start.elapsed()
+    );
+
+    // タイムアウト後にバックグラウンドタスクから HARNESS_UNAVAILABLE が返り、コード文字列は漏れない
+    let timeout_reply = loop {
+        let env = recv_envelope(&mut ws, Duration::from_secs(5)).await;
+        if env.r#ref.as_deref() == Some("c-token-timeout") {
+            break env;
+        }
+    };
+    let err = timeout_reply
+        .error
+        .as_ref()
+        .expect("タイムアウトはエラー応答になるべき");
+    assert_eq!(err.code, ErrorCode::HarnessUnavailable);
+    assert!(!err.message.contains(&secret_code));
+
+    let raw_pid: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        !crate::harness::process::is_group_alive(nix::unistd::Pid::from_raw(raw_pid)),
+        "コード交換タイムアウト後に PTY プロセスグループが停止しているべき"
+    );
+
+    server_handle.abort();
 }

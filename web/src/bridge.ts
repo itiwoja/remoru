@@ -34,6 +34,11 @@ import type { ConnStore } from "./state";
 import type { UiClient, UiController } from "./ui";
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+/**
+ * サインイン要求（特に `ai.signin.token` の OAuth コード交換：ホスト待機最大 60 秒＋後処理）向けの
+ * タイムアウト。ホスト側のタイムアウト・エラー応答より先に Web が切らないよう余裕を持たせる。
+ */
+export const AI_SIGNIN_REQUEST_TIMEOUT_MS = 90_000;
 
 export interface BridgeTransport {
   send(type: string, data: unknown): string | null;
@@ -69,8 +74,12 @@ export interface CreateUiClientOptions {
   scheduler?: Scheduler;
 }
 
+export interface RequestOptions {
+  timeoutMs?: number;
+}
+
 export interface BridgeUiClient extends UiClient {
-  request<T = unknown>(type: string, data: unknown): Promise<T>;
+  request<T = unknown>(type: string, data: unknown, options?: RequestOptions): Promise<T>;
   getPendingCount(): number;
   consumeTrackedHistLoadRef(ref: string): boolean;
   dispose(): void;
@@ -524,6 +533,13 @@ export function prepareHistoryContainer(
   };
 }
 
+function defaultTimeoutForRequest(type: string): number {
+  if (type === "ai.signin.token" || type === "ai.signin.begin") {
+    return AI_SIGNIN_REQUEST_TIMEOUT_MS;
+  }
+  return DEFAULT_REQUEST_TIMEOUT_MS;
+}
+
 /**
  * `ConnClient`（send / onMessage）を `UiClient`（Promise ベース）へ変換するアダプタ。
  *
@@ -533,7 +549,7 @@ export function createUiClient(
   client: Pick<BridgeTransport, "send" | "onMessage">,
   options: CreateUiClientOptions = {},
 ): BridgeUiClient {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const configuredTimeoutMs = options.timeoutMs;
   const scheduler = options.scheduler ?? defaultScheduler();
   const pending = new Map<string, PendingEntry>();
   const trackedHistLoadRefs = new Set<string>();
@@ -562,7 +578,12 @@ export function createUiClient(
     entry.resolve(env.data);
   });
 
-  function sendRequest<T>(type: string, data: unknown, trackAsHistLoad = false): Promise<T> {
+  function sendRequest<T>(
+    type: string,
+    data: unknown,
+    trackAsHistLoad = false,
+    reqOptions?: RequestOptions,
+  ): Promise<T> {
     if (disposed) {
       return Promise.reject(new Error("Bridge client disposed"));
     }
@@ -575,16 +596,19 @@ export function createUiClient(
       trackedHistLoadRefs.add(reqId);
     }
 
+    const effectiveTimeoutMs =
+      reqOptions?.timeoutMs ?? configuredTimeoutMs ?? defaultTimeoutForRequest(type);
+
     return new Promise<T>((resolve, reject) => {
       let timer: unknown = null;
-      if (timeoutMs > 0) {
+      if (effectiveTimeoutMs > 0) {
         timer = scheduler.setTimeout(() => {
           const entry = pending.get(reqId);
           if (!entry) return;
           pending.delete(reqId);
           trackedHistLoadRefs.delete(reqId);
           entry.reject(new Error(`Request timed out: ${type}`));
-        }, timeoutMs);
+        }, effectiveTimeoutMs);
       }
 
       pending.set(reqId, {
@@ -596,8 +620,8 @@ export function createUiClient(
   }
 
   return {
-    request<T = unknown>(type: string, data: unknown): Promise<T> {
-      return sendRequest<T>(type, data);
+    request<T = unknown>(type: string, data: unknown, reqOptions?: RequestOptions): Promise<T> {
+      return sendRequest<T>(type, data, false, reqOptions);
     },
 
     async listRepos(): Promise<RepoInfo[]> {

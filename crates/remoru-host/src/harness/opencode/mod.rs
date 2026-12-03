@@ -520,6 +520,7 @@ impl Harness for OpenCodeHarness {
         Ok(SigninBeginOutcome::Pending(PendingSignin {
             response: begin_info.response,
             completion: done_rx,
+            code_input: None,
         }))
     }
 

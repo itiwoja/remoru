@@ -5,17 +5,32 @@
 //! Pi だけでなく OpenCode（#13）・Claude Code（#14）でも共有して使う。
 
 use std::{
+    os::fd::{AsFd as _, OwnedFd},
     path::{Path, PathBuf},
-    process::ExitStatus,
+    process::{ExitStatus, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use nix::{
     errno::Errno,
-    sys::signal::{Signal, killpg},
-    unistd::Pid,
+    fcntl::{FcntlArg, OFlag, fcntl, open},
+    poll::{PollFd, PollFlags, PollTimeout, poll},
+    pty::{grantpt, posix_openpt, ptsname_r, unlockpt},
+    sys::{
+        signal::{Signal, killpg},
+        stat::Mode,
+        termios::{LocalFlags, SetArg, tcgetattr, tcsetattr},
+    },
+    unistd::{Pid, read as nix_read, write as nix_write},
 };
-use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::{
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
+    sync::mpsc,
+};
 
 use super::HarnessError;
 
@@ -69,6 +84,37 @@ impl ManagedChild {
             leader_status: None,
             kill_group_on_drop: true,
         })
+    }
+
+    /// `cmd` を新しいプロセスグループのリーダーかつ PTY 配下で起動する。
+    ///
+    /// 子プロセスの stdin / stdout / stderr を PTY スレーブに接続し、親側でスレーブ FD を
+    /// 即座に解放することで、子プロセス終了時に PTY マスタが確実に EOF を検知できるようにする。
+    pub fn spawn_in_pty_process_group(
+        cmd: &mut Command,
+    ) -> Result<(Self, PtyReader, PtyWriter), HarnessError> {
+        let (master_fd, slave_fd) = open_pty_pair()?;
+        let slave_out = slave_fd.try_clone().map_err(HarnessError::SpawnFailed)?;
+        let slave_err = slave_fd.try_clone().map_err(HarnessError::SpawnFailed)?;
+
+        cmd.stdin(Stdio::from(slave_fd))
+            .stdout(Stdio::from(slave_out))
+            .stderr(Stdio::from(slave_err));
+
+        let spawn_res = Self::spawn_in_process_group(cmd);
+
+        // Command 内部のスレーブ FD を親側で即座に閉じ、子終了後の EOF 検知漏れを防ぐ
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+
+        let child = spawn_res?;
+        let master_fd = Arc::new(master_fd);
+        let reader = PtyReader {
+            master_fd: Arc::clone(&master_fd),
+        };
+        let writer = PtyWriter { master_fd };
+        Ok((child, reader, writer))
     }
 
     /// `Drop` 時の SIGKILL を無効にする。
@@ -215,6 +261,207 @@ impl Drop for ManagedChild {
             );
         }
     }
+}
+
+/// PTY マスタのポーリング間隔（ミリ秒）。
+const PTY_POLL_INTERVAL_MS: u16 = 50;
+
+/// PTY マスタ側のリーダー。
+///
+/// Linux で全スレーブ FD が閉じた際の `EIO` を正常な EOF として扱う。
+pub struct PtyReader {
+    master_fd: Arc<OwnedFd>,
+}
+
+impl PtyReader {
+    /// PTY 出力をバックグラウンドで読み捨てつつ、`tx` へ転送し末尾 `max_tail_bytes` を保持する。
+    pub fn spawn_drain(self, tx: mpsc::Sender<Vec<u8>>, max_tail_bytes: usize) -> PtyDrainHandle {
+        let fd = self.master_fd;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled_bg = Arc::clone(&cancelled);
+        let join = tokio::task::spawn_blocking(move || {
+            let mut tail = Vec::new();
+            let mut buf = [0u8; 1024];
+            let mut forwarding = true;
+            loop {
+                if cancelled_bg.load(Ordering::Relaxed) {
+                    break;
+                }
+                let mut fds = [PollFd::new(fd.as_fd(), PollFlags::POLLIN)];
+                match poll(&mut fds, PollTimeout::from(PTY_POLL_INTERVAL_MS)) {
+                    Ok(0) => continue,
+                    Ok(_) => {}
+                    Err(Errno::EINTR) => continue,
+                    Err(_) => break,
+                }
+                match nix_read(fd.as_fd(), &mut buf) {
+                    // Linux の PTY マスタは全スレーブが閉じると EIO を返す
+                    Ok(0) | Err(Errno::EIO) => break,
+                    Ok(n) => {
+                        let slice = &buf[..n];
+                        tail.extend_from_slice(slice);
+                        if tail.len() > max_tail_bytes {
+                            let overflow = tail.len() - max_tail_bytes;
+                            tail.drain(..overflow);
+                        }
+                        if forwarding && tx.blocking_send(slice.to_vec()).is_err() {
+                            forwarding = false;
+                        }
+                    }
+                    Err(Errno::EAGAIN | Errno::EINTR) => continue,
+                    Err(_) => break,
+                }
+            }
+            String::from_utf8_lossy(&tail).into_owned()
+        });
+        PtyDrainHandle {
+            cancelled,
+            join: Some(join),
+        }
+    }
+
+    /// PTY マスタから EOF まで全出力を読み取る（テスト用）。
+    #[cfg(test)]
+    pub async fn read_to_end(self) -> std::io::Result<Vec<u8>> {
+        let fd = self.master_fd;
+        tokio::task::spawn_blocking(move || {
+            let mut out = Vec::new();
+            let mut buf = [0u8; 1024];
+            loop {
+                let mut fds = [PollFd::new(fd.as_fd(), PollFlags::POLLIN)];
+                match poll(&mut fds, PollTimeout::from(PTY_POLL_INTERVAL_MS)) {
+                    Ok(0) => continue,
+                    Ok(_) => {}
+                    Err(Errno::EINTR) => continue,
+                    Err(err) => return Err(std::io::Error::from(err)),
+                }
+                match nix_read(fd.as_fd(), &mut buf) {
+                    Ok(0) | Err(Errno::EIO) => return Ok(out),
+                    Ok(n) => out.extend_from_slice(&buf[..n]),
+                    Err(Errno::EAGAIN | Errno::EINTR) => continue,
+                    Err(err) => return Err(std::io::Error::from(err)),
+                }
+            }
+        })
+        .await
+        .map_err(|err| {
+            std::io::Error::other(format!("PTY 読み取りタスクの実行に失敗しました: {err}"))
+        })?
+    }
+}
+
+/// PTY 出力ドレインタスクのハンドル。破棄時に停止フラグを立てる。
+pub struct PtyDrainHandle {
+    cancelled: Arc<AtomicBool>,
+    join: Option<tokio::task::JoinHandle<String>>,
+}
+
+impl PtyDrainHandle {
+    /// ドレインタスクの完了を `wait` まで待ち、保持していた末尾出力を返す。
+    pub async fn finish_tail(mut self, wait: Duration) -> String {
+        let Some(join) = self.join.take() else {
+            return String::new();
+        };
+        let res = tokio::time::timeout(wait, join).await;
+        self.cancelled.store(true, Ordering::Relaxed);
+        res.ok().and_then(Result::ok).unwrap_or_default()
+    }
+
+    /// ドレインタスクへ停止を通知する。
+    pub fn cancel(self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for PtyDrainHandle {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+/// PTY マスタ側のライター。
+#[derive(Clone)]
+pub struct PtyWriter {
+    master_fd: Arc<OwnedFd>,
+}
+
+impl PtyWriter {
+    /// 全バイトを期限付きで PTY マスタへ書き込む。
+    pub async fn write_all_timeout(&self, data: &[u8], timeout: Duration) -> std::io::Result<()> {
+        let fd = Arc::clone(&self.master_fd);
+        let owned = data.to_vec();
+        tokio::task::spawn_blocking(move || {
+            let deadline = std::time::Instant::now() + timeout;
+            let mut offset = 0;
+            while offset < owned.len() {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "PTY への書き込みがタイムアウトしました",
+                    ));
+                }
+                let remaining_ms = (deadline - now)
+                    .as_millis()
+                    .min(u128::from(PTY_POLL_INTERVAL_MS))
+                    as u16;
+                let mut fds = [PollFd::new(fd.as_fd(), PollFlags::POLLOUT)];
+                match poll(&mut fds, PollTimeout::from(remaining_ms.max(1))) {
+                    Ok(0) => continue,
+                    Ok(_) => {}
+                    Err(Errno::EINTR) => continue,
+                    Err(err) => return Err(std::io::Error::from(err)),
+                }
+                match nix_write(fd.as_fd(), &owned[offset..]) {
+                    Ok(0) => {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::WriteZero,
+                            "PTY への書き込みが 0 バイトでした",
+                        ));
+                    }
+                    Ok(n) => offset += n,
+                    Err(Errno::EAGAIN | Errno::EINTR) => continue,
+                    Err(err) => return Err(std::io::Error::from(err)),
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|err| {
+            std::io::Error::other(format!("PTY 書き込みタスクの実行に失敗しました: {err}"))
+        })?
+    }
+}
+
+fn open_pty_pair() -> Result<(OwnedFd, OwnedFd), HarnessError> {
+    let master = posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_CLOEXEC)
+        .map_err(|err| HarnessError::SpawnFailed(std::io::Error::from(err)))?;
+    grantpt(&master).map_err(|err| HarnessError::SpawnFailed(std::io::Error::from(err)))?;
+    unlockpt(&master).map_err(|err| HarnessError::SpawnFailed(std::io::Error::from(err)))?;
+    let slave_name =
+        ptsname_r(&master).map_err(|err| HarnessError::SpawnFailed(std::io::Error::from(err)))?;
+    let slave = open(
+        Path::new(&slave_name),
+        OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|err| HarnessError::SpawnFailed(std::io::Error::from(err)))?;
+
+    // 認証コード等を書き込んだ際にカーネル側でエコーバックしないよう ECHO を無効化する
+    if let Ok(mut termios) = tcgetattr(&slave) {
+        termios.local_flags.remove(LocalFlags::ECHO);
+        let _ = tcsetattr(&slave, SetArg::TCSANOW, &termios);
+    }
+
+    let master_fd = OwnedFd::from(master);
+    let raw_flags = fcntl(&master_fd, FcntlArg::F_GETFL)
+        .map_err(|err| HarnessError::SpawnFailed(std::io::Error::from(err)))?;
+    let mut oflags = OFlag::from_bits_truncate(raw_flags);
+    oflags.insert(OFlag::O_NONBLOCK);
+    fcntl(&master_fd, FcntlArg::F_SETFL(oflags))
+        .map_err(|err| HarnessError::SpawnFailed(std::io::Error::from(err)))?;
+
+    Ok((master_fd, slave))
 }
 
 /// 指定したプロセスグループ全体にシグナルを送る。
@@ -562,5 +809,55 @@ mod tests {
 
         let status = child.wait().await.unwrap();
         assert!(status.success());
+    }
+
+    #[tokio::test]
+    async fn pty_spawn_provides_tty_and_supports_read_write_and_eof() {
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            "if [ -t 0 ] && [ -t 1 ]; then echo 'TTY_OK'; else echo 'NOT_TTY'; exit 1; fi; \
+             IFS= read -r line; printf 'GOT:%s\\n' \"$line\"",
+        ]);
+        let (mut child, reader, writer) =
+            ManagedChild::spawn_in_pty_process_group(&mut cmd).unwrap();
+
+        writer
+            .write_all_timeout(b"hello-pty\n", Duration::from_secs(3))
+            .await
+            .unwrap();
+
+        let out = tokio::time::timeout(Duration::from_secs(3), reader.read_to_end())
+            .await
+            .expect("PTY の EOF 読み取りがタイムアウトしないはず")
+            .unwrap();
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.contains("TTY_OK"), "TTY として起動すべき: {text:?}");
+        assert!(
+            text.contains("GOT:hello-pty"),
+            "PTY 書き込みを子が受け取るべき: {text:?}"
+        );
+
+        let status = child.wait().await.unwrap();
+        assert!(status.success());
+    }
+
+    #[tokio::test]
+    async fn pty_terminate_kills_sigterm_ignoring_grandchild() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", r#"sh -c 'trap "" TERM; sleep 60' & sleep 60"#]);
+        let (mut child, _reader, _writer) =
+            ManagedChild::spawn_in_pty_process_group(&mut cmd).unwrap();
+        let pgid = child.pgid();
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(is_group_alive(pgid));
+
+        let grace = Duration::from_millis(300);
+        let _ = child.terminate_gracefully(grace).await.unwrap();
+        assert!(
+            !is_group_alive(pgid),
+            "PTY プロセスグループ（pgid={pgid}）の全プロセスが停止しているはず"
+        );
     }
 }

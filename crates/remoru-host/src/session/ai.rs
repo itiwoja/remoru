@@ -20,8 +20,9 @@ use tokio::sync::watch;
 
 use crate::harness::registry::HarnessRegistry;
 use crate::harness::{
-    AbortHandle, AbortSignal, HarnessError, SigninBeginOutcome, SigninWaitOutcome, abort_channel,
-    validate_provider_id, validate_token,
+    AbortHandle, AbortSignal, HarnessError, SigninBeginOutcome, SigninCodeSubmitter,
+    SigninWaitOutcome, abort_channel, looks_like_oauth_code_input, validate_provider_id,
+    validate_token,
 };
 
 use super::{DispatchContext, MessageHandler};
@@ -31,6 +32,9 @@ use super::{DispatchContext, MessageHandler};
 /// （既定のリクエストタイムアウト 15 秒）の両方を収める。
 const SIGNIN_CANCEL_WAIT_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// 手動認証コード（`code#state` 等）を PTY へ渡したあと、CLI がトークン交換・保存を終えるまで待つ上限時間。
+const SIGNIN_CODE_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// 進行中（開始中を含む）ブラウザログイン 1 件の追跡情報。
 struct ActiveSignin {
     generation: u64,
@@ -38,6 +42,18 @@ struct ActiveSignin {
     provider: Option<String>,
     abort: AbortHandle,
     superseded: bool,
+    code_input: Option<SigninCodeSubmitter>,
+    code_claimed: bool,
+    outcome_tx: watch::Sender<Option<SigninWaitOutcome>>,
+    outcome_rx: watch::Receiver<Option<SigninWaitOutcome>>,
+    finished_rx: watch::Receiver<bool>,
+}
+
+/// `ai.signin.token` が手動認証コード入力待ちの進行中サインインを引き取ったハンドル。
+struct ClaimedCodeSignin {
+    submitter: SigninCodeSubmitter,
+    abort: AbortHandle,
+    outcome_rx: watch::Receiver<Option<SigninWaitOutcome>>,
     finished_rx: watch::Receiver<bool>,
 }
 
@@ -66,6 +82,18 @@ impl ActiveSigninLease {
             .is_some_and(|reg| reg.is_current(self.generation))
     }
 
+    fn attach_code_input(&self, code_input: SigninCodeSubmitter) -> bool {
+        self.registry
+            .upgrade()
+            .is_some_and(|reg| reg.attach_code_input(self.generation, code_input))
+    }
+
+    fn finish_with_outcome(&self, outcome: SigninWaitOutcome) -> (bool, bool) {
+        self.registry.upgrade().map_or((false, false), |reg| {
+            reg.finish_with_outcome(self.generation, outcome)
+        })
+    }
+
     fn abort(&self) {
         self.abort.abort();
     }
@@ -89,6 +117,7 @@ impl ActiveSigninRegistry {
     ) -> (ActiveSigninLease, AbortSignal) {
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed) + 1;
         let (abort, signal) = abort_channel();
+        let (outcome_tx, outcome_rx) = watch::channel(None);
         let (finished_tx, finished_rx) = watch::channel(false);
 
         let mut guard = self
@@ -107,6 +136,10 @@ impl ActiveSigninRegistry {
             provider,
             abort: abort.clone(),
             superseded: false,
+            code_input: None,
+            code_claimed: false,
+            outcome_tx,
+            outcome_rx,
             finished_rx,
         });
 
@@ -127,6 +160,60 @@ impl ActiveSigninRegistry {
         guard
             .iter()
             .any(|e| e.generation == generation && !e.superseded)
+    }
+
+    fn attach_code_input(&self, generation: u64, code_input: SigninCodeSubmitter) -> bool {
+        let mut guard = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = guard
+            .iter_mut()
+            .find(|e| e.generation == generation && !e.superseded)
+        {
+            entry.code_input = Some(code_input);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn finish_with_outcome(&self, generation: u64, outcome: SigninWaitOutcome) -> (bool, bool) {
+        let mut guard = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = guard.iter_mut().find(|e| e.generation == generation) {
+            let _ = entry.outcome_tx.send(Some(outcome));
+            (!entry.superseded, entry.code_claimed)
+        } else {
+            (false, false)
+        }
+    }
+
+    fn claim_code_input(
+        &self,
+        harness: HarnessKind,
+        provider: &Option<String>,
+    ) -> Option<ClaimedCodeSignin> {
+        let mut guard = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entry = guard.iter_mut().find(|e| {
+            targets_overlap(e.harness, &e.provider, harness, provider)
+                && !e.superseded
+                && !e.code_claimed
+                && e.code_input.is_some()
+        })?;
+        let submitter = entry.code_input.take()?;
+        entry.code_claimed = true;
+        Some(ClaimedCodeSignin {
+            submitter,
+            abort: entry.abort.clone(),
+            outcome_rx: entry.outcome_rx.clone(),
+            finished_rx: entry.finished_rx.clone(),
+        })
     }
 
     fn cancel_and_collect_waiters(
@@ -234,6 +321,7 @@ fn targets_overlap(
 pub struct AiHandler {
     registry: HarnessRegistry,
     active_signins: Arc<ActiveSigninRegistry>,
+    code_exchange_timeout: Duration,
 }
 
 impl AiHandler {
@@ -241,7 +329,14 @@ impl AiHandler {
         Self {
             registry,
             active_signins: Arc::new(ActiveSigninRegistry::default()),
+            code_exchange_timeout: SIGNIN_CODE_EXCHANGE_TIMEOUT,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_code_exchange_timeout(mut self, timeout: Duration) -> Self {
+        self.code_exchange_timeout = timeout;
+        self
     }
 
     async fn handle_models(&self, ctx: &DispatchContext, req: Envelope) {
@@ -359,7 +454,11 @@ impl AiHandler {
                 ctx.reply_ok(&req, data).await;
             }
             Ok(SigninBeginOutcome::Pending(pending)) => {
-                if !lease.is_current() {
+                let is_current = match pending.code_input {
+                    Some(code_input) => lease.attach_code_input(code_input),
+                    None => lease.is_current(),
+                };
+                if !is_current {
                     // 開始中に後続の要求・トークン登録へ世代が移ったため、古い世代の結果は中断・破棄する
                     lease.abort();
                     let _ =
@@ -386,20 +485,24 @@ impl AiHandler {
                 let watcher_registry = self.registry.clone();
                 let harness_kind = payload.harness;
                 tokio::spawn(async move {
-                    let outcome = pending.completion.await;
-                    let was_current = lease.is_current();
+                    let final_outcome = pending
+                        .completion
+                        .await
+                        .unwrap_or(SigninWaitOutcome::Cancelled);
+                    let (was_current, was_claimed) =
+                        lease.finish_with_outcome(final_outcome.clone());
                     drop(lease);
-                    if !was_current {
+                    if !was_current || was_claimed {
                         return;
                     }
-                    match outcome {
-                        Ok(SigninWaitOutcome::Completed) => {
+                    match final_outcome {
+                        SigninWaitOutcome::Completed => {
                             let status = collect_all_statuses(&watcher_registry).await;
                             let data =
                                 serde_json::to_value(&status).unwrap_or(serde_json::Value::Null);
                             emit_signin_status_journal(&watcher_ctx, data).await;
                         }
-                        Ok(SigninWaitOutcome::Expired) => {
+                        SigninWaitOutcome::Expired => {
                             tracing::warn!(
                                 harness = ?harness_kind,
                                 code = ?ErrorCode::InvalidParam,
@@ -421,7 +524,7 @@ impl AiHandler {
                                 )
                                 .await;
                         }
-                        Ok(SigninWaitOutcome::Failed(_)) => {
+                        SigninWaitOutcome::Failed(_) => {
                             // 外部の失敗本文はログ・エラー文へ転記せず固定文言＋分類のみ出す
                             tracing::warn!(
                                 harness = ?harness_kind,
@@ -443,7 +546,7 @@ impl AiHandler {
                                 )
                                 .await;
                         }
-                        Ok(SigninWaitOutcome::Cancelled) | Err(_) => {}
+                        SigninWaitOutcome::Cancelled => {}
                     }
                 });
             }
@@ -478,16 +581,19 @@ impl AiHandler {
         };
 
         // 入力不正の段階で既存サインインを止めないよう、先に基本パラメータを検査する
-        if let Err(err) = validate_token(&payload.token) {
-            ctx.reply_error(
-                &req,
-                err.error_code(),
-                safe_signin_error_message(&err),
-                None,
-            )
-            .await;
-            return;
-        }
+        let trimmed_token = match validate_token(&payload.token) {
+            Ok(v) => v,
+            Err(err) => {
+                ctx.reply_error(
+                    &req,
+                    err.error_code(),
+                    safe_signin_error_message(&err),
+                    None,
+                )
+                .await;
+                return;
+            }
+        };
         let provider_key = normalize_provider(payload.provider.as_deref());
         if let Some(prov) = provider_key.as_deref()
             && let Err(err) = validate_provider_id(prov)
@@ -510,6 +616,36 @@ impl AiHandler {
             )
             .await;
             return;
+        }
+
+        // OAuth の手動認証コード（Anthropic の `code#state` やコールバック URL）が送られた場合は、
+        // 進行中の PTY サインインへ渡して OAuth 完了をバックグラウンドタスクで待つ。
+        // 応答は完了・失敗・タイムアウト時にそのタスクから返す（呼び出し元やディスパッチャを止めない）。
+        if looks_like_oauth_code_input(trimmed_token) {
+            if let Some(claimed) = self
+                .active_signins
+                .claim_code_input(payload.harness, &provider_key)
+            {
+                let handler = self.clone();
+                let task_ctx = ctx.clone();
+                let code = trimmed_token.to_string();
+                tokio::spawn(async move {
+                    handler
+                        .complete_code_signin(&task_ctx, &req, &code, claimed)
+                        .await;
+                });
+                return;
+            }
+            if payload.harness == HarnessKind::Pi {
+                ctx.reply_error(
+                    &req,
+                    ErrorCode::InvalidParam,
+                    "サインインのコード入力待ちが進行していないか、有効期限が切れました",
+                    None,
+                )
+                .await;
+                return;
+            }
         }
 
         // 対象の進行中（開始中を含む）認証処理を停止し、終了完了を待ってからトークンを保存する。
@@ -547,6 +683,103 @@ impl AiHandler {
         let data = serde_json::to_value(&status).unwrap_or(serde_json::Value::Null);
         emit_signin_status_journal(ctx, data.clone()).await;
         ctx.reply_ok(&req, data).await;
+    }
+
+    async fn complete_code_signin(
+        &self,
+        ctx: &DispatchContext,
+        req: &Envelope,
+        code: &str,
+        mut claimed: ClaimedCodeSignin,
+    ) {
+        let submit_res = claimed.submitter.submit(code).await;
+        let wait_limit = if submit_res.is_ok() {
+            self.code_exchange_timeout
+        } else {
+            // 書き込み直前に期限切れ等で終了していた場合の結果を取りこぼさない
+            Duration::from_secs(1)
+        };
+
+        let waited = tokio::time::timeout(wait_limit, async {
+            loop {
+                if let Some(outcome) = claimed.outcome_rx.borrow_and_update().clone() {
+                    return outcome;
+                }
+                if claimed.outcome_rx.changed().await.is_err() {
+                    return SigninWaitOutcome::Cancelled;
+                }
+            }
+        })
+        .await;
+
+        let outcome = match waited {
+            Ok(outcome) => outcome,
+            Err(_) => {
+                claimed.abort.abort();
+                let _ = tokio::time::timeout(SIGNIN_CANCEL_WAIT_TIMEOUT, async {
+                    while !*claimed.finished_rx.borrow_and_update() {
+                        if claimed.finished_rx.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .await;
+                ctx.reply_error(
+                    req,
+                    ErrorCode::HarnessUnavailable,
+                    "認証コードの確認がタイムアウトしました",
+                    None,
+                )
+                .await;
+                return;
+            }
+        };
+
+        // リース解放（子プロセス回収・資格情報保存の完了）を待ってから最新状態を取得する
+        let _ = tokio::time::timeout(SIGNIN_CANCEL_WAIT_TIMEOUT, async {
+            while !*claimed.finished_rx.borrow_and_update() {
+                if claimed.finished_rx.changed().await.is_err() {
+                    break;
+                }
+            }
+        })
+        .await;
+
+        match outcome {
+            SigninWaitOutcome::Completed => {
+                let status = collect_all_statuses(&self.registry).await;
+                let data = serde_json::to_value(&status).unwrap_or(serde_json::Value::Null);
+                emit_signin_status_journal(ctx, data.clone()).await;
+                ctx.reply_ok(req, data).await;
+            }
+            SigninWaitOutcome::Expired => {
+                ctx.reply_error(
+                    req,
+                    ErrorCode::InvalidParam,
+                    "サインイン URL の有効期限が切れました",
+                    None,
+                )
+                .await;
+            }
+            SigninWaitOutcome::Failed(_) => {
+                ctx.reply_error(
+                    req,
+                    ErrorCode::HarnessUnavailable,
+                    "サインイン処理が失敗しました",
+                    None,
+                )
+                .await;
+            }
+            SigninWaitOutcome::Cancelled => {
+                ctx.reply_error(
+                    req,
+                    ErrorCode::HarnessUnavailable,
+                    "別のサインイン処理により中断されました",
+                    None,
+                )
+                .await;
+            }
+        }
     }
 
     async fn handle_signin_status(&self, ctx: &DispatchContext, req: Envelope) {
