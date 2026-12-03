@@ -87,6 +87,11 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `shell.abort` | C→H | `runId` |
 
 - `chat.abort` / `shell.abort` は、終わっている・知らない `runId` でも成功を返す
+- `chat.chunk` の `text` は本文の追加分（ストアへは 500ms ごとにまとめて書く）。`tool` は同じ `toolId` を上書き、`file_edit` は追記。`chat.chunk` はジャーナルに残さない
+- `chat.done` は ★ なので `conn.resync` で元の `type`・`seq`・`data` のまま再送される。クライアントはそのページで開始した `runId` だけを通知対象にし、再送分は通知しない。表示は `hist.load` を正とする
+- `chat.done.truncated` が true なら、再同期用のチャンク貯めが欠けているので `hist.load` で取り直す。本体はストアに永続化済み
+- `chat.send` は応答を返す前に user と `status: running` の assistant を履歴へ追記する。クライアントはライブカードと履歴が重複しないよう抑える
+- 1 スレッドで同時に走らせる AI 実行はクライアントが 1 つに制限する。ホストは `chat.send` の受け付けを直列化するが、実行タスクの並列実行は止めない
 - AI 完了通知は、クライアントが `chat.done` を受けて自分で出す
 
 ### ファイル・履歴
@@ -102,6 +107,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 
 - `hist.more` は `SEQ_TOO_OLD` を返さない。メッセージは期限削除しないため、末端は空の `messages[]` と `hasMore: false` になる。`SEQ_TOO_OLD` は `conn.resync` のグローバル `lastSeq` が保持期間を外れたときのエラー
 - **M2 の未解決事項**: `HistMessage` に実行を識別する `runId`、`ShellExecResponse` に `seq` が無いため、同一セッションでまったく同じコマンドが複数並列に実行されたとき、Web はライブのシェルカードと履歴のメッセージを一意に対応付けられない。M2 ではコマンド文字列と終了コードで対応を推定して**重複表示を避ける**ことを優先する。別実行の完了履歴が遅れて届いた場合にライブカードを置き換えてしまう可能性が残る。厳密な対応が必要になった段階で protocol に識別子を追加する |
+- **M3 の未解決事項**: `hist.*` は `load` / `more` だけで、`msg/{session_id}/{seq}` を途中まで消す巻き戻し API が無い。`sess/{repo_id}/{session_id}` の `harness_sessions` もハーネスごとに会話 ID を 1 つしか持たず、作り直す手段が無い。このため [01 の「編集すると、それ以降を消して送り直す」](01_requirements.md#チャットai) と、ライブのチャットカードと履歴の厳密な対応は未実装。Web 初版はコピーだけを出し、厳密にやる段階で protocol に `runId`・巻き戻し API、ストアに会話 ID の履歴を足す |
 
 ## 再接続と再同期
 

@@ -128,7 +128,8 @@ file_pane_width = 400
 
 ### Web
 
-- localStorage に `remoru.token`・`remoru.ui`・`remoru.hosts`（他のホストのリンク）を置く。「記憶しない」を選んだら sessionStorage に置く
+- localStorage に `remoru.token`・`remoru.ui`・`remoru.hosts`（他のホストのリンク）・`remoru.chat` を置く。「記憶しない」を選んだらトークンは sessionStorage に置く
+- `remoru.chat` は `{ [sessionId]: { harness, model, effort } }`。SCR-006 で選んだ内容をスレッドごとに覚える。ブラウザ単位で、別端末・exe とは共有しない
 - トークン付きリンク `…/#t=<token>` を開いたら、トークンを保存して `history.replaceState` で `#` 以降を消す
 
 ## CLI
