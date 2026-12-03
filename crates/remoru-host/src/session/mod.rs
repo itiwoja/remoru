@@ -10,10 +10,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use remoru_protocol::{Envelope, ErrorBody, ErrorCode, ErrorDetails, PROTOCOL_VERSION};
+use remoru_protocol::conn::ActiveRun;
+use remoru_protocol::{
+    Envelope, ErrorBody, ErrorCode, ErrorDetails, HarnessKind, PROTOCOL_VERSION,
+};
 use tokio::sync::mpsc;
 
-use crate::gateway::GatewaySender;
+use crate::gateway::{GatewaySender, HostInfoProvider};
 use crate::store::error::StoreError;
 use crate::store::handle::StoreHandle;
 use crate::store::model::JournalEntry;
@@ -180,10 +183,53 @@ impl Dispatcher {
     }
 }
 
+/// 本番ランタイム用の [`HostInfoProvider`]。
+///
+/// 実行中のシェル一覧を [`shell::ShellHandler`] から直接参照して返す。
+pub struct RuntimeHostInfo {
+    shell_handler: Arc<shell::ShellHandler>,
+}
+
+#[async_trait]
+impl HostInfoProvider for RuntimeHostInfo {
+    async fn capabilities(&self) -> Vec<HarnessKind> {
+        Vec::new()
+    }
+
+    async fn active_runs(&self) -> Vec<ActiveRun> {
+        self.shell_handler.active_runs()
+    }
+}
+
+/// [`GatewayState`] と [`Dispatcher`] で同じシェル実行状態を共有するための [`RuntimeHostInfo`] を作る。
+pub fn build_runtime_host_info() -> Arc<RuntimeHostInfo> {
+    Arc::new(RuntimeHostInfo {
+        shell_handler: Arc::new(shell::ShellHandler::new()),
+    })
+}
+
 /// 既定のディスパッチャを組み立てる。
 ///
 /// 後続の #10（`shell.*`）・#11（`hist.*`）などはここにハンドラ登録を追記する。
+#[allow(dead_code)]
 pub fn build_dispatcher(store: StoreHandle, gateway: GatewaySender) -> Dispatcher {
+    build_dispatcher_with_shell(store, gateway, Arc::new(shell::ShellHandler::new()))
+}
+
+/// [`RuntimeHostInfo`] と同じ `ShellHandler` を共有するディスパッチャを組み立てる。
+pub fn build_dispatcher_with_host_info(
+    store: StoreHandle,
+    gateway: GatewaySender,
+    host_info: &RuntimeHostInfo,
+) -> Dispatcher {
+    build_dispatcher_with_shell(store, gateway, Arc::clone(&host_info.shell_handler))
+}
+
+fn build_dispatcher_with_shell(
+    store: StoreHandle,
+    gateway: GatewaySender,
+    shell_handler: Arc<shell::ShellHandler>,
+) -> Dispatcher {
     let ctx = DispatchContext::new(store.clone(), gateway);
     let mut dispatcher = Dispatcher::new(ctx);
 
@@ -194,7 +240,6 @@ pub fn build_dispatcher(store: StoreHandle, gateway: GatewaySender) -> Dispatche
 
     // 後続のハンドラ登録（#10 shell.* / #11 hist.* など）はここに追記する
     // #10 shell.*
-    let shell_handler = Arc::new(shell::ShellHandler::new());
     dispatcher.register_prefix("shell.", shell_handler);
 
     // #11 hist.*
