@@ -56,6 +56,8 @@ export interface UiOptions {
   onSelectSession?: (sessionId: string | null, repoId: string, branch: string) => void;
   onSend?: (text: string) => void;
   onLangChange?: (lang: Lang) => void;
+  onAiSigninOpen?: () => void;
+  onAiSigninClose?: () => void;
 }
 
 export interface UiController {
@@ -74,6 +76,7 @@ export interface UiController {
   openTreeCreateModal: (repoId: string, opener?: HTMLElement | null) => void;
   openDeleteConfirmModal: (target: DeleteTarget, opener?: HTMLElement | null) => void;
   openSettingsModal: (opener?: HTMLElement | null) => void;
+  openAiSigninModal: (opener?: HTMLElement | null) => void;
   closeModal: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setFilesOpen: (open: boolean) => void;
@@ -328,6 +331,7 @@ export function initUi(options: UiOptions = {}): UiController {
   let modalOpener: HTMLElement | null = null;
   let modalOpenerDesc: OpenerDescriptor | null = null;
   let activeSettingsTab: "general" | "extensions" = "general";
+  let aiSigninVisible = false;
   let pendingCloneRepoId: string | null = null;
   let treeCreateRepoId: string | null = null;
   let treeCreateModalGen = 0;
@@ -368,6 +372,7 @@ export function initUi(options: UiOptions = {}): UiController {
   const fontSizeSwitch = getEl<HTMLElement>("fontSizeSwitch");
   const themeSwitch = getEl<HTMLElement>("themeSwitch");
   const sendSwitch = getEl<HTMLElement>("sendSwitch");
+  const openAiSigninBtn = document.getElementById("openAiSigninBtn") as HTMLButtonElement | null;
   const forgetTokenBtn = getEl<HTMLButtonElement>("forgetTokenBtn");
 
   const repoAddOverlay = getEl<HTMLElement>("repoAddModal");
@@ -685,8 +690,10 @@ export function initUi(options: UiOptions = {}): UiController {
     setText("sendEnterLabel", msg("settings.sendEnter"));
     setText("sendCtrlEnterLabel", msg("settings.sendCtrlEnter"));
     setText("sendShiftEnterLabel", msg("settings.sendShiftEnter"));
+    setText("aiSigninSettingLabel", msg("settings.aiSignin"));
+    setText("aiSigninSettingDesc", msg("settings.aiSigninDesc"));
+    if (openAiSigninBtn) openAiSigninBtn.textContent = msg("settings.openAiSignin");
     forgetTokenBtn.textContent = msg("settings.forgetToken");
-    setText("extEmpty", msg("settings.extensionsEmpty"));
 
     langSwitch.querySelectorAll<HTMLButtonElement>("button[data-lang]").forEach((b) => {
       if (b.dataset.lang === "ja") {
@@ -747,17 +754,25 @@ export function initUi(options: UiOptions = {}): UiController {
   }
 
   // ---------- モーダル共通管理 ----------
+  function isVisibleInModal(el: HTMLElement): boolean {
+    return !el.closest("[hidden]");
+  }
+
   function focusFirstInModal(overlay: HTMLElement): void {
-    const firstInput = overlay.querySelector<HTMLElement>(
-      'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])',
-    );
+    const firstInput = Array.from(
+      overlay.querySelectorAll<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])',
+      ),
+    ).find(isVisibleInModal);
     if (firstInput) {
       firstInput.focus();
       return;
     }
-    const firstBtn = overlay.querySelector<HTMLElement>(
-      '.modal-body button:not([disabled]):not([hidden]), .settings-nav button[aria-selected="true"], .modal button:not([disabled])',
-    );
+    const firstBtn = Array.from(
+      overlay.querySelectorAll<HTMLElement>(
+        '.modal-body button:not([disabled]):not([hidden]), .settings-nav button[aria-selected="true"], .modal button:not([disabled])',
+      ),
+    ).find(isVisibleInModal);
     firstBtn?.focus();
   }
 
@@ -853,6 +868,17 @@ export function initUi(options: UiOptions = {}): UiController {
     existingSessionId = null;
   }
 
+  function syncAiSigninVisibility(): void {
+    const nextVisible = activeModal === settingsOverlay && activeSettingsTab === "extensions";
+    if (nextVisible === aiSigninVisible) return;
+    aiSigninVisible = nextVisible;
+    if (nextVisible) {
+      options.onAiSigninOpen?.();
+    } else {
+      options.onAiSigninClose?.();
+    }
+  }
+
   function openModal(overlay: HTMLElement, opener?: HTMLElement | null): void {
     if (activeModal && activeModal !== overlay) {
       if (activeModal === treeCreateOverlay) {
@@ -871,6 +897,7 @@ export function initUi(options: UiOptions = {}): UiController {
     }
     activeModal = overlay;
     overlay.classList.add("open");
+    syncAiSigninVisibility();
     focusFirstInModal(overlay);
   }
 
@@ -882,6 +909,7 @@ export function initUi(options: UiOptions = {}): UiController {
     if (closing === treeCreateOverlay) {
       invalidateTreeCreateModal();
     }
+    syncAiSigninVisibility();
     const prev = modalOpener;
     const desc = modalOpenerDesc;
     modalOpener = null;
@@ -920,10 +948,16 @@ export function initUi(options: UiOptions = {}): UiController {
     if (tab === "general") {
       glide(langThumb, langSwitch.querySelector<HTMLElement>('[aria-pressed="true"]'), false);
     }
+    syncAiSigninVisibility();
   }
 
   function openSettingsModal(opener?: HTMLElement | null): void {
     setSettingsTab(activeSettingsTab);
+    openModal(settingsOverlay, opener);
+  }
+
+  function openAiSigninModal(opener?: HTMLElement | null): void {
+    setSettingsTab("extensions");
     openModal(settingsOverlay, opener);
   }
 
@@ -1015,6 +1049,14 @@ export function initUi(options: UiOptions = {}): UiController {
       settings.sendKey = sk;
       saveSettings(settings);
       applySendKey();
+    },
+    { signal },
+  );
+
+  openAiSigninBtn?.addEventListener(
+    "click",
+    () => {
+      setSettingsTab("extensions", true);
     },
     { signal },
   );
@@ -1962,11 +2004,16 @@ export function initUi(options: UiOptions = {}): UiController {
     openTreeCreateModal,
     openDeleteConfirmModal,
     openSettingsModal,
+    openAiSigninModal,
     closeModal,
     setSidebarCollapsed,
     setFilesOpen,
     shouldSend,
     destroy: () => {
+      if (aiSigninVisible) {
+        aiSigninVisible = false;
+        options.onAiSigninClose?.();
+      }
       ac.abort();
     },
   };
