@@ -83,12 +83,71 @@ impl TestHarness {
         h
     }
 
+    /// 本番と同じディスパッチャ（shell.* / hist.* と実行を止める口を含む）で起動する。
+    async fn start_full() -> Self {
+        let root = TempDir::new().unwrap();
+        let data_dir = root.path().join("data");
+        let repos_root = root.path().join("repos");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&repos_root).unwrap();
+        let mut h =
+            Self::start_on_dirs_inner(&data_dir, &repos_root, None, None, None, Vec::new(), true)
+                .await;
+        h._root = Some(root);
+        h
+    }
+
     async fn start_on_dirs(
         data_dir: &Path,
         repos_root: &Path,
         git_bin: Option<PathBuf>,
         timeouts: Option<(Duration, Duration)>,
         extra_handler: Option<(&'static str, Arc<dyn MessageHandler>)>,
+    ) -> Self {
+        Self::start_on_dirs_inner(
+            data_dir,
+            repos_root,
+            git_bin,
+            timeouts,
+            extra_handler,
+            Vec::new(),
+            false,
+        )
+        .await
+    }
+
+    /// 既定の repo.* / tree.* に加え、完全一致のテスト用ハンドラを登録して起動する。
+    async fn start_with_exact_handlers(
+        extra_handler: Option<(&'static str, Arc<dyn MessageHandler>)>,
+        exact_handlers: Vec<(&'static str, Arc<dyn MessageHandler>)>,
+    ) -> Self {
+        let root = TempDir::new().unwrap();
+        let data_dir = root.path().join("data");
+        let repos_root = root.path().join("repos");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&repos_root).unwrap();
+        let mut h = Self::start_on_dirs_inner(
+            &data_dir,
+            &repos_root,
+            None,
+            None,
+            extra_handler,
+            exact_handlers,
+            false,
+        )
+        .await;
+        h._root = Some(root);
+        h
+    }
+
+    async fn start_on_dirs_inner(
+        data_dir: &Path,
+        repos_root: &Path,
+        git_bin: Option<PathBuf>,
+        timeouts: Option<(Duration, Duration)>,
+        extra_handler: Option<(&'static str, Arc<dyn MessageHandler>)>,
+        exact_handlers: Vec<(&'static str, Arc<dyn MessageHandler>)>,
+        full_dispatcher: bool,
     ) -> Self {
         let db_path = data_dir.join("remoru.redb");
         let store = StoreHandle::open(&db_path).await.unwrap();
@@ -106,13 +165,26 @@ impl TestHarness {
         gitops.recover_interrupted_clones().await.unwrap();
         let gitops = Arc::new(gitops);
 
-        let ctx = DispatchContext::new(store.clone(), state.sender());
-        let mut dispatcher = Dispatcher::new(ctx.clone());
-        dispatcher.register_prefix("repo.", Arc::clone(&gitops) as Arc<dyn MessageHandler>);
-        dispatcher.register_prefix("tree.", Arc::clone(&gitops) as Arc<dyn MessageHandler>);
-        if let Some((prefix, handler)) = extra_handler {
-            dispatcher.register_prefix(prefix, handler);
-        }
+        let (ctx, dispatcher) = if full_dispatcher {
+            let dispatcher = crate::session::build_dispatcher_with_gitops(
+                store.clone(),
+                state.sender(),
+                Arc::clone(&gitops),
+            );
+            (dispatcher.context().clone(), dispatcher)
+        } else {
+            let ctx = DispatchContext::new(store.clone(), state.sender());
+            let mut dispatcher = Dispatcher::new(ctx.clone());
+            dispatcher.register_prefix("repo.", Arc::clone(&gitops) as Arc<dyn MessageHandler>);
+            dispatcher.register_prefix("tree.", Arc::clone(&gitops) as Arc<dyn MessageHandler>);
+            if let Some((prefix, handler)) = extra_handler {
+                dispatcher.register_prefix(prefix, handler);
+            }
+            for (kind, handler) in exact_handlers {
+                dispatcher.register(kind, handler);
+            }
+            (ctx, dispatcher)
+        };
         let dispatcher_handle = tokio::spawn(dispatcher.run(inbound_rx));
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2766,4 +2838,317 @@ async fn gitops_read_capped_keeps_head_and_drains_rest() {
     assert_eq!(out, data[..10_000]);
     let out = read_capped(&data[..], 1_000_000).await;
     assert_eq!(out, data);
+}
+
+// =============================================================================
+// ディスパッチャ: repo.* / tree.* は専用キューで順に処理し、他はその場で処理する
+// =============================================================================
+
+/// 呼ばれた順を記録し、ゲートが開くまで待ってから応答するテスト用ハンドラ。
+struct RecordingHandler {
+    name: &'static str,
+    log: Arc<std::sync::Mutex<Vec<String>>>,
+    gate: Option<Arc<tokio::sync::Notify>>,
+    panic: bool,
+}
+
+#[async_trait]
+impl MessageHandler for RecordingHandler {
+    async fn handle(&self, ctx: &DispatchContext, envelope: Envelope) {
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("{}:start", self.name));
+        if self.panic {
+            panic!("テスト用ハンドラの panic");
+        }
+        if let Some(gate) = &self.gate {
+            gate.notified().await;
+        }
+        self.log.lock().unwrap().push(format!("{}:end", self.name));
+        ctx.reply_ok(&envelope, serde_json::json!({ "name": self.name }))
+            .await;
+    }
+}
+
+fn recording(
+    name: &'static str,
+    log: &Arc<std::sync::Mutex<Vec<String>>>,
+    gate: Option<Arc<tokio::sync::Notify>>,
+    panic: bool,
+) -> Arc<dyn MessageHandler> {
+    Arc::new(RecordingHandler {
+        name,
+        log: Arc::clone(log),
+        gate,
+        panic,
+    })
+}
+
+#[tokio::test]
+async fn dispatcher_serial_queue_does_not_block_shell_and_keeps_gitops_order() {
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut h = TestHarness::start_with_exact_handlers(
+        Some((
+            "shell.",
+            Arc::new(DummyShellHandler) as Arc<dyn MessageHandler>,
+        )),
+        vec![
+            (
+                "repo.slow",
+                recording("slow", &log, Some(Arc::clone(&gate)), false),
+            ),
+            ("tree.fast", recording("fast", &log, None, false)),
+        ],
+    )
+    .await;
+
+    let slow_id = h.send_request("repo.slow", serde_json::json!({})).await;
+    let fast_id = h.send_request("tree.fast", serde_json::json!({})).await;
+    let abort_id = h.send_request("shell.abort", serde_json::json!({})).await;
+
+    // 遅い gitops が処理中でも shell.* は即時に応答されること
+    let shell_reply = timeout(Duration::from_secs(2), h.wait_reply(&abort_id))
+        .await
+        .expect("gitops の処理中に shell.* が待たされた")
+        .0;
+    assert!(shell_reply.error.is_none());
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["slow:start".to_string()],
+        "2 件目の gitops は 1 件目が終わるまで始まらないこと"
+    );
+
+    // ゲートを開けると、gitops は受信順に 1 件ずつ処理されること
+    gate.notify_one();
+    let (slow_reply, _) = h.wait_reply(&slow_id).await;
+    assert!(slow_reply.error.is_none());
+    let (fast_reply, _) = h.wait_reply(&fast_id).await;
+    assert!(fast_reply.error.is_none());
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["slow:start", "slow:end", "fast:start", "fast:end"]
+    );
+    h.shutdown().await;
+}
+
+#[tokio::test]
+async fn dispatcher_serial_worker_survives_handler_panic() {
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut h = TestHarness::start_with_exact_handlers(
+        None,
+        vec![
+            ("repo.boom", recording("boom", &log, None, true)),
+            ("repo.after", recording("after", &log, None, false)),
+        ],
+    )
+    .await;
+
+    let boom_id = h.send_request("repo.boom", serde_json::json!({})).await;
+    let after_id = h.send_request("repo.after", serde_json::json!({})).await;
+
+    let (boom_reply, _) = h.wait_reply(&boom_id).await;
+    assert_eq!(
+        boom_reply
+            .error
+            .expect("panic した要求には INTERNAL を返す")
+            .code,
+        ErrorCode::Internal
+    );
+    let (after_reply, _) = h.wait_reply(&after_id).await;
+    assert!(
+        after_reply.error.is_none(),
+        "panic の後も次の要求が処理されること: {:?}",
+        after_reply.error
+    );
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["boom:start", "after:start", "after:end"]
+    );
+    h.shutdown().await;
+}
+
+// =============================================================================
+// 実行中のシェルがあるワークツリー・リポジトリの削除
+// =============================================================================
+
+/// `sleep 30` を `session_id` で実行し、PID を `pid_file` から読んで返す。
+async fn start_sleep_shell(h: &mut TestHarness, session_id: &str, pid_file: &Path) -> i32 {
+    let exec_id = h
+        .send_request(
+            "shell.exec",
+            serde_json::to_value(remoru_protocol::chat::ShellExec {
+                session_id: session_id.to_string(),
+                command: format!("echo $$ > '{}'; exec sleep 30", pid_file.display()),
+            })
+            .unwrap(),
+        )
+        .await;
+    let (reply, _) = h.wait_reply(&exec_id).await;
+    assert!(reply.error.is_none(), "shell.exec error: {:?}", reply.error);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(s) = fs::read_to_string(pid_file)
+            && let Ok(pid) = s.trim().parse::<i32>()
+        {
+            return pid;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "シェルの PID が書かれない"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn process_alive(pid: i32) -> bool {
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
+}
+
+fn aborted_exits(events: &[Envelope]) -> Vec<remoru_protocol::chat::ShellExit> {
+    events
+        .iter()
+        .filter(|e| e.kind == "shell.exit")
+        .map(|e| {
+            serde_json::from_value::<remoru_protocol::chat::ShellExit>(e.data.clone()).unwrap()
+        })
+        .filter(|x| x.status == remoru_protocol::chat::ShellExitStatus::Aborted)
+        .collect()
+}
+
+#[tokio::test]
+async fn tree_delete_aborts_running_shell_before_removing() {
+    let tmp = TempDir::new().unwrap();
+    let bare_path = create_local_bare_repo(tmp.path(), "run-del-wt", &[]);
+    let mut h = TestHarness::start_full().await;
+    let repo_id = clone_repo_and_wait_ready(&mut h, &bare_path, HarnessKind::Pi).await;
+
+    let create_id = h
+        .send_request(
+            "tree.create",
+            serde_json::to_value(TreeCreate {
+                repo_id: repo_id.clone(),
+                branch: "feat/running".to_string(),
+                base_branch: "main".to_string(),
+            })
+            .unwrap(),
+        )
+        .await;
+    let (create_reply, _) = h.wait_reply(&create_id).await;
+    let wt: WorktreeInfo = serde_json::from_value(create_reply.data).unwrap();
+    let session_id = wt.session_id.unwrap();
+    let wt_rec = h
+        .store
+        .get_worktree(repo_id.clone(), "feat/running".to_string())
+        .await
+        .unwrap()
+        .unwrap();
+    let wt_path = PathBuf::from(&wt_rec.path);
+
+    let pid = start_sleep_shell(&mut h, &session_id, &tmp.path().join("wt.pid")).await;
+    assert!(process_alive(pid));
+
+    let del_id = h
+        .send_request(
+            "tree.delete",
+            serde_json::to_value(TreeDelete {
+                session_id: session_id.clone(),
+            })
+            .unwrap(),
+        )
+        .await;
+    let (del_reply, events) = h.wait_reply(&del_id).await;
+    assert!(
+        del_reply.error.is_none(),
+        "tree.delete error: {:?}",
+        del_reply.error
+    );
+    let exits = aborted_exits(&events);
+    assert_eq!(
+        exits.len(),
+        1,
+        "削除の応答より前に shell.exit(aborted) が出ること"
+    );
+    assert_eq!(exits[0].session_id, session_id);
+    assert!(!process_alive(pid), "シェルのプロセスが消えていること");
+    assert!(!wt_path.exists(), "ワークツリーが消えていること");
+    assert!(h.store.find_session(session_id).await.unwrap().is_none());
+    h.shutdown().await;
+}
+
+#[tokio::test]
+async fn repo_delete_aborts_running_shells_in_all_sessions() {
+    let tmp = TempDir::new().unwrap();
+    let bare_path = create_local_bare_repo(tmp.path(), "run-del-repo", &[]);
+    let mut h = TestHarness::start_full().await;
+    let repo_id = clone_repo_and_wait_ready(&mut h, &bare_path, HarnessKind::Pi).await;
+
+    let create_id = h
+        .send_request(
+            "tree.create",
+            serde_json::to_value(TreeCreate {
+                repo_id: repo_id.clone(),
+                branch: "feat/running".to_string(),
+                base_branch: "main".to_string(),
+            })
+            .unwrap(),
+        )
+        .await;
+    let (create_reply, _) = h.wait_reply(&create_id).await;
+    assert!(create_reply.error.is_none());
+
+    let worktrees: Vec<_> = h
+        .store
+        .list_worktrees(repo_id.clone())
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|wt| !wt.record.session_id.is_empty())
+        .collect();
+    assert!(
+        !worktrees.is_empty(),
+        "セッションのあるワークツリーがあること"
+    );
+    let mut pids = Vec::new();
+    for (i, wt) in worktrees.iter().enumerate() {
+        let pid_file = tmp.path().join(format!("repo-{i}.pid"));
+        pids.push(start_sleep_shell(&mut h, &wt.record.session_id, &pid_file).await);
+    }
+
+    let del_id = h
+        .send_request(
+            "repo.delete",
+            serde_json::to_value(RepoDelete {
+                repo_id: repo_id.clone(),
+            })
+            .unwrap(),
+        )
+        .await;
+    let (del_reply, events) = h.wait_reply(&del_id).await;
+    assert!(
+        del_reply.error.is_none(),
+        "repo.delete error: {:?}",
+        del_reply.error
+    );
+    let mut exited: Vec<String> = aborted_exits(&events)
+        .into_iter()
+        .map(|x| x.session_id)
+        .collect();
+    exited.sort();
+    let mut expected: Vec<String> = worktrees
+        .iter()
+        .map(|wt| wt.record.session_id.clone())
+        .collect();
+    expected.sort();
+    assert_eq!(
+        exited, expected,
+        "配下の全セッションで shell.exit(aborted) が出ること"
+    );
+    for pid in pids {
+        assert!(!process_alive(pid), "シェルのプロセスが消えていること");
+    }
+    assert!(!h.repos_root.join(&repo_id).exists());
+    assert!(h.store.get_repo(repo_id).await.unwrap().is_none());
+    h.shutdown().await;
 }
