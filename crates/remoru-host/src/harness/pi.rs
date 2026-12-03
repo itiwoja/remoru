@@ -21,14 +21,15 @@ use remoru_protocol::{
 };
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncRead, AsyncWriteExt, BufReader},
     process::Command,
     sync::mpsc,
 };
 
 use super::{
     AbortSignal, Harness, HarnessError, Run, RunDone, RunEvent, RunRequest, abort_channel,
-    process::{ManagedChild, is_group_alive, resolve_binary},
+    io::{count_unified_diff_lines, drain_stderr, truncate_chars},
+    process::{ManagedChild, resolve_binary},
 };
 
 /// Pi が対応する thinking level の定義順（`@earendil-works/pi-ai` の `EXTENDED_THINKING_LEVELS` と一致）。
@@ -59,9 +60,6 @@ const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// 正常完了後に stdin を閉じてから Pi の自然終了を待つ時間。
 const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// エラー報告用に保持する stderr の上限バイト数。
-const MAX_STDERR_CAPTURE_BYTES: usize = 8 * 1024;
 
 /// ツール summary に載せるコマンド文字列の上限文字数。
 const MAX_TOOL_SUMMARY_CHARS: usize = 120;
@@ -867,34 +865,6 @@ impl PiEventParser {
     }
 }
 
-/// 標準 unified diff パッチから追加行数・削除行数を数える。
-pub fn count_unified_diff_lines(patch: &str) -> (u64, u64) {
-    let mut added = 0u64;
-    let mut removed = 0u64;
-    let mut in_hunk = false;
-
-    for line in patch.lines() {
-        if line.starts_with("@@") {
-            in_hunk = true;
-            continue;
-        }
-        if !in_hunk {
-            continue;
-        }
-        if line.starts_with("diff --git ") {
-            in_hunk = false;
-            continue;
-        }
-        if line.starts_with('+') {
-            added = added.saturating_add(1);
-        } else if line.starts_with('-') {
-            removed = removed.saturating_add(1);
-        }
-    }
-
-    (added, removed)
-}
-
 fn extract_path_from_patch(patch: &str) -> Option<String> {
     for line in patch.lines() {
         if let Some(rest) = line.strip_prefix("+++ ") {
@@ -918,16 +888,6 @@ fn summarize_tool_args(args: Option<&Value>) -> String {
         }
     }
     String::new()
-}
-
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    let mut chars = s.chars();
-    let head: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{head}…")
-    } else {
-        head
-    }
 }
 
 /// 実行タスク本体。どんな終わり方でも必ず最後に `RunEvent::Done` を 1 回だけ送る。
@@ -1114,124 +1074,24 @@ async fn read_json_line<R: AsyncRead + Unpin>(
     read_json_line_with_limit(reader, buf, MAX_RPC_LINE_BYTES).await
 }
 
+/// [`read_json_line`] の上限を指定できる版（エラー文言は Pi の RPC 向け）。
 async fn read_json_line_with_limit<R: AsyncRead + Unpin>(
     reader: &mut BufReader<R>,
     buf: &mut Vec<u8>,
     max_bytes: usize,
 ) -> Result<Option<String>, HarnessError> {
-    buf.clear();
-    loop {
-        let available = reader.fill_buf().await.map_err(HarnessError::Io)?;
-        if available.is_empty() {
-            if buf.is_empty() {
-                return Ok(None);
-            }
-            break;
-        }
-
-        if let Some(nl_pos) = available.iter().position(|&b| b == b'\n') {
-            let line_chunk = &available[..nl_pos];
-            let effective_len = if nl_pos == 0 && buf.last() == Some(&b'\r') {
-                buf.len() - 1
-            } else if line_chunk.last() == Some(&b'\r') {
-                buf.len() + line_chunk.len() - 1
-            } else {
-                buf.len() + line_chunk.len()
-            };
-            if effective_len > max_bytes {
-                reader.consume(nl_pos + 1);
-                buf.clear();
-                return Err(HarnessError::Protocol(format!(
-                    "RPC の 1 行が上限（{max_bytes} バイト）を超えました"
-                )));
-            }
-            buf.extend_from_slice(line_chunk);
-            reader.consume(nl_pos + 1);
-            if buf.last() == Some(&b'\r') {
-                buf.pop();
-            }
-            break;
-        }
-
-        let new_len = buf.len().saturating_add(available.len());
-        let allow_trailing_cr =
-            new_len == max_bytes.saturating_add(1) && available.last() == Some(&b'\r');
-        if new_len > max_bytes && !allow_trailing_cr {
-            let len = available.len();
-            reader.consume(len);
-            buf.clear();
-            return Err(HarnessError::Protocol(format!(
-                "RPC の 1 行が上限（{max_bytes} バイト）を超えました"
-            )));
-        }
-
-        buf.extend_from_slice(available);
-        let len = available.len();
-        reader.consume(len);
-    }
-
-    if buf.len() > max_bytes {
-        buf.clear();
-        return Err(HarnessError::Protocol(format!(
-            "RPC の 1 行が上限（{max_bytes} バイト）を超えました"
-        )));
-    }
-
-    let line = String::from_utf8(std::mem::take(buf))
-        .map_err(|err| HarnessError::Protocol(format!("RPC 出力が UTF-8 ではありません: {err}")))?;
-    Ok(Some(line))
+    super::io::read_json_line_with_limit(reader, buf, max_bytes, "RPC").await
 }
 
-/// 子プロセスの自然終了を待ち、リーダーが未終了または回収後も同じプロセスグループに
-/// 生存プロセスが残っていれば `terminate()`（SIGTERM → 最大 5 秒 → SIGKILL）で停止する。
-///
-/// リーダーが猶予時間内に自然終了した場合は、その [`ExitStatus`] を返す。
+/// 子プロセスの自然終了を [`SHUTDOWN_WAIT_TIMEOUT`] まで待ち、必要ならプロセスグループを停止する。
 async fn shutdown_child(child: &mut ManagedChild) -> Option<ExitStatus> {
-    let exit_status = match tokio::time::timeout(SHUTDOWN_WAIT_TIMEOUT, child.wait()).await {
-        Ok(Ok(status)) => Some(status),
-        Ok(Err(err)) => {
-            tracing::debug!(
-                pgid = child.pgid().as_raw(),
-                error = %err,
-                "子プロセスの終了待機に失敗"
-            );
-            None
-        }
-        Err(_) => None,
-    };
-
-    if exit_status.is_none() || is_group_alive(child.pgid()) {
-        let _ = child.terminate().await;
-    }
-
-    exit_status
-}
-
-/// stderr のパイプ詰まりを防ぎつつ末尾の数 KB だけ保持する。
-async fn drain_stderr(stderr: Option<tokio::process::ChildStderr>) -> String {
-    let Some(mut stderr) = stderr else {
-        return String::new();
-    };
-    let mut captured = Vec::new();
-    let mut chunk = [0u8; 1024];
-    loop {
-        match stderr.read(&mut chunk).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                captured.extend_from_slice(&chunk[..n]);
-                if captured.len() > MAX_STDERR_CAPTURE_BYTES {
-                    let overflow = captured.len() - MAX_STDERR_CAPTURE_BYTES;
-                    captured.drain(..overflow);
-                }
-            }
-        }
-    }
-    String::from_utf8_lossy(&captured).trim().to_string()
+    super::io::shutdown_child(child, SHUTDOWN_WAIT_TIMEOUT).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::process::is_group_alive;
     use remoru_protocol::chat::ChatStatus;
 
     const FIXTURE_TEXT_ONLY: &str = include_str!("../../tests/fixtures/pi/text_only.jsonl");

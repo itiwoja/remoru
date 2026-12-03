@@ -33,6 +33,15 @@ const STORE_FLUSH_THRESHOLD: usize = SHELL_CHUNK_SIZE * 4;
 /// 少量出力が続くコマンドでも履歴へ定期反映するためのフラッシュ間隔。
 const STORE_FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 
+/// 中断時に SIGINT を送ってから、グループが残っていれば SIGKILL を送るまでの猶予。
+/// `sh -c` 内で `&` 起動した子は SIGINT を無視するため、SIGINT だけでは止まらない。
+const ABORT_KILL_GRACE: Duration = Duration::from_secs(3);
+
+/// 本体プロセスを回収した後、パイプの残り出力を読み続ける上限時間。
+/// `npm run dev &` のようにバックグラウンドの子孫がパイプを持ち続けても、
+/// これを過ぎたら読み取りを打ち切って `shell.exit` を確定させる。
+const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// 実行中のシェル 1 件の管理情報。
 struct ActiveShellEntry {
     session_id: String,
@@ -164,7 +173,8 @@ impl ShellRunner {
         {
             Ok(rec) => rec,
             Err(err) => {
-                send_sigint_to_pgid(saved_pgid);
+                // 子孫まで止めるためプロセスグループごと SIGKILL する
+                signal_pgid(saved_pgid, PgSignal::Kill);
                 let _ = child.start_kill();
                 let _ = child.wait().await;
                 ctx.reply_error(&req, ErrorCode::Internal, err.to_string(), None)
@@ -213,7 +223,8 @@ impl ShellRunner {
         });
     }
 
-    /// `shell.abort` を処理し、対象プロセスグループへ SIGINT を送る。
+    /// `shell.abort` を処理し、対象プロセスグループへ SIGINT を送る
+    /// （猶予 `ABORT_KILL_GRACE` 後もグループが残っていれば SIGKILL）。
     ///
     /// 終わっている・知らない `runId` でも成功を返す（docs/design/05_api.md）。
     pub async fn handle_abort(&self, ctx: &DispatchContext, req: Envelope) {
@@ -293,25 +304,45 @@ impl SavedPgid {
     }
 }
 
-fn send_sigint_to_pgid(saved_pgid: SavedPgid) {
+/// プロセスグループへ送るシグナル。
+#[derive(Clone, Copy, Debug)]
+enum PgSignal {
+    Interrupt,
+    Kill,
+}
+
+/// 保持したプロセスグループへシグナルを送る。
+///
+/// 本体を回収した後は PGID が再利用されうるため、送る前に `kill(-pgid, 0)` で
+/// グループの生存を確かめ、居なければ何もしない。
+fn signal_pgid(saved_pgid: SavedPgid, sig: PgSignal) {
     #[cfg(unix)]
     if let Some(pgid) = saved_pgid.pgid
         && pgid.as_raw() > 0
         && pgid != nix::unistd::getpgrp()
     {
-        match nix::sys::signal::killpg(pgid, nix::sys::signal::Signal::SIGINT) {
+        use nix::sys::signal::{Signal, killpg};
+        if killpg(pgid, None).is_err() {
+            return;
+        }
+        let signal = match sig {
+            PgSignal::Interrupt => Signal::SIGINT,
+            PgSignal::Kill => Signal::SIGKILL,
+        };
+        match killpg(pgid, signal) {
             Ok(()) | Err(nix::errno::Errno::ESRCH) => {}
             Err(err) => {
                 tracing::debug!(
                     pgid = pgid.as_raw(),
+                    signal = ?signal,
                     error = %err,
-                    "プロセスグループへの SIGINT 送信に失敗しました"
+                    "プロセスグループへのシグナル送信に失敗しました"
                 );
             }
         }
     }
     #[cfg(not(unix))]
-    let _ = saved_pgid;
+    let _ = (saved_pgid, sig);
 }
 
 /// チャンク境界で途切れた UTF-8 マルチバイト文字を壊さずに文字列化するデコーダ。
@@ -374,6 +405,8 @@ async fn run_shell_task(
     saved_pgid: SavedPgid,
     abort_rx: oneshot::Receiver<()>,
 ) {
+    // shell.exit を記録した後、関数を抜けるときに chunk の貯めを捨てる（途中で抜けても残さない）
+    let _chunks = ctx.gateway().run_guard(&run_id);
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
     let mut out_buf = vec![0u8; PIPE_READ_BUF_SIZE];
@@ -386,12 +419,24 @@ async fn run_shell_task(
     let mut aborted = false;
     let mut abort_rx_opt = Some(abort_rx);
     let mut exit_status: Option<std::io::Result<ExitStatus>> = None;
+    // 本体を回収した時刻（パイプ読み取りの打ち切り期限の起点）
+    let mut reaped_at: Option<tokio::time::Instant> = None;
+    // 中断後、SIGKILL へ切り替える期限（送ったら None に戻す）
+    let mut kill_deadline: Option<tokio::time::Instant> = None;
 
     // パイプ読み取りと child.wait() を並行させ、本体が先に終了して子孫がパイプを保持しても
     // 本体がゾンビのまま残らないよう直ちに回収する。
-    // spawn 直後に確保した saved_pgid を使うことで、回収後も子孫プロセスグループへ SIGINT を送れる。
+    // spawn 直後に確保した saved_pgid を使うことで、回収後も子孫プロセスグループへシグナルを送れる。
+    // 回収後のパイプ読み取りは PIPE_DRAIN_TIMEOUT で打ち切る（中断中は SIGKILL 送信後まで延ばす）。
     while stdout.is_some() || stderr.is_some() || exit_status.is_none() {
         let has_pending = !pending_store.is_empty();
+        let drain_deadline = reaped_at.map(|t| {
+            let base = t + PIPE_DRAIN_TIMEOUT;
+            match kill_deadline {
+                Some(k) => base.max(k + PIPE_DRAIN_TIMEOUT),
+                None => base,
+            }
+        });
         tokio::select! {
             biased;
             res = async {
@@ -400,11 +445,31 @@ async fn run_shell_task(
                 abort_rx_opt = None;
                 if res.is_ok() {
                     aborted = true;
-                    send_sigint_to_pgid(saved_pgid);
+                    signal_pgid(saved_pgid, PgSignal::Interrupt);
+                    kill_deadline = Some(tokio::time::Instant::now() + ABORT_KILL_GRACE);
                 }
             }
             status = child.wait(), if exit_status.is_none() => {
                 exit_status = Some(status);
+                reaped_at = Some(tokio::time::Instant::now());
+            }
+            _ = tokio::time::sleep_until(kill_deadline.unwrap_or_else(tokio::time::Instant::now)),
+                if kill_deadline.is_some() => {
+                kill_deadline = None;
+                // SIGINT を無視する子孫が残っていればグループごと SIGKILL する
+                signal_pgid(saved_pgid, PgSignal::Kill);
+            }
+            _ = tokio::time::sleep_until(drain_deadline.unwrap_or_else(tokio::time::Instant::now)),
+                if drain_deadline.is_some() => {
+                // バックグラウンドの子孫がパイプを持ち続けても exit を確定させる
+                for dec in [&mut out_dec, &mut err_dec] {
+                    let tail = dec.finish();
+                    if !tail.is_empty() {
+                        send_shell_chunk(&ctx, &session_id, &run_id, tail).await;
+                    }
+                }
+                stdout = None;
+                stderr = None;
             }
             res = async {
                 stdout.as_mut().expect("stdout is Some").read(&mut out_buf).await
@@ -481,6 +546,15 @@ async fn run_shell_task(
 
     let exit_status = exit_status.expect("child.wait() completes before loop exits");
 
+    // 中断後、SIGKILL の期限前にループを抜けた（パイプを持たない子孫が SIGINT を無視して
+    // 残っているかもしれない）場合は、exit の確定を待たせず別タスクで期限後に SIGKILL する。
+    if let Some(deadline) = kill_deadline {
+        tokio::spawn(async move {
+            tokio::time::sleep_until(deadline).await;
+            signal_pgid(saved_pgid, PgSignal::Kill);
+        });
+    }
+
     // 残っている出力をすべて shout/ へ反映する
     flush_store_output(
         &ctx,
@@ -539,8 +613,6 @@ async fn run_shell_task(
             "shell.exit のジャーナル記録に失敗しました"
         );
     }
-
-    ctx.gateway().finish_run(&run_id);
 }
 
 async fn send_shell_chunk(ctx: &DispatchContext, session_id: &str, run_id: &str, data: String) {
@@ -1433,5 +1505,181 @@ mod tests {
             "無関係な別プロセス (pid={bystander_pid}) を誤って終了させていないこと"
         );
         let _ = bystander.kill().await;
+    }
+
+    impl ShellTestHarness {
+        /// `shell.exec` を送り、成功応答の runId を返す。
+        async fn exec_ok(&mut self, command: &str) -> String {
+            let req_id = self
+                .send_req(
+                    "shell.exec",
+                    serde_json::to_value(ShellExec {
+                        session_id: self.session_id.clone(),
+                        command: command.to_string(),
+                    })
+                    .unwrap(),
+                )
+                .await;
+            let reply = self
+                .recv_matching(Duration::from_secs(5), |e| {
+                    e.r#ref.as_deref() == Some(req_id.as_str())
+                })
+                .await;
+            assert!(
+                reply.error.is_none(),
+                "shell.exec が失敗: {:?}",
+                reply.error
+            );
+            let res: ShellExecResponse = serde_json::from_value(reply.data).unwrap();
+            res.run_id
+        }
+
+        async fn abort_ok(&mut self, run_id: &str) {
+            let req_id = self
+                .send_req(
+                    "shell.abort",
+                    serde_json::to_value(ShellAbort {
+                        run_id: run_id.to_string(),
+                    })
+                    .unwrap(),
+                )
+                .await;
+            let reply = self
+                .recv_matching(Duration::from_secs(5), |e| {
+                    e.r#ref.as_deref() == Some(req_id.as_str())
+                })
+                .await;
+            assert!(reply.error.is_none());
+        }
+    }
+
+    #[cfg(unix)]
+    async fn wait_pid_file(path: &Path) -> i32 {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !path.exists() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{} が作成されませんでした",
+                path.display()
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        fs::read_to_string(path).unwrap().trim().parse().unwrap()
+    }
+
+    #[cfg(unix)]
+    async fn wait_pid_gone(pid: i32, wait: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            if let Err(nix::errno::Errno::ESRCH) =
+                nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None)
+            {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shell_abort_escalates_to_sigkill_when_sigint_is_ignored() {
+        let mut h = ShellTestHarness::start().await;
+        let run_id = h
+            .exec_ok("trap '' INT; echo started-ignoring-int; sleep 30")
+            .await;
+        h.recv_matching(Duration::from_secs(5), |e| e.kind == "shell.chunk")
+            .await;
+
+        let started = tokio::time::Instant::now();
+        h.abort_ok(&run_id).await;
+        let exit_env = h
+            .recv_matching(Duration::from_secs(8), |e| e.kind == "shell.exit")
+            .await;
+        let exit: ShellExit = serde_json::from_value(exit_env.data).unwrap();
+        assert_eq!(exit.run_id, run_id);
+        assert_eq!(exit.status, ShellExitStatus::Aborted);
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "SIGINT を無視するコマンドも猶予後の SIGKILL で数秒内に終わること"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shell_abort_kills_background_child_that_ignores_sigint() {
+        let mut h = ShellTestHarness::start().await;
+        let bg_pid_file = h.worktree_dir.join("bg.pid");
+        // 非対話 sh で `&` 起動した子は SIGINT を無視する
+        let cmd = format!(
+            "sleep 30 & printf '%s\\n' \"$!\" > \"{p}.tmp\" && mv \"{p}.tmp\" \"{p}\"; echo bg-started; wait",
+            p = bg_pid_file.display(),
+        );
+        let run_id = h.exec_ok(&cmd).await;
+        let bg_pid = wait_pid_file(&bg_pid_file).await;
+        let mut bg_guard = KillPidOnDrop(Some(bg_pid));
+        h.recv_matching(Duration::from_secs(5), |e| e.kind == "shell.chunk")
+            .await;
+
+        h.abort_ok(&run_id).await;
+        let exit_env = h
+            .recv_matching(Duration::from_secs(8), |e| e.kind == "shell.exit")
+            .await;
+        let exit: ShellExit = serde_json::from_value(exit_env.data).unwrap();
+        assert_eq!(exit.run_id, run_id);
+        assert_eq!(exit.status, ShellExitStatus::Aborted);
+
+        assert!(
+            wait_pid_gone(bg_pid, Duration::from_secs(5)).await,
+            "バックグラウンドの子 (pid={bg_pid}) が中断で止まっていません"
+        );
+        bg_guard.0 = None;
+
+        let page = h
+            .store
+            .list_messages_latest(h.session_id.clone(), 10)
+            .await
+            .unwrap();
+        assert_eq!(page.messages[0].status, HistStatus::Interrupted);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shell_exit_is_emitted_even_if_background_child_holds_pipes() {
+        let mut h = ShellTestHarness::start().await;
+        let bg_pid_file = h.worktree_dir.join("bg.pid");
+        // `npm run dev &` 相当：本体はすぐ終わるが、子が stdout/stderr を持ち続ける
+        let cmd = format!(
+            "sleep 30 & printf '%s\\n' \"$!\" > \"{p}.tmp\" && mv \"{p}.tmp\" \"{p}\"; echo main-done",
+            p = bg_pid_file.display(),
+        );
+        let run_id = h.exec_ok(&cmd).await;
+        let bg_pid = wait_pid_file(&bg_pid_file).await;
+        let _bg_guard = KillPidOnDrop(Some(bg_pid));
+
+        let exit_env = h
+            .recv_matching(Duration::from_secs(8), |e| e.kind == "shell.exit")
+            .await;
+        let exit: ShellExit = serde_json::from_value(exit_env.data).unwrap();
+        assert_eq!(exit.run_id, run_id);
+        assert_eq!(exit.status, ShellExitStatus::Exited);
+        assert_eq!(exit.exit_code, Some(0));
+        // shell.exit はアクティブ一覧から外した後に出るので、届いた時点で running は残っていない
+
+        let page = h
+            .store
+            .list_messages_latest(h.session_id.clone(), 10)
+            .await
+            .unwrap();
+        let msg = &page.messages[0];
+        assert_eq!(msg.status, HistStatus::Complete);
+        let stored = h
+            .store
+            .read_shell_output(h.session_id.clone(), msg.seq)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&stored).contains("main-done"));
     }
 }

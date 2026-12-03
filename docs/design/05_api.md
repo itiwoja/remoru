@@ -6,6 +6,7 @@
 - Origin 検査：`Origin` ヘッダがあれば、Origin のホスト名とポートが `Host` ヘッダと一致するときだけ受け付ける。スキームは比べない（`tailscale serve` 経由だと Origin は `https://`、ホストへは http で届くため。`Host` は ts.net の名前のまま届くことを確認済み）。ないとき（exe）は受け付ける。拒否は HTTP 403
 - JSON（UTF-8）。1メッセージを1テキストフレームで送る。フィールド名は camelCase、`type` は `ドメイン.動詞`、日時は ISO 8601（UTC）
 - keepalive：ホストが 30 秒ごとに ping を送る。2回続けて pong がなければ切断とみなす
+- 上限：受信は1メッセージ 4MB・1フレーム 1MB。`conn.hello` を処理し終えていない接続は 16 本までで、超えたら HTTP 503。送信キューに 5 秒入らないとき、または `*.chunk` でキューが満杯のときはその接続を切る（続きは再同期で送る）
 - 同時接続は1台（exe と Web を合わせて数える）。正しいトークンで新しい `conn.hello` が来たら、古い接続に `conn.deny`（`SUPERSEDED`）を送って切る
 
 ### エンベロープ
@@ -106,7 +107,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 
 - ★ のイベントは通し番号 `seq` を付けて redb のジャーナルに残す。残すのは 7 日分
 - 再接続したら `conn.resync` で `lastSeq` を送る。ホストは抜けていたイベントを元の `seq` のまま送り、最後に完了の応答を返す
-- `chat.chunk` / `shell.chunk` はジャーナルに残さない。実行ごとにメモリに貯め（上限 10MB）、再同期の完了後に続きとしてまとめて送る
+- `chat.chunk` / `shell.chunk` はジャーナルに残さない。実行ごとにメモリに貯め（上限 10MB、全実行の合計で 64MB。合計を超えたら最も古い実行の先頭から捨て、その実行の `truncated` を true にする）、再同期の完了後に続きとしてまとめて送る
 - 貯めが 10MB を超えたら古い分から捨てて末尾 10MB を残し、`chat.done` / `shell.exit` の `truncated` を true にする。本体は store に永続化してあるので、クライアントは `hist.load` で取り直せる
 - `SEQ_TOO_OLD` なら、`repo.list`・`tree.list`・`hist.load`・開いているファイルの `file.read` で取り直す
 - `file.save` は `baseRev` で衝突を見るので、送り直しても二重に書かない

@@ -1,6 +1,7 @@
 //! WebSocket 接続のハンドシェイク・認証・keepalive・メッセージ中継・再同期（`conn.resync`）。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -19,6 +20,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use crate::store::error::StoreError;
 use crate::store::model::JournalResync;
 
+use super::config::{MAX_FRAME_SIZE, MAX_MESSAGE_SIZE};
 use super::origin::{OriginCheck, check_origin};
 use super::{GatewayState, InboundTrySend, OutboundMessage, now_epoch_ms};
 
@@ -30,6 +32,43 @@ const MSG_INVALID_RESYNC: &str = "再同期メッセージの形式が不正で�
 const MSG_SEQ_TOO_OLD: &str =
     "再同期の起点がジャーナルより古いため、一覧と履歴を取り直してください";
 const MSG_INTERNAL_ERROR: &str = "ホストの内部エラーが発生しました";
+
+/// 受け取った `type` をホスト内で扱う最大文字数。応答にそのまま載るので切り詰める。
+const MAX_KIND_CHARS: usize = 128;
+
+/// ライブで送った ★ イベントの seq を覚えておく上限件数（再同期の完了で古い分は捨てる）。
+const MAX_LIVE_SEQS: usize = 4096;
+
+/// この接続で送った ★ イベントの記録（再送とライブ送信の重複抑止）。
+#[derive(Debug, Default)]
+struct DeliveredSeqs {
+    /// ライブで送った seq。再同期の再送ではここに入っているものだけを除く
+    live: BTreeSet<u64>,
+    /// 再同期で送り終えた範囲の上端。これ以下のライブ送信は再送かクライアント既知なので捨てる
+    replay_mark: u64,
+}
+
+impl DeliveredSeqs {
+    fn record_live(&mut self, seq: u64) {
+        self.live.insert(seq);
+        while self.live.len() > MAX_LIVE_SEQS {
+            self.live.pop_first();
+        }
+    }
+
+    /// 再同期が `upto` まで送り終えたことを記録し、もう要らない記録を捨てる。
+    fn finish_replay(&mut self, upto: u64) {
+        self.replay_mark = self.replay_mark.max(upto);
+        self.live = self.live.split_off(&(self.replay_mark.saturating_add(1)));
+    }
+}
+
+/// 未登録の `type` などが応答にそのまま載っても膨らまないよう、`kind` を切り詰める。
+pub(super) fn limit_kind(env: &mut Envelope) {
+    if let Some((idx, _)) = env.kind.char_indices().nth(MAX_KIND_CHARS) {
+        env.kind.truncate(idx);
+    }
+}
 
 /// `/remoru` の WebSocket ハンドラ。
 ///
@@ -49,7 +88,15 @@ pub(super) async fn ws_handler(
         Err(rejection) => return rejection.into_response(),
     };
 
-    ws.on_upgrade(move |socket| handle_socket(socket, state))
+    // 認証前の接続数を制限する。枠は conn.hello の処理が終わるまで持つ
+    let Some(permit) = state.try_acquire_pending_auth() else {
+        tracing::warn!("認証前の接続数が上限に達したため WebSocket 接続を断りました");
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+
+    ws.max_message_size(MAX_MESSAGE_SIZE)
+        .max_frame_size(MAX_FRAME_SIZE)
+        .on_upgrade(move |socket| handle_socket(socket, state, permit))
 }
 
 /// 接続終了時に必ずアクティブ接続スロットを解放するガード。
@@ -83,10 +130,16 @@ enum SendOutcome {
     Failed,
 }
 
-async fn handle_socket(socket: WebSocket, state: GatewayState) {
+async fn handle_socket(
+    socket: WebSocket,
+    state: GatewayState,
+    pending_auth: tokio::sync::OwnedSemaphorePermit,
+) {
     let (mut ws_tx, mut ws_rx) = socket.split();
 
-    let Some(auth) = wait_for_hello(&mut ws_rx, &mut ws_tx, &state).await else {
+    let auth = wait_for_hello(&mut ws_rx, &mut ws_tx, &state).await;
+    drop(pending_auth);
+    let Some(auth) = auth else {
         return;
     };
 
@@ -170,10 +223,11 @@ async fn handle_socket(socket: WebSocket, state: GatewayState) {
                     }
                     Some(Ok(Message::Pong(_) | Message::Binary(_))) => {}
                     Some(Ok(Message::Text(text))) => {
-                        let Ok(env) = serde_json::from_str::<Envelope>(text.as_str()) else {
+                        let Ok(mut env) = serde_json::from_str::<Envelope>(text.as_str()) else {
                             tracing::debug!(conn_id, "不正な JSON を受信したため破棄しました");
                             continue;
                         };
+                        limit_kind(&mut env);
                         if env.kind == "conn.hello" {
                             tracing::debug!(
                                 conn_id,
@@ -270,8 +324,8 @@ async fn handle_socket(socket: WebSocket, state: GatewayState) {
     status_ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
     let mut missed_pongs: u32 = 0;
-    // この接続ですでに送った ★ イベントの最大 seq（再送とライブ送信の重複抑止）
-    let mut max_delivered_seq: u64 = 0;
+    // この接続ですでに送った ★ イベントの記録（再送とライブ送信の重複抑止）
+    let mut delivered_seqs = DeliveredSeqs::default();
     // この接続ですでに送った chunk の run ごとの通し番号
     let mut delivered_chunk_index: HashMap<String, u64> = HashMap::new();
     let mut pending_inbound: VecDeque<(Envelope, Instant)> = VecDeque::new();
@@ -284,7 +338,7 @@ async fn handle_socket(socket: WebSocket, state: GatewayState) {
                 &mut ws_tx,
                 send_timeout,
                 &mut supersede_rx,
-                &mut max_delivered_seq,
+                &mut delivered_seqs,
                 &mut delivered_chunk_index,
             )
             .await
@@ -371,7 +425,7 @@ async fn handle_socket(socket: WebSocket, state: GatewayState) {
                 let envelope = match classify_outbound(
                     conn_id,
                     message,
-                    &mut max_delivered_seq,
+                    &mut delivered_seqs,
                     &mut delivered_chunk_index,
                     &state,
                 ) {
@@ -536,10 +590,11 @@ async fn handle_socket(socket: WebSocket, state: GatewayState) {
                         tracing::debug!(conn_id, "バイナリフレームを受信したため破棄しました");
                     }
                     Some(Ok(Message::Text(text))) => {
-                        let Ok(env) = serde_json::from_str::<Envelope>(text.as_str()) else {
+                        let Ok(mut env) = serde_json::from_str::<Envelope>(text.as_str()) else {
                             tracing::debug!(conn_id, "不正な JSON を受信したため破棄しました");
                             continue;
                         };
+                        limit_kind(&mut env);
                         if env.kind == "conn.hello" {
                             tracing::debug!(
                                 conn_id,
@@ -556,7 +611,7 @@ async fn handle_socket(socket: WebSocket, state: GatewayState) {
                                 &mut ws_tx,
                                 send_timeout,
                                 &mut supersede_rx,
-                                &mut max_delivered_seq,
+                                &mut delivered_seqs,
                                 &mut delivered_chunk_index,
                             )
                             .await
@@ -623,15 +678,16 @@ async fn fetch_welcome_info(
 /// 3. 完了の応答を返す
 /// 4. 実行中の `chat.chunk` / `shell.chunk` の続きをまとめて送る
 ///
-/// の順で行う。`max_delivered_seq` と `delivered_chunk_index` はこの接続ですでに送った
-/// ★ イベントと chunk の位置で、処理のあとにライブ送信との重複を捨てるために更新する。
+/// の順で行う。`delivered_seqs` と `delivered_chunk_index` はこの接続ですでに送った
+/// ★ イベントと chunk の記録で、再送ではライブで送った seq だけを除き、
+/// 処理のあとにライブ送信との重複を捨てるために更新する。
 async fn handle_resync(
     state: &GatewayState,
     request: &Envelope,
     ws_tx: &mut SplitSink<WebSocket, Message>,
     send_timeout: Duration,
     supersede_rx: &mut oneshot::Receiver<()>,
-    max_delivered_seq: &mut u64,
+    delivered_seqs: &mut DeliveredSeqs,
     delivered_chunk_index: &mut HashMap<String, u64>,
 ) -> SendOutcome {
     let ref_id = request.id.clone();
@@ -693,8 +749,8 @@ async fn handle_resync(
     // 1) 抜けていたイベントを元の type・seq のまま送る
     let mut finished_runs = Vec::new();
     for entry in &events {
-        if entry.seq <= *max_delivered_seq {
-            // 並行してライブ送信したものと重複するので再送しない
+        if delivered_seqs.live.contains(&entry.seq) {
+            // ライブで送ったものと重複するので再送しない
             continue;
         }
         let envelope = state.make_replayed_event(entry);
@@ -705,7 +761,10 @@ async fn handle_resync(
         if let Some(run_id) = run_end_id(&envelope) {
             finished_runs.push(run_id);
         }
-        *max_delivered_seq = entry.seq;
+    }
+    // 送信キューに残っているライブ送信のうち、再送した範囲のものは捨てさせる
+    if let Some(last) = events.last() {
+        delivered_seqs.finish_replay(last.seq);
     }
 
     // 2) 完了の応答
@@ -730,8 +789,13 @@ async fn handle_resync(
             continue;
         };
         for entry in &entries {
-            match send_envelope_interruptible(ws_tx, &entry.envelope, send_timeout, supersede_rx)
-                .await
+            match send_envelope_interruptible(
+                ws_tx,
+                entry.envelope.as_ref(),
+                send_timeout,
+                supersede_rx,
+            )
+            .await
             {
                 SendOutcome::Sent => {}
                 other => return other,
@@ -746,20 +810,20 @@ async fn handle_resync(
 
 /// 送信チャネルから取り出したメッセージを、この接続の重複抑止の状態と付き合わせて整える。
 ///
-/// - ★ イベント（`seq` 付き）は、すでにこの接続へ送った `seq` 以下なら再送との重複なので捨てる
+/// - ★ イベント（`seq` 付き）は、再同期で送り終えた範囲なら再送との重複なので捨てる
 /// - `chat.done` / `shell.exit` を送るなら、その実行の chunk 貯めを捨てる
 /// - chunk は、すでにこの接続へ送った通し番号以下なら再送との重複なので捨てる
 fn classify_outbound(
     conn_id: u64,
     message: OutboundMessage,
-    max_delivered_seq: &mut u64,
+    delivered_seqs: &mut DeliveredSeqs,
     delivered_chunk_index: &mut HashMap<String, u64>,
     state: &GatewayState,
 ) -> Option<Envelope> {
     match message {
         OutboundMessage::Envelope(envelope) => {
             if let Some(seq) = envelope.seq
-                && seq <= *max_delivered_seq
+                && seq <= delivered_seqs.replay_mark
             {
                 tracing::debug!(
                     conn_id,
@@ -770,7 +834,7 @@ fn classify_outbound(
                 return None;
             }
             if let Some(seq) = envelope.seq {
-                *max_delivered_seq = seq;
+                delivered_seqs.record_live(seq);
             }
             if let Some(run_id) = run_end_id(&envelope) {
                 state.remove_run_buffer(&run_id);
@@ -791,7 +855,7 @@ fn classify_outbound(
                 return None;
             }
             delivered_chunk_index.insert(delivery.run_id, delivery.index);
-            Some(delivery.envelope)
+            Some(Arc::unwrap_or_clone(delivery.envelope))
         }
     }
 }
@@ -925,6 +989,11 @@ async fn handle_superseded(
     ws_tx: &mut SplitSink<WebSocket, Message>,
     send_timeout: Duration,
 ) {
+    if state.was_stalled(conn_id) {
+        tracing::warn!(conn_id, "送信キューが詰まったため接続を切断します");
+        close_socket(ws_tx, send_timeout).await;
+        return;
+    }
     tracing::info!(conn_id, "別の端末が接続したため既存の接続を切断します");
     let deny = state.make_deny(None, ErrorCode::Superseded, MSG_SUPERSEDED);
     send_envelope_and_close(ws_tx, &deny, send_timeout).await;

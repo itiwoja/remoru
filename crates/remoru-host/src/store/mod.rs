@@ -275,8 +275,9 @@ impl Store {
         let rows = scan_prefix(&table, keys::PREFIX_REPO)?;
         let mut out = Vec::with_capacity(rows.len());
         for (k, v) in rows {
-            let repo_id = keys::parse_repo_key(&k)?;
-            let record: RepoRecord = from_json_bytes(&v)?;
+            let Some((repo_id, record)) = decode_row(&k, &v, keys::parse_repo_key) else {
+                continue;
+            };
             out.push(RepoEntry { repo_id, record });
         }
         Ok(out)
@@ -449,8 +450,11 @@ impl Store {
         let rows = scan_prefix(&table, &prefix)?;
         let mut out = Vec::with_capacity(rows.len());
         for (k, v) in rows {
-            let (rid, branch) = keys::parse_wt_key(&k)?;
-            let record: WorktreeRecord = from_json_bytes(&v)?;
+            let Some(((rid, branch), record)) =
+                decode_row::<_, WorktreeRecord>(&k, &v, keys::parse_wt_key)
+            else {
+                continue;
+            };
             out.push(WorktreeEntry {
                 repo_id: rid,
                 branch,
@@ -579,8 +583,11 @@ impl Store {
         let rows = scan_prefix(&table, &prefix)?;
         let mut out = Vec::with_capacity(rows.len());
         for (k, v) in rows {
-            let (rid, sid) = keys::parse_sess_key(&k)?;
-            let record: SessionRecord = from_json_bytes(&v)?;
+            let Some(((rid, sid), record)) =
+                decode_row::<_, SessionRecord>(&k, &v, keys::parse_sess_key)
+            else {
+                continue;
+            };
             out.push(SessionEntry {
                 repo_id: rid,
                 session_id: sid,
@@ -597,8 +604,11 @@ impl Store {
         let rows = scan_prefix(&table, keys::PREFIX_SESS)?;
         let mut out = Vec::with_capacity(rows.len());
         for (k, v) in rows {
-            let (rid, sid) = keys::parse_sess_key(&k)?;
-            let record: SessionRecord = from_json_bytes(&v)?;
+            let Some(((rid, sid), record)) =
+                decode_row::<_, SessionRecord>(&k, &v, keys::parse_sess_key)
+            else {
+                continue;
+            };
             out.push(SessionEntry {
                 repo_id: rid,
                 session_id: sid,
@@ -1311,6 +1321,29 @@ fn from_json_bytes<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     Ok(serde_json::from_slice(bytes)?)
 }
 
+/// 一覧取得用に 1 行のキーと値を読む。壊れた行は warn を出して `None` を返し、
+/// 1 件の破損で一覧全体が失敗しないようにする。
+fn decode_row<K, T: DeserializeOwned>(
+    key: &[u8],
+    value: &[u8],
+    parse_key: impl FnOnce(&[u8]) -> Result<K>,
+) -> Option<(K, T)> {
+    let parsed_key = match parse_key(key) {
+        Ok(k) => k,
+        Err(e) => {
+            tracing::warn!(key = %String::from_utf8_lossy(key), error = %e, "壊れたキーを読み飛ばします");
+            return None;
+        }
+    };
+    match from_json_bytes(value) {
+        Ok(v) => Some((parsed_key, v)),
+        Err(e) => {
+            tracing::warn!(key = %String::from_utf8_lossy(key), error = %e, "読めないレコードを読み飛ばします");
+            None
+        }
+    }
+}
+
 fn read_journal_seq(table: &impl ReadableTable<&'static [u8], &'static [u8]>) -> Result<u64> {
     match table.get(keys::KEY_JOURNAL_SEQ)? {
         Some(raw) => from_json_bytes(raw.value()),
@@ -1440,13 +1473,33 @@ fn find_session_in_table(
 }
 
 fn recover_running_messages_in_table(table: &mut Table<'_, &[u8], &[u8]>) -> Result<usize> {
-    let rows = scan_prefix(table, keys::PREFIX_MSG)?;
+    // msg/ 全体をコピーせず、イテレータで running の行だけ集める。
+    // 読めないレコードは warn を出して飛ばし、起動を止めない。
     let mut updates = Vec::new();
-    for (k, v) in rows {
-        let mut msg: MessageRecord = from_json_bytes(&v)?;
-        if msg.status == HistStatus::Running {
-            msg.status = HistStatus::Interrupted;
-            updates.push((k, to_json_bytes(&msg)?));
+    {
+        let end = keys::prefix_end(keys::PREFIX_MSG);
+        let iter = if let Some(ref end) = end {
+            table.range(keys::PREFIX_MSG..end.as_slice())?
+        } else {
+            table.range(keys::PREFIX_MSG..)?
+        };
+        for item in iter {
+            let (k, v) = item?;
+            let mut msg: MessageRecord = match from_json_bytes(v.value()) {
+                Ok(m) => m,
+                Err(e) => {
+                    tracing::warn!(
+                        key = %String::from_utf8_lossy(k.value()),
+                        error = %e,
+                        "起動時修復で読めないメッセージを読み飛ばします"
+                    );
+                    continue;
+                }
+            };
+            if msg.status == HistStatus::Running {
+                msg.status = HistStatus::Interrupted;
+                updates.push((k.value().to_vec(), to_json_bytes(&msg)?));
+            }
         }
     }
     let count = updates.len();

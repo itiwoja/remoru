@@ -39,6 +39,12 @@ use crate::store::model::RepoRecord;
 /// clone 失敗時に stderr から保持する最大行数。
 const MAX_STDERR_LINES: usize = 64;
 
+/// clone の stderr で改行が来るまで溜める未処理バイトの上限。超過分は捨てる。
+const MAX_CLONE_STDERR_PENDING: usize = 64 * 1024;
+
+/// git コマンドの stdout / stderr をそれぞれ保持する上限。超過分は読み捨てる。
+const MAX_GIT_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+
 /// `git clone` の既定タイムアウト（接続・認証ハング防止）。
 pub(crate) const DEFAULT_CLONE_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -53,6 +59,8 @@ pub struct GitOps {
     clone_timeout: Duration,
     git_op_timeout: Duration,
     cloning_repos: Arc<Mutex<HashSet<String>>>,
+    /// ローカルパスの clone を許すか（テストビルドでだけ `true`）。
+    allow_local_urls: bool,
 }
 
 impl GitOps {
@@ -64,6 +72,7 @@ impl GitOps {
             clone_timeout: DEFAULT_CLONE_TIMEOUT,
             git_op_timeout: DEFAULT_GIT_OP_TIMEOUT,
             cloning_repos: Arc::new(Mutex::new(HashSet::new())),
+            allow_local_urls: cfg!(test),
         }
     }
 
@@ -77,7 +86,14 @@ impl GitOps {
             clone_timeout: DEFAULT_CLONE_TIMEOUT,
             git_op_timeout: DEFAULT_GIT_OP_TIMEOUT,
             cloning_repos: Arc::new(Mutex::new(HashSet::new())),
+            allow_local_urls: cfg!(test),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_allow_local_urls(mut self, allow: bool) -> Self {
+        self.allow_local_urls = allow;
+        self
     }
 
     #[cfg(test)]
@@ -108,18 +124,33 @@ impl GitOps {
             if entry.record.clone_state != RepoStatus::Cloning {
                 continue;
             }
-            if let Some(target_dir) = owned_repo_cleanup_target(
-                repos_root.as_deref(),
-                &entry.repo_id,
-                Path::new(&entry.record.path),
-            ) && let Err(err) = remove_dir_checked(&target_dir).await
-            {
-                tracing::warn!(
-                    repo_id = %entry.repo_id,
-                    path = %target_dir.display(),
-                    error = %err,
-                    "中断された clone の途中ディレクトリ削除に失敗しました"
-                );
+            match repos_root.as_deref() {
+                Some(root) => match owned_repo_cleanup_target(
+                    root,
+                    &entry.repo_id,
+                    Path::new(&entry.record.path),
+                ) {
+                    Ok(Some(target_dir)) => {
+                        if let Err(err) = remove_dir_checked(&target_dir).await {
+                            tracing::warn!(
+                                repo_id = %entry.repo_id,
+                                path = %target_dir.display(),
+                                error = %err,
+                                "中断された clone の途中ディレクトリ削除に失敗しました"
+                            );
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(msg) => {
+                        tracing::warn!(repo_id = %entry.repo_id, error = %msg, "中断された clone の途中ディレクトリを削除しません");
+                    }
+                },
+                None => {
+                    tracing::warn!(
+                        repo_id = %entry.repo_id,
+                        "保存先が決まらないため中断された clone の途中ディレクトリを削除しません"
+                    );
+                }
             }
 
             match self
@@ -232,7 +263,7 @@ impl GitOps {
         };
 
         let url = payload.url.trim().to_string();
-        if !validate_repo_url(&url) {
+        if !validate_repo_url(&url, self.allow_local_urls) {
             ctx.reply_error(
                 req,
                 ErrorCode::InvalidParam,
@@ -434,12 +465,36 @@ impl GitOps {
             }
         };
 
+        // 削除対象はすべて <repos_root>/<repo_id> 配下に限る。外れたものが 1 つでもあれば何も消さずエラー。
+        let mut wt_targets = Vec::new();
+        for wt in &worktrees {
+            if wt.record.path == record.path {
+                continue;
+            }
+            match checked_delete_target(&repos_root, &payload.repo_id, Path::new(&wt.record.path)) {
+                Ok(Some(p)) => wt_targets.push(p),
+                Ok(None) => {}
+                Err(msg) => {
+                    ctx.reply_error(req, ErrorCode::Internal, msg, None).await;
+                    return;
+                }
+            }
+        }
+        let repo_target =
+            match owned_repo_cleanup_target(&repos_root, &payload.repo_id, Path::new(&record.path))
+            {
+                Ok(t) => t,
+                Err(msg) => {
+                    ctx.reply_error(req, ErrorCode::Internal, msg, None).await;
+                    return;
+                }
+            };
+
         // 実体を先に削除し、成功した場合だけ DB から削除する（失敗時は DB の参照を保持してエラー応答）
         let repo_container = repos_root.join(&payload.repo_id);
         let main_expected = repo_container.join("main");
         if Path::new(&record.path) == main_expected {
-            for wt in &worktrees {
-                let p = Path::new(&wt.record.path);
+            for p in &wt_targets {
                 if !p.starts_with(&repo_container)
                     && let Err(err) = remove_dir_checked(p).await
                 {
@@ -464,10 +519,8 @@ impl GitOps {
                 return;
             }
         } else {
-            for wt in &worktrees {
-                if wt.record.path != record.path
-                    && let Err(err) = remove_dir_checked(Path::new(&wt.record.path)).await
-                {
+            for p in &wt_targets {
+                if let Err(err) = remove_dir_checked(p).await {
                     ctx.reply_error(
                         req,
                         ErrorCode::Internal,
@@ -478,11 +531,8 @@ impl GitOps {
                     return;
                 }
             }
-            if let Some(target_dir) = owned_repo_cleanup_target(
-                Some(&repos_root),
-                &payload.repo_id,
-                Path::new(&record.path),
-            ) && let Err(err) = remove_dir_checked(&target_dir).await
+            if let Some(target_dir) = repo_target
+                && let Err(err) = remove_dir_checked(&target_dir).await
             {
                 ctx.reply_error(
                     req,
@@ -845,8 +895,21 @@ impl GitOps {
             return;
         }
 
-        // 実体を先に削除し、成功した場合だけ DB から削除する（失敗時は DB の参照を保持してエラー応答）
+        // 削除対象は <repos_root>/<repo_id> 配下に限る（外れたら消さずエラー）
+        let repos_root = match self.resolve_repos_root().await {
+            Ok(p) => p,
+            Err(msg) => {
+                ctx.reply_error(req, ErrorCode::Internal, msg, None).await;
+                return;
+            }
+        };
         let wt_path = Path::new(&session.record.worktree_path);
+        if let Err(msg) = checked_delete_target(&repos_root, &session.repo_id, wt_path) {
+            ctx.reply_error(req, ErrorCode::Internal, msg, None).await;
+            return;
+        }
+
+        // 実体を先に削除し、成功した場合だけ DB から削除する（失敗時は DB の参照を保持してエラー応答）
         let remove_res = if let Some(repo) = &repo {
             let main_path = Path::new(&repo.path);
             if main_path.is_dir() {
@@ -961,7 +1024,9 @@ async fn run_clone_task(
     }
 
     let mut cmd = build_git_command(&git_bin);
-    cmd.arg("clone")
+    // ext:: 等の任意コマンド実行を伴うトランスポートを無効にする
+    cmd.args(["-c", "protocol.ext.allow=never"])
+        .arg("clone")
         .arg("--progress")
         .arg("--")
         .arg(&url)
@@ -1020,6 +1085,8 @@ async fn run_clone_task(
                             )
                             .await;
                         }
+                        // 改行の来ない出力で無制限に太らないよう、超過分は捨てる
+                        cap_pending(&mut pending, MAX_CLONE_STDERR_PENDING);
                     }
                     Err(err) => {
                         push_stderr_line(
@@ -1312,30 +1379,100 @@ async fn emit_repo_changed_with(
 // =============================================================================
 
 /// 対象リポジトリが所有する削除対象ディレクトリを安全に特定する。
+///
+/// 候補が `<repos_root>/<repo_id>` の配下に無ければ `Err`、実体が無ければ `Ok(None)`。
 fn owned_repo_cleanup_target(
-    repos_root: Option<&Path>,
+    repos_root: &Path,
     repo_id: &str,
     record_path: &Path,
-) -> Option<PathBuf> {
+) -> Result<Option<PathBuf>, String> {
     if !is_valid_id(repo_id) {
-        return None;
+        return Err(format!("repo_id が不正です: {repo_id}"));
     }
-    if let Some(root) = repos_root {
-        let repo_container = root.join(repo_id);
-        if record_path == repo_container.join("main") {
-            return Some(repo_container);
-        }
-    }
-    if record_path.file_name() == Some(OsStr::new("main"))
+    let repo_container = repos_root.join(repo_id);
+    let candidate = if record_path == repo_container.join("main") {
+        repo_container
+    } else if record_path.file_name() == Some(OsStr::new("main"))
         && let Some(parent) = record_path.parent()
         && parent.file_name() == Some(OsStr::new(repo_id))
     {
-        return Some(parent.to_path_buf());
+        parent.to_path_buf()
+    } else if !record_path.as_os_str().is_empty() {
+        record_path.to_path_buf()
+    } else {
+        return Ok(None);
+    };
+    checked_delete_target(repos_root, repo_id, &candidate)
+}
+
+/// `target` が `<repos_root>/<repo_id>`（それ自体を含む）の配下にあるか、
+/// 実パス（canonicalize）で確かめる。
+///
+/// - 配下なら `Ok(Some(target))`（削除は元のパスで行い、末端のシンボリックリンクはリンクだけ消す）
+/// - 実体が無ければ `Ok(None)`（消すものが無い）
+/// - 配下でない・確かめられないときは `Err`（消さない）
+fn checked_delete_target(
+    repos_root: &Path,
+    repo_id: &str,
+    target: &Path,
+) -> Result<Option<PathBuf>, String> {
+    let outside = || {
+        format!(
+            "削除対象がリポジトリの保存先の外にあるため削除しません: {}",
+            target.display()
+        )
+    };
+    if !is_valid_id(repo_id) {
+        return Err(outside());
     }
-    if !record_path.as_os_str().is_empty() {
-        return Some(record_path.to_path_buf());
+    match std::fs::symlink_metadata(target) {
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("{}: {err}", outside())),
     }
-    None
+    let root = std::fs::canonicalize(repos_root).map_err(|e| format!("{}: {e}", outside()))?;
+    let container = root.join(repo_id);
+    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+        return Err(outside());
+    };
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let resolved = std::fs::canonicalize(parent)
+        .map_err(|e| format!("{}: {e}", outside()))?
+        .join(name);
+    if resolved.starts_with(&container) {
+        Ok(Some(target.to_path_buf()))
+    } else {
+        Err(outside())
+    }
+}
+
+/// 未処理バッファが上限を超えたら超過分を捨てる。
+fn cap_pending(pending: &mut Vec<u8>, max: usize) {
+    if pending.len() > max {
+        pending.truncate(max);
+    }
+}
+
+/// `reader` を EOF まで読み、先頭 `max` バイトだけ保持する。
+///
+/// 子プロセスがパイプ詰まりで止まらないよう、超過分も読み続けて捨てる。
+async fn read_capped<R: tokio::io::AsyncRead + Unpin>(mut reader: R, max: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let room = max.saturating_sub(out.len());
+                out.extend_from_slice(&buf[..n.min(room)]);
+            }
+        }
+    }
+    out
 }
 
 /// パスが存在すれば削除し、存在しない（`NotFound`）ときのみ成功とする。
@@ -1452,18 +1589,16 @@ async fn run_git_output_until(
 
     let res = tokio::time::timeout(remaining, async {
         let read_stdout = async {
-            let mut buf = Vec::new();
-            if let Some(mut s) = stdout {
-                let _ = s.read_to_end(&mut buf).await;
+            match stdout {
+                Some(s) => read_capped(s, MAX_GIT_OUTPUT_BYTES).await,
+                None => Vec::new(),
             }
-            buf
         };
         let read_stderr = async {
-            let mut buf = Vec::new();
-            if let Some(mut s) = stderr {
-                let _ = s.read_to_end(&mut buf).await;
+            match stderr {
+                Some(s) => read_capped(s, MAX_GIT_OUTPUT_BYTES).await,
+                None => Vec::new(),
             }
-            buf
         };
         // パイプが EOF になるまで child.wait() で回収しないことで、本体終了後も
         // 子孫がパイプを保持する間に保存した PGID が OS により再利用されるのを防ぐ
@@ -1741,12 +1876,45 @@ fn is_valid_id(id: &str) -> bool {
     !id.is_empty() && !id.contains('/') && !id.contains('\0') && id != "." && id != ".."
 }
 
-fn validate_repo_url(url: &str) -> bool {
-    !url.is_empty()
-        && !url.starts_with('-')
-        && !url.contains('\0')
-        && !url.contains('\n')
-        && !url.contains('\r')
+/// repo.add で受け付ける URL か確かめる。
+///
+/// `https://`・`ssh://`・`user@host:path`（scp 形式）だけを許し、`file://`・ローカルパス・
+/// `ext::` などは拒否する。`allow_local` はテストでローカルの bare リポジトリを使うためのもの。
+fn validate_repo_url(url: &str, allow_local: bool) -> bool {
+    if url.is_empty()
+        || url.starts_with('-')
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
+    if allow_local && Path::new(url).is_absolute() {
+        return true;
+    }
+    if url.contains("::") {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    for scheme in ["https://", "ssh://"] {
+        if lower.starts_with(scheme) {
+            let rest = &url[scheme.len()..];
+            let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+            return !host.is_empty() && !host.starts_with('-');
+        }
+    }
+    if lower.contains("://") {
+        return false;
+    }
+    // scp 形式: user@host:path（最初の ':' より前に '/' が無く、'@' がある）
+    let Some((user_host, path)) = url.split_once(':') else {
+        return false;
+    };
+    if user_host.contains('/') || path.is_empty() {
+        return false;
+    }
+    let Some((user, host)) = user_host.split_once('@') else {
+        return false;
+    };
+    !user.is_empty() && !host.is_empty() && !host.contains('@') && !host.starts_with('-')
 }
 
 /// ブランチ名が `git check-ref-format --branch` 相当の規則を満たすか検証する。

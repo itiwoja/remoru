@@ -122,5 +122,18 @@
   "common.delete": "削除する",
   "common.stop": "やめる",
   "common.ok": "OK",
-  "error.title": "エラー"
+  "error.title": "エラー",
+  "error.authFailed": "認証に失敗しました",
+  "error.protocolMismatch": "ホストとクライアントのバージョンが合いません",
+  "error.superseded": "別の端末が接続したため切断しました",
+  "error.invalidParam": "入力内容が正しくありません",
+  "error.notFound": "見つかりません",
+  "error.cloneFailed": "クローンに失敗しました",
+  "error.harnessNotSignedIn": "AI ツールにサインインしていません",
+  "error.harnessUnavailable": "AI ツールを使えません",
+  "error.fileConflict": "ファイルがほかで変更されています",
+  "error.sessionExists": "同じブランチのセッションがすでにあります",
+  "error.seqTooOld": "履歴が古すぎるため取り直します",
+  "error.internal": "ホストで内部エラーが起きました",
+  "error.unknown": "エラーが起きました"
 }

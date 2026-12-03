@@ -509,6 +509,82 @@ describe("conn: 再接続時の conn.resync", () => {
     expect(resyncReq3).toBeDefined();
     expect(resyncReq3!.data).toEqual({ lastSeq: 60 });
   });
+
+  it("conn.resync が SEQ_TOO_OLD なら lastSeq を welcome.currentSeq まで進め、次の再接続ではその値を送る", () => {
+    const { client, store, sockets, scheduler } = setupClient({ activeSessionId: "sess-old" });
+    client.connect("tok_seq_too_old");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(10));
+    sockets[0].emitEnvelope({
+      v: 1,
+      id: "h-000009",
+      type: "chat.done",
+      ref: null,
+      seq: 42,
+      data: { sessionId: "s-1", runId: "r-1", status: "completed", error: null, usage: null, truncated: false },
+      error: null,
+    });
+    expect(store.getState().lastSeq).toBe(42);
+
+    // 1回目の再接続: welcome.currentSeq = 50、conn.resync は SEQ_TOO_OLD
+    sockets[0].emitClose();
+    expect(scheduler.runNext()).toBe(true);
+    const ws2 = sockets[1];
+    ws2.emitOpen();
+    ws2.emitEnvelope(welcomeEnvelope(50, "c-000002"));
+
+    const resyncReq1 = ws2.sentEnvelopes().find((e) => e.type === "conn.resync");
+    expect(resyncReq1!.data).toEqual({ lastSeq: 42 });
+
+    ws2.emitEnvelope({
+      v: 1,
+      id: "h-000010",
+      type: "conn.resync",
+      ref: resyncReq1!.id,
+      seq: null,
+      data: null,
+      error: { code: "SEQ_TOO_OLD", message: "too old", details: null },
+    });
+
+    // 履歴は取り直すので、カーソルは max(42, 50) = 50 へ進む
+    expect(store.getState().lastSeq).toBe(50);
+
+    // 2回目の再接続では 50 が送られる（42 を送り直して再び SEQ_TOO_OLD にならない）
+    ws2.emitClose();
+    expect(scheduler.runNext()).toBe(true);
+    const ws3 = sockets[2];
+    ws3.emitOpen();
+    ws3.emitEnvelope(welcomeEnvelope(55, "c-000004"));
+
+    const resyncReq2 = ws3.sentEnvelopes().find((e) => e.type === "conn.resync");
+    expect(resyncReq2).toBeDefined();
+    expect(resyncReq2!.data).toEqual({ lastSeq: 50 });
+  });
+
+  it("conn.resync が SEQ_TOO_OLD でも welcome.currentSeq が lastSeq より小さければ lastSeq を戻さない", () => {
+    const { client, store, sockets, scheduler } = setupClient();
+    client.connect("tok_seq_too_old_lower");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(80));
+    expect(store.getState().lastSeq).toBe(80);
+
+    sockets[0].emitClose();
+    expect(scheduler.runNext()).toBe(true);
+    const ws2 = sockets[1];
+    ws2.emitOpen();
+    ws2.emitEnvelope(welcomeEnvelope(30, "c-000002"));
+    const resyncReq = ws2.sentEnvelopes().find((e) => e.type === "conn.resync");
+    ws2.emitEnvelope({
+      v: 1,
+      id: "h-000010",
+      type: "conn.resync",
+      ref: resyncReq!.id,
+      seq: null,
+      data: null,
+      error: { code: "SEQ_TOO_OLD", message: "too old", details: null },
+    });
+    expect(store.getState().lastSeq).toBe(80);
+  });
 });
 
 describe("conn: トークン付きリンク #t=<token>", () => {
@@ -551,6 +627,34 @@ describe("conn: トークン付きリンク #t=<token>", () => {
     expect(screen.hidden).toBe(true);
 
     view.dispose();
+  });
+
+  it("「記憶しない」設定のとき #t=<token> は sessionStorage に入り localStorage に入らない", () => {
+    const location = makeLocation({ hash: "#t=link_ephemeral_1" });
+    const { client, store, localStorage, sessionStorage } = setupClient({ location });
+    store.update({ dontRemember: true });
+
+    client.start();
+
+    expect(location.hash).toBe("");
+    expect(sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBe("link_ephemeral_1");
+    expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
+    expect(store.getState().dontRemember).toBe(true);
+    expect(store.getState().phase).toBe("connecting");
+  });
+
+  it("sessionStorage に保存済みトークンがあれば #t=<token> もその保存先（sessionStorage）に入れる", () => {
+    const localStorage = new MemoryStorage();
+    const sessionStorage = new MemoryStorage();
+    sessionStorage.setItem(TOKEN_STORAGE_KEY, "tok_old_session");
+    const location = makeLocation({ hash: "#t=link_ephemeral_2" });
+    const { client, store } = setupClient({ location, localStorage, sessionStorage });
+
+    client.start();
+
+    expect(sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBe("link_ephemeral_2");
+    expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
+    expect(store.getState().dontRemember).toBe(true);
   });
 });
 

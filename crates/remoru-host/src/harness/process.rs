@@ -42,6 +42,8 @@ pub struct ManagedChild {
     child: Child,
     pgid: Pid,
     leader_status: Option<ExitStatus>,
+    /// `Drop` 時にプロセスグループへ SIGKILL を送るか。
+    kill_group_on_drop: bool,
 }
 
 impl ManagedChild {
@@ -65,7 +67,16 @@ impl ManagedChild {
             child,
             pgid: Pid::from_raw(pgid_i32),
             leader_status: None,
+            kill_group_on_drop: true,
         })
+    }
+
+    /// `Drop` 時の SIGKILL を無効にする。
+    ///
+    /// 呼び出し側が破棄時の停止（例：SIGTERM → 猶予 → SIGKILL を行う専用の回収スレッド）を
+    /// 自前で引き受ける場合にだけ使う。
+    pub fn disable_kill_on_drop(&mut self) {
+        self.kill_group_on_drop = false;
     }
 
     /// この子プロセスのプロセスグループ ID を返す。
@@ -176,6 +187,33 @@ impl ManagedChild {
         }
 
         Ok(status)
+    }
+}
+
+/// 停止処理を経ずに破棄された場合（実行タスクの drop・abort、Tokio ランタイム終了など）に
+/// AI プロセスが孤児として残らないよう、プロセスグループ全体へ SIGKILL を送る。
+///
+/// リーダーが回収済みで、同じプロセスグループに生存プロセスも残っていなければ何もしない
+/// （`terminate()` や自然終了で停止済みの場合）。リーダーを回収していないうちは PID が
+/// 再利用されないため、pgid 宛ての SIGKILL が無関係なプロセスを巻き込むことはない。
+/// ブロックしないよう、ここでは待たずにシグナルを送るだけにする（ゾンビの回収は
+/// Tokio の子プロセス回収機構に任せる）。
+impl Drop for ManagedChild {
+    fn drop(&mut self) {
+        if !self.kill_group_on_drop {
+            return;
+        }
+        let leader_exited = matches!(self.try_wait(), Ok(Some(_)));
+        if leader_exited && !is_group_alive(self.pgid) {
+            return;
+        }
+        if let Err(err) = send_group_signal(self.pgid, Signal::SIGKILL) {
+            tracing::warn!(
+                pgid = self.pgid.as_raw(),
+                error = %err,
+                "破棄時の SIGKILL 送信に失敗"
+            );
+        }
     }
 }
 
@@ -372,6 +410,65 @@ mod tests {
             elapsed >= Duration::from_millis(250) && elapsed < Duration::from_secs(3),
             "猶予時間後に SIGKILL で停止するはず（経過: {elapsed:?}）"
         );
+    }
+
+    /// 停止処理を経ずに `ManagedChild` を破棄すると、SIGTERM を無視する子孫を含む
+    /// プロセスグループ全体が SIGKILL で止まることを確認する。
+    #[tokio::test]
+    async fn drop_kills_process_group() {
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            r#"sh -c 'trap "" TERM; sleep 60' & trap "" TERM; sleep 60"#,
+        ]);
+        let child = ManagedChild::spawn_in_process_group(&mut cmd).unwrap();
+        let pgid = child.pgid();
+
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(is_group_alive(pgid), "drop 前は生存しているはず");
+
+        drop(child);
+
+        let stopped =
+            wait_group_exit_until(pgid, tokio::time::Instant::now() + Duration::from_secs(2)).await;
+        assert!(
+            stopped,
+            "drop 後にプロセスグループ（pgid={pgid}）が停止しているはず"
+        );
+    }
+
+    /// `tokio::spawn` した実行タスクを中断（abort）して `ManagedChild` が drop された場合も
+    /// プロセスグループが止まることを確認する。
+    #[tokio::test]
+    async fn aborting_owner_task_kills_process_group() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 60"]);
+        let mut child = ManagedChild::spawn_in_process_group(&mut cmd).unwrap();
+        let pgid = child.pgid();
+
+        let task = tokio::spawn(async move {
+            let _ = child.wait().await;
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(is_group_alive(pgid));
+
+        task.abort();
+        let _ = task.await;
+
+        let stopped =
+            wait_group_exit_until(pgid, tokio::time::Instant::now() + Duration::from_secs(2)).await;
+        assert!(stopped, "タスク中断後にプロセスグループが停止しているはず");
+    }
+
+    /// 自然終了して回収済みの `ManagedChild` を破棄しても何も起きないことを確認する。
+    #[tokio::test]
+    async fn drop_after_reap_is_noop() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "exit 0"]);
+        let mut child = ManagedChild::spawn_in_process_group(&mut cmd).unwrap();
+        let status = child.wait().await.unwrap();
+        assert!(status.success());
+        drop(child);
     }
 
     #[test]

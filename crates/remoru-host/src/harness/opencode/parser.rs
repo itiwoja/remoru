@@ -11,7 +11,10 @@ use remoru_protocol::{
 };
 use serde_json::{Value, json};
 
-use crate::harness::{HarnessError, RunDone, RunEvent};
+use crate::harness::{
+    HarnessError, RunDone, RunEvent,
+    io::{count_unified_diff_lines, truncate_chars},
+};
 
 /// SSE の 1 行（改行を除く）の上限バイト数（16 MiB）。
 pub const MAX_SSE_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -774,34 +777,6 @@ impl OpenCodeEventParser {
     }
 }
 
-/// 標準 unified diff パッチから追加行数・削除行数を数える。
-pub fn count_unified_diff_lines(patch: &str) -> (u64, u64) {
-    let mut added = 0u64;
-    let mut removed = 0u64;
-    let mut in_hunk = false;
-
-    for line in patch.lines() {
-        if line.starts_with("@@") {
-            in_hunk = true;
-            continue;
-        }
-        if !in_hunk {
-            continue;
-        }
-        if line.starts_with("diff --git ") {
-            in_hunk = false;
-            continue;
-        }
-        if line.starts_with('+') {
-            added = added.saturating_add(1);
-        } else if line.starts_with('-') {
-            removed = removed.saturating_add(1);
-        }
-    }
-
-    (added, removed)
-}
-
 fn extract_file_edits_from_metadata(metadata: Option<&Value>) -> Vec<Part> {
     let Some(files) = metadata
         .and_then(|m| m.get("files"))
@@ -893,14 +868,4 @@ fn summarize_tool_input(input: Option<&Value>) -> String {
         }
     }
     String::new()
-}
-
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    let mut chars = s.chars();
-    let head: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{head}…")
-    } else {
-        head
-    }
 }

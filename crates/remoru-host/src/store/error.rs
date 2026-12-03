@@ -54,4 +54,7 @@ pub enum StoreError {
 
     #[error("ブロッキング処理の実行に失敗しました: {0}")]
     Join(String),
+
+    #[error("ストアの処理が異常終了しました: {0}")]
+    Panicked(String),
 }
