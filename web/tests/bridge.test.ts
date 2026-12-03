@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
 import {
+  AI_SIGNIN_REQUEST_TIMEOUT_MS,
   BridgeError,
+  DEFAULT_REQUEST_TIMEOUT_MS,
   bindUiBridge,
   createUiClient,
   type BridgeTransport,
@@ -47,6 +49,10 @@ class FakeScheduler implements Scheduler {
 
   get activeCount(): number {
     return this.tasks.size;
+  }
+
+  scheduledDelays(): number[] {
+    return Array.from(this.tasks.values()).map((task) => task.delay);
   }
 
   runAll(): void {
@@ -1215,6 +1221,51 @@ describe("bridge.ts: ConnClient と UiClient のアダプタ", () => {
     bridgeRef.dispose();
     shellUi.destroy();
     ui.destroy();
+    uiClient.dispose();
+  });
+
+  it("18. ai.signin.token / ai.signin.begin はホスト待機（60秒）を上回るタイムアウトを使い、通常要求は 30 秒を維持する", async () => {
+    const transport = new FakeTransport();
+    const scheduler = new FakeScheduler();
+    const uiClient = createUiClient(transport, { scheduler });
+
+    // 通常要求は DEFAULT_REQUEST_TIMEOUT_MS（30秒）
+    const pStatus = uiClient.request("ai.signin.status", {});
+    expect(scheduler.scheduledDelays()).toEqual([DEFAULT_REQUEST_TIMEOUT_MS]);
+    transport.emit(makeEnvelope({ type: "ai.signin.status", ref: transport.sent[0].id, data: { statuses: [] } }));
+    await expect(pStatus).resolves.toEqual({ statuses: [] });
+
+    // ai.signin.token はホスト側 60 秒待機＋後処理より長い AI_SIGNIN_REQUEST_TIMEOUT_MS を使う
+    expect(AI_SIGNIN_REQUEST_TIMEOUT_MS).toBeGreaterThan(60_000);
+    const pToken = uiClient.request("ai.signin.token", {
+      harness: "pi",
+      provider: "anthropic",
+      token: "code#state",
+    });
+    expect(scheduler.scheduledDelays()).toEqual([AI_SIGNIN_REQUEST_TIMEOUT_MS]);
+    transport.emit(makeEnvelope({ type: "ai.signin.token", ref: transport.sent[1].id, data: { statuses: [] } }));
+    await expect(pToken).resolves.toEqual({ statuses: [] });
+
+    // ai.signin.begin も同じサインイン向けタイムアウトを使う
+    const pBegin = uiClient.request("ai.signin.begin", { harness: "pi", provider: "anthropic" });
+    expect(scheduler.scheduledDelays()).toEqual([AI_SIGNIN_REQUEST_TIMEOUT_MS]);
+    transport.emit(
+      makeEnvelope({
+        type: "ai.signin.begin",
+        ref: transport.sent[2].id,
+        data: { authUrl: "https://auth.example.test", userCode: null, expiresIn: 600 },
+      }),
+    );
+    await pBegin;
+
+    // 呼び出し側で個別 timeoutMs を上書きできる
+    const pCustom = uiClient.request("ai.signin.token", { harness: "pi", provider: "anthropic", token: "k" }, {
+      timeoutMs: 75_000,
+    });
+    expect(scheduler.scheduledDelays()).toEqual([75_000]);
+    transport.emit(makeEnvelope({ type: "ai.signin.token", ref: transport.sent[3].id, data: { statuses: [] } }));
+    await pCustom;
+
     uiClient.dispose();
   });
 });

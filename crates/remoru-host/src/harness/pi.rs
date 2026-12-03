@@ -32,7 +32,7 @@ use super::{
     abort_channel,
     io::{count_unified_diff_lines, drain_stderr, truncate_chars},
     process::{ManagedChild, resolve_binary},
-    read_json_object_or_empty, spawn_cli_signin_process, validate_provider_id, validate_token,
+    read_json_object_or_empty, spawn_pty_signin_process, validate_provider_id, validate_token,
     write_json_file_0600,
 };
 
@@ -319,7 +319,7 @@ impl Harness for PiHarness {
         let mut cmd = Command::new(&bin);
         cmd.args(["auth", "login", provider, "--no-browser"]);
 
-        spawn_cli_signin_process(&mut cmd, self.rpc_timeout, "Pi", abort).await
+        spawn_pty_signin_process(&mut cmd, self.rpc_timeout, "Pi", abort).await
     }
 
     async fn signin_token(&self, provider: Option<&str>, token: &str) -> Result<(), HarnessError> {
@@ -2437,5 +2437,44 @@ mod tests {
         assert_eq!(done_events.len(), 1);
         assert_eq!(done_events[0].status, ChatStatus::Completed);
         assert!(done_events[0].usage.is_some(), "Usage が取れるはず");
+    }
+
+    /// 実機の Pi CLI に対して PTY 経由で `pi auth login anthropic --no-browser` を起動し、
+    /// 認証 URL の取得と中断による終了を確認する手動テスト（既存の auth.json は触らない）。
+    #[tokio::test]
+    #[ignore = "実機の Pi CLI を起動するため手動実行のみ"]
+    async fn live_pi_pty_signin_begin_and_abort() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = resolve_binary(std::path::Path::new("pi")).unwrap();
+        let mut cmd = Command::new(&bin);
+        cmd.args(["auth", "login", "anthropic", "--no-browser"])
+            .env("PI_CODING_AGENT_DIR", dir.path());
+
+        let (abort_handle, abort_signal) = abort_channel();
+        let pending =
+            match spawn_pty_signin_process(&mut cmd, Duration::from_secs(15), "Pi", abort_signal)
+                .await
+                .unwrap()
+            {
+                SigninBeginOutcome::Pending(p) => p,
+                _ => panic!("実機 pi から PendingSignin が返るはず"),
+            };
+
+        assert!(
+            pending
+                .response
+                .auth_url
+                .starts_with("https://claude.ai/oauth/authorize?"),
+            "Anthropic OAuth URL が取れるはず"
+        );
+        assert_eq!(pending.response.user_code, None);
+        assert!(pending.code_input.is_some());
+
+        abort_handle.abort();
+        let outcome = tokio::time::timeout(Duration::from_secs(10), pending.completion)
+            .await
+            .expect("中断後に完了するはず")
+            .unwrap();
+        assert_eq!(outcome, crate::harness::SigninWaitOutcome::Cancelled);
     }
 }

@@ -43,6 +43,42 @@ const MAX_SIGNIN_CAPTURE_BYTES: usize = 64 * 1024;
 /// 認証コマンドの終了診断用に末尾保持するバイト上限（4 KiB）。
 const MAX_SIGNIN_TAIL_BYTES: usize = 4 * 1024;
 
+/// PTY サインインプロセスへの認証コード書き込みのタイムアウト。
+const SIGNIN_CODE_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 進行中の手動コード入力待ちサインイン（PTY）へ認証コードを送信するハンドル。
+#[derive(Clone)]
+pub struct SigninCodeSubmitter {
+    writer: process::PtyWriter,
+}
+
+impl SigninCodeSubmitter {
+    pub(crate) fn new(writer: process::PtyWriter) -> Self {
+        Self { writer }
+    }
+
+    /// 認証コード（改行付き）を PTY へ書き込む。エラー文にコード文字列は含めない。
+    pub async fn submit(&self, code: &str) -> Result<(), HarnessError> {
+        let line = format!("{code}\n");
+        match self
+            .writer
+            .write_all_timeout(line.as_bytes(), SIGNIN_CODE_WRITE_TIMEOUT)
+            .await
+        {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::TimedOut => {
+                Err(HarnessError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "サインインプロセスへの認証コード送信がタイムアウトしました",
+                )))
+            }
+            Err(_) => Err(HarnessError::Io(std::io::Error::other(
+                "サインインプロセスへの認証コード送信に失敗しました",
+            ))),
+        }
+    }
+}
+
 /// `Harness::signin_begin` の結果。
 pub enum SigninBeginOutcome {
     /// すでにサインイン済みのためログインを開始しなかった。
@@ -59,6 +95,8 @@ pub struct PendingSignin {
     pub response: AiSigninBeginResponse,
     /// ブラウザ認証の完了・期限切れ・失敗・キャンセルを受け取るチャネル。
     pub completion: oneshot::Receiver<SigninWaitOutcome>,
+    /// 手動認証コード（`code#state` やコールバック URL）を受け付ける場合の送信口。
+    pub code_input: Option<SigninCodeSubmitter>,
 }
 
 /// バックグラウンドで待機していたログイン処理の最終結果。
@@ -325,6 +363,28 @@ pub(crate) fn validate_token(raw: &str) -> Result<&str, HarnessError> {
         ));
     }
     Ok(trimmed)
+}
+
+/// `ai.signin.token` で渡された値が API キーではなく OAuth の手動認証コード
+/// （Anthropic の `code#state` や `code=` を含むコールバック URL 等）か判定する。
+pub(crate) fn looks_like_oauth_code_input(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return false;
+    }
+    if let Some((code, state)) = trimmed.split_once('#')
+        && !code.is_empty()
+        && !state.is_empty()
+        && !state.contains('#')
+    {
+        return true;
+    }
+    if (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+        && (trimmed.contains("?code=") || trimmed.contains("&code="))
+    {
+        return true;
+    }
+    trimmed.contains("code=") && trimmed.contains("state=")
 }
 
 /// プロバイダ / インテグレーション ID を検証する（CLI 引数・ファイルキー・URL パスに安全な形式）。
@@ -822,6 +882,260 @@ pub(crate) async fn spawn_cli_signin_process(
             expires_in,
         },
         completion: done_rx,
+        code_input: None,
+    }))
+}
+
+/// PTY 経由でログイン CLI 子プロセスを起動し、認証 URL（および必要ならデバイスコード）を
+/// 読み取って完了待ちタスクを切り離す共通処理。
+///
+/// `pi auth login <provider> --no-browser` のように TTY を必須とする CLI 向け。
+/// 出力上限超過・タイムアウト・中断時にはプロセスグループごと確実に停止し、
+/// 認証 URL や出力本文はエラー文へ転記しない。
+pub(crate) async fn spawn_pty_signin_process(
+    cmd: &mut Command,
+    url_timeout: Duration,
+    label: &'static str,
+    mut abort: AbortSignal,
+) -> Result<SigninBeginOutcome, HarnessError> {
+    if abort.is_aborted() {
+        return Ok(SigninBeginOutcome::Cancelled);
+    }
+
+    if std::env::var_os("TERM").is_none() {
+        cmd.env("TERM", "xterm-256color");
+    }
+
+    let (mut child, pty_reader, pty_writer) = ManagedChild::spawn_in_pty_process_group(cmd)?;
+
+    let (chunk_tx, mut chunk_rx) = mpsc::channel::<Vec<u8>>(64);
+    let pty_tail_handle = pty_reader.spawn_drain(chunk_tx, MAX_SIGNIN_TAIL_BYTES);
+
+    let mut captured = Vec::<u8>::new();
+    let mut total_bytes: usize = 0;
+    let deadline = tokio::time::Instant::now() + url_timeout;
+    let mut found_url_at: Option<tokio::time::Instant> = None;
+    let mut auto_answered_github_prompt = false;
+    let mut output_limit_exceeded = false;
+
+    loop {
+        if abort.is_aborted() {
+            drop(chunk_rx);
+            let _ = child.terminate().await;
+            pty_tail_handle.cancel();
+            return Ok(SigninBeginOutcome::Cancelled);
+        }
+        let now = tokio::time::Instant::now();
+        let next_deadline = match found_url_at {
+            Some(at) => (at + SIGNIN_CODE_FOLLOWUP_WAIT).min(deadline),
+            None => deadline,
+        };
+        if now >= next_deadline {
+            break;
+        }
+        tokio::select! {
+            biased;
+            () = abort.cancelled() => {
+                drop(chunk_rx);
+                let _ = child.terminate().await;
+                pty_tail_handle.cancel();
+                return Ok(SigninBeginOutcome::Cancelled);
+            }
+            () = tokio::time::sleep_until(next_deadline) => {
+                break;
+            }
+            chunk = chunk_rx.recv() => {
+                match chunk {
+                    Some(chunk) => {
+                        total_bytes = total_bytes.saturating_add(chunk.len());
+                        append_bounded(&mut captured, &chunk, MAX_SIGNIN_CAPTURE_BYTES);
+                        let text = String::from_utf8_lossy(&captured);
+                        if !auto_answered_github_prompt
+                            && found_url_at.is_none()
+                            && strip_ansi_escapes(&text).contains("(blank for github.com)")
+                        {
+                            // Pi の github-copilot ログインは既定ドメイン選択のため空行 1 回を要求する
+                            auto_answered_github_prompt = true;
+                            let _ = pty_writer
+                                .write_all_timeout(b"\n", Duration::from_secs(1))
+                                .await;
+                        }
+                        if found_url_at.is_none()
+                            && let Some(url) = extract_auth_url(&text)
+                        {
+                            if has_newline_after(&text, &url) {
+                                if extract_user_code(&text).is_some() {
+                                    break;
+                                }
+                                found_url_at = Some(tokio::time::Instant::now());
+                            }
+                        } else if found_url_at.is_some() && extract_user_code(&text).is_some() {
+                            break;
+                        }
+                        if total_bytes > MAX_SIGNIN_CAPTURE_BYTES {
+                            if found_url_at.is_none() {
+                                output_limit_exceeded = true;
+                            }
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+
+    drop(chunk_rx);
+
+    if output_limit_exceeded {
+        let _ = child.terminate().await;
+        pty_tail_handle.cancel();
+        return Err(HarnessError::Protocol(format!(
+            "{label} の認証出力が上限（{MAX_SIGNIN_CAPTURE_BYTES} バイト）を超えました"
+        )));
+    }
+
+    let text = String::from_utf8_lossy(&captured);
+    let Some(auth_url) = extract_auth_url(&text) else {
+        if abort.is_aborted() {
+            let _ = child.terminate().await;
+            pty_tail_handle.cancel();
+            return Ok(SigninBeginOutcome::Cancelled);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            let _ = child.terminate().await;
+            pty_tail_handle.cancel();
+            return Err(HarnessError::Protocol(format!(
+                "{label} の認証 URL の取得がタイムアウトしました"
+            )));
+        }
+
+        enum EofWaitStep {
+            Aborted,
+            TimedOut,
+            Exited(std::io::Result<std::process::ExitStatus>),
+        }
+        let step = tokio::select! {
+            biased;
+            () = abort.cancelled() => EofWaitStep::Aborted,
+            () = tokio::time::sleep_until(deadline) => EofWaitStep::TimedOut,
+            res = child.wait() => EofWaitStep::Exited(res),
+        };
+        match step {
+            EofWaitStep::Aborted => {
+                let _ = child.terminate().await;
+                pty_tail_handle.cancel();
+                return Ok(SigninBeginOutcome::Cancelled);
+            }
+            EofWaitStep::TimedOut => {
+                let _ = child.terminate().await;
+                pty_tail_handle.cancel();
+                return Err(HarnessError::Protocol(format!(
+                    "{label} の認証 URL の取得がタイムアウトしました"
+                )));
+            }
+            EofWaitStep::Exited(wait_res) => {
+                let exit_status = wait_res.ok();
+                let _ = child.terminate().await;
+                pty_tail_handle.cancel();
+                if looks_like_expired_error(&text) {
+                    return Err(HarnessError::SigninExpired(format!(
+                        "{label} の認証セッションが期限切れです"
+                    )));
+                }
+                if let Some(status) = exit_status
+                    && !status.success()
+                {
+                    return Err(HarnessError::CommandFailed(format!(
+                        "{label} のログインコマンドが失敗しました（{status}）"
+                    )));
+                }
+                return Err(HarnessError::Protocol(format!(
+                    "{label} の出力から認証 URL を取得できませんでした"
+                )));
+            }
+        }
+    };
+
+    let expires_in = match extract_expires_in_secs(&text) {
+        Some(0) => {
+            let _ = child.terminate().await;
+            pty_tail_handle.cancel();
+            return Err(HarnessError::SigninExpired(format!(
+                "{label} の認証 URL がすでに期限切れです"
+            )));
+        }
+        Some(secs) => secs,
+        None => DEFAULT_SIGNIN_EXPIRES_IN_SECS,
+    };
+    let user_code = extract_user_code(&text);
+
+    if abort.is_aborted() {
+        let _ = child.terminate().await;
+        pty_tail_handle.cancel();
+        return Ok(SigninBeginOutcome::Cancelled);
+    }
+
+    let code_input = user_code
+        .is_none()
+        .then(|| SigninCodeSubmitter::new(pty_writer.clone()));
+    let (done_tx, done_rx) = oneshot::channel();
+
+    tokio::spawn(async move {
+        let _keep_writer = pty_writer;
+        let expiry_sleep = tokio::time::sleep(Duration::from_secs(expires_in));
+        tokio::pin!(expiry_sleep);
+
+        let outcome = tokio::select! {
+            biased;
+            () = abort.cancelled() => {
+                let _ = child.terminate().await;
+                pty_tail_handle.cancel();
+                SigninWaitOutcome::Cancelled
+            }
+            () = &mut expiry_sleep => {
+                let _ = child.terminate().await;
+                pty_tail_handle.cancel();
+                SigninWaitOutcome::Expired
+            }
+            res = child.wait() => {
+                if process::is_group_alive(child.pgid()) {
+                    let _ = child.terminate().await;
+                }
+                match res {
+                    Ok(status) if status.success() => {
+                        pty_tail_handle.cancel();
+                        SigninWaitOutcome::Completed
+                    }
+                    Ok(status) => {
+                        let tail = pty_tail_handle.finish_tail(Duration::from_millis(200)).await;
+                        if looks_like_expired_error(&tail) {
+                            SigninWaitOutcome::Expired
+                        } else {
+                            let msg = format!("{label} のサインインが失敗しました（{status}）");
+                            SigninWaitOutcome::Failed(msg)
+                        }
+                    }
+                    Err(_) => {
+                        pty_tail_handle.cancel();
+                        SigninWaitOutcome::Failed(format!(
+                            "{label} のサインインプロセスの待機に失敗しました"
+                        ))
+                    }
+                }
+            }
+        };
+        let _ = done_tx.send(outcome);
+    });
+
+    Ok(SigninBeginOutcome::Pending(PendingSignin {
+        response: AiSigninBeginResponse {
+            auth_url,
+            user_code,
+            expires_in,
+        },
+        completion: done_rx,
+        code_input,
     }))
 }
 
@@ -1049,5 +1363,121 @@ mod tests {
         };
         assert!(matches!(err2, HarnessError::Protocol(_)));
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn looks_like_oauth_code_input_distinguishes_codes_from_api_keys() {
+        assert!(looks_like_oauth_code_input("abc123#state456"));
+        assert!(looks_like_oauth_code_input(
+            "https://platform.claude.com/oauth/code/callback?code=abc&state=xyz"
+        ));
+        assert!(looks_like_oauth_code_input(
+            "http://localhost:53692/callback?code=abc&state=xyz"
+        ));
+        assert!(looks_like_oauth_code_input("code=abc&state=xyz"));
+
+        assert!(!looks_like_oauth_code_input(""));
+        assert!(!looks_like_oauth_code_input("sk-ant-api03-abcdef123456"));
+        assert!(!looks_like_oauth_code_input("sk-proj-abcdef123456"));
+        assert!(!looks_like_oauth_code_input("tok-codex-12345"));
+        assert!(!looks_like_oauth_code_input("#only-state"));
+        assert!(!looks_like_oauth_code_input("only-code#"));
+        assert!(!looks_like_oauth_code_input("a#b#c"));
+        assert!(!looks_like_oauth_code_input("code#state with space"));
+        assert!(!looks_like_oauth_code_input("https://example.com/no-code"));
+    }
+
+    #[tokio::test]
+    async fn spawn_pty_signin_process_captures_url_submits_code_and_enforces_limits() {
+        // 1. TTY 必須＋code#state 受信で完了するケース
+        let (_h1, s1) = abort_channel();
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            "if [ ! -t 0 ] || [ ! -t 1 ]; then exit 1; fi; \
+             echo 'Open https://claude.ai/oauth/authorize?code=true&state=s1'; \
+             printf 'Paste (code#state): '; \
+             IFS= read -r line || exit 1; \
+             line=$(printf '%s' \"$line\" | tr -d '\\r'); \
+             [ \"$line\" = 'c1#s1' ] && exit 0 || exit 2",
+        ]);
+        let pending =
+            match spawn_pty_signin_process(&mut cmd, Duration::from_secs(3), "TestPTY", s1)
+                .await
+                .unwrap()
+            {
+                SigninBeginOutcome::Pending(p) => p,
+                _ => panic!("Pending が返るべき"),
+            };
+        assert_eq!(
+            pending.response.auth_url,
+            "https://claude.ai/oauth/authorize?code=true&state=s1"
+        );
+        assert_eq!(pending.response.user_code, None);
+        let submitter = pending.code_input.expect("手動コード送信口が返るべき");
+        submitter.submit("c1#s1").await.unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(3), pending.completion)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome, SigninWaitOutcome::Completed);
+
+        // 2. 出力上限超過で即座に Protocol エラーになり機密を漏らさない
+        let canary = format!("pty-flood-canary-{}", std::process::id());
+        let (_h2, s2) = abort_channel();
+        let mut flood_cmd = Command::new("sh");
+        flood_cmd.args([
+            "-c",
+            &format!(
+                "python3 -c 'import sys; sys.stdout.write(\"A\"*70000+\"\\n\"); sys.stdout.flush()'; \
+                 echo 'https://example.test/{canary}'; sleep 30"
+            ),
+        ]);
+        let started = tokio::time::Instant::now();
+        let err =
+            match spawn_pty_signin_process(&mut flood_cmd, Duration::from_secs(5), "TestPTY", s2)
+                .await
+            {
+                Err(err) => err,
+                Ok(_) => panic!("出力上限超過は Err になるべき"),
+            };
+        assert!(matches!(err, HarnessError::Protocol(_)));
+        assert!(!err.to_string().contains(&canary));
+        assert!(started.elapsed() < Duration::from_secs(3));
+
+        // 3. github-copilot の既定ドメイン確認（blank for github.com）を自動で空行応答して URL/コード取得
+        let (_h3, s3) = abort_channel();
+        let mut gh_cmd = Command::new("sh");
+        gh_cmd.args([
+            "-c",
+            "if [ ! -t 0 ] || [ ! -t 1 ]; then exit 1; fi; \
+             printf 'GitHub Enterprise URL/domain (blank for github.com) (company.ghe.com): '; \
+             IFS= read -r domain || exit 1; \
+             echo 'Open https://github.com/login/device and enter code: GH12-3456'; \
+             sleep 30",
+        ]);
+        let gh_pending =
+            match spawn_pty_signin_process(&mut gh_cmd, Duration::from_secs(3), "TestPTY", s3)
+                .await
+                .unwrap()
+            {
+                SigninBeginOutcome::Pending(p) => p,
+                _ => panic!("Pending が返るべき"),
+            };
+        assert_eq!(
+            gh_pending.response.auth_url,
+            "https://github.com/login/device"
+        );
+        assert_eq!(gh_pending.response.user_code.as_deref(), Some("GH12-3456"));
+        assert!(
+            gh_pending.code_input.is_none(),
+            "デバイスコード方式では code_input は None であるべき"
+        );
+        _h3.abort();
+        let gh_outcome = tokio::time::timeout(Duration::from_secs(3), gh_pending.completion)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(gh_outcome, SigninWaitOutcome::Cancelled);
     }
 }
