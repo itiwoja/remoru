@@ -1,0 +1,362 @@
+// SCR-002 初回接続画面。
+// 見た目は web/src/connect.css（.connect-card 等）と web/src/connect.ts の構造に合わせる。
+// exe 版では conn.remember と conn.httpWarning は出さない（docs/design/02_ui.md「Web 版の違い」）。
+// IME 注意事項（docs/design/02_ui.md 冒頭）：
+// - 変換中は selection-background-color を透明にする
+// - プレースホルダーは text と preedit-text が両方空のときだけ出す
+
+import { Theme } from "theme.slint";
+import { Tr } from "strings.slint";
+
+component LangButton inherits FocusScope {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 26px;
+    // FocusScope は子の推奨幅を拾わないので、文字幅＋左右の余白を明示する
+    min-width: label-text.preferred-width + 18px;
+    preferred-width: self.min-width;
+
+    key-pressed(event) => {
+        if event.text == Key.Return || event.text == " " {
+            root.clicked();
+            return accept;
+        }
+        return reject;
+    }
+
+    Rectangle {
+        border-radius: 7px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.accent-line;
+
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-radius: 6px;
+            background: root.active ? Theme.panel : transparent;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                alignment: center;
+
+                label-text := Text {
+                    text: root.label;
+                    font-family: Theme.sans;
+                    font-size: Theme.font-size * 11.5 / 14;
+                    font-weight: 600;
+                    color: root.active ? Theme.accent-hover : Theme.text-2;
+                    vertical-alignment: center;
+                }
+            }
+
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    root.clicked();
+                }
+            }
+        }
+    }
+}
+
+component ConnectInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <InputType> input-type: InputType.text;
+    in property <bool> enabled: true;
+    callback accepted();
+
+    public function focus-input() {
+        input.focus();
+    }
+
+    height: 42px;
+    border-radius: 10px;
+    border-width: input.has-focus ? 2px : 0px;
+    border-color: Theme.accent-line;
+
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-radius: 8px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent : Theme.border;
+        clip: true;
+
+        TouchArea {
+            mouse-cursor: MouseCursor.text;
+            clicked => {
+                input.focus();
+            }
+        }
+
+        if root.placeholder != "" && input.text == "" && input.preedit-text == "" : Text {
+            x: 12px;
+            width: parent.width - 24px;
+            height: parent.height;
+            text: root.placeholder;
+            font-family: Theme.mono;
+            font-size: Theme.font-size;
+            color: Theme.text-3;
+            vertical-alignment: center;
+        }
+
+        input := TextInput {
+            x: 12px;
+            y: 0px;
+            width: parent.width - 24px;
+            height: parent.height;
+            text <=> root.text;
+            input-type: root.input-type;
+            enabled: root.enabled;
+            single-line: true;
+            font-family: Theme.mono;
+            font-size: Theme.font-size;
+            color: Theme.text;
+            vertical-alignment: center;
+            // IME 変換中は選択範囲の色を透明にする（docs/design/02_ui.md 冒頭）
+            selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
+            selection-foreground-color: Theme.text;
+
+            accepted => {
+                root.accepted();
+            }
+        }
+    }
+}
+
+component PrimaryButton inherits FocusScope {
+    in property <string> label;
+    in property <bool> disabled: false;
+    callback clicked();
+
+    height: 42px;
+
+    key-pressed(event) => {
+        if !root.disabled && (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
+        }
+        return reject;
+    }
+
+    Rectangle {
+        border-radius: 10px;
+        border-width: root.has-focus && !root.disabled ? 2px : 0px;
+        border-color: Theme.accent-line;
+
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-radius: 8px;
+            background: !root.disabled && ta.has-hover ? Theme.accent-hover : Theme.accent;
+            opacity: root.disabled ? 0.45 : 1.0;
+
+            Text {
+                text: root.label;
+                font-family: Theme.sans;
+                font-size: Theme.font-size * 13.5 / 14;
+                font-weight: 500;
+                color: Theme.accent-text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            ta := TouchArea {
+                enabled: !root.disabled;
+                mouse-cursor: root.disabled ? MouseCursor.default : MouseCursor.pointer;
+                clicked => {
+                    root.clicked();
+                }
+            }
+        }
+    }
+}
+
+export component ConnectScreen inherits Rectangle {
+    in-out property <string> address;
+    in-out property <string> token;
+    in property <string> language: "ja";
+    in property <bool> connecting: false;
+    in property <string> status-text;
+    in property <bool> status-is-error: false;
+
+    callback connect-clicked(string, string);
+    callback set-language(string);
+
+    public function focus-address() {
+        address-field.focus-input();
+    }
+
+    init => {
+        address-field.focus-input();
+    }
+
+    background: transparent;
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding: 24px;
+        alignment: center;
+
+        HorizontalLayout {
+            alignment: center;
+
+            // .connect-card（幅最大 420px・panel 背景・border・radius 12px・padding 24px・gap 14px）
+            Rectangle {
+                width: min(420px, max(260px, root.width - 48px));
+                background: Theme.panel;
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+                drop-shadow-blur: 20px;
+                drop-shadow-offset-y: 6px;
+                drop-shadow-color: Theme.shadow;
+
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 14px;
+
+                    // .connect-head：タイトル＋右上に言語切替（ja / en）
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: space-between;
+
+                        Text {
+                            text: Tr.s.conn-title;
+                            font-family: Theme.sans;
+                            font-size: 18px;
+                            font-weight: 600;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+
+                        Rectangle {
+                            background: Theme.panel-2;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            border-radius: 8px;
+
+                            HorizontalLayout {
+                                padding: 2px;
+                                spacing: 2px;
+
+                                LangButton {
+                                    label: Tr.s.settings-language-ja;
+                                    active: root.language == "ja";
+                                    clicked => {
+                                        root.set-language("ja");
+                                    }
+                                }
+
+                                LangButton {
+                                    label: Tr.s.settings-language-en;
+                                    active: root.language == "en";
+                                    clicked => {
+                                        root.set-language("en");
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // .connect-hint
+                    Text {
+                        text: Tr.s.conn-install-hint;
+                        font-family: Theme.sans;
+                        font-size: Theme.font-size * 13 / 14;
+                        line-height-factor: Theme.line-height-body;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+
+                    // .connect-form
+                    VerticalLayout {
+                        spacing: 12px;
+
+                        // アドレス入力
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            Text {
+                                text: Tr.s.conn-address;
+                                font-family: Theme.sans;
+                                font-size: Theme.font-size * 13 / 14;
+                                color: Theme.text-2;
+                            }
+
+                            address-field := ConnectInput {
+                                text <=> root.address;
+                                placeholder: "dev-server-01:4649";
+                                enabled: !root.connecting;
+                                accepted => {
+                                    token-field.focus-input();
+                                }
+                            }
+                        }
+
+                        // ペアリングトークン入力（伏せ字）
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            Text {
+                                text: Tr.s.conn-token;
+                                font-family: Theme.sans;
+                                font-size: Theme.font-size * 13 / 14;
+                                color: Theme.text-2;
+                            }
+
+                            token-field := ConnectInput {
+                                text <=> root.token;
+                                input-type: InputType.password;
+                                enabled: !root.connecting;
+                                accepted => {
+                                    if !root.connecting {
+                                        root.connect-clicked(root.address, root.token);
+                                    }
+                                }
+                            }
+                        }
+
+                        // 接続ボタン
+                        PrimaryButton {
+                            label: Tr.s.conn-connect;
+                            disabled: root.connecting;
+                            clicked => {
+                                root.connect-clicked(root.address, root.token);
+                            }
+                        }
+
+                        // .connect-status（状態行）
+                        Rectangle {
+                            min-height: 20px;
+
+                            Text {
+                                width: parent.width;
+                                text: root.status-text;
+                                font-family: Theme.sans;
+                                font-size: Theme.font-size * 13 / 14;
+                                line-height-factor: Theme.line-height-body;
+                                color: root.status-is-error ? Theme.del : Theme.text-2;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

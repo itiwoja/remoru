@@ -4,8 +4,48 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+name = "remoru_client"
+path = "src/lib.rs"
+
+[[bin]]
+name = "remoru-client"
+path = "src/main.rs"
+
 [dependencies]
 remoru-protocol = { version = "0.1.0", path = "../remoru-protocol" }
+# femtovg（OpenGL）は入れない。docs/design/03_architecture.md「技術」
+slint = { version = "1.19.1", default-features = false, features = [
+  "std",
+  "compat-1-18",
+  "backend-winit",
+  "renderer-software",
+  "accessibility",
+] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
+tokio-tungstenite = "0.30.0"
+futures-util = "0.3.34"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "0.9.12"
+dirs = "7.0.0"
+sys-locale = "0.3.2"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
-[lints]
-workspace = true
+[build-dependencies]
+slint-build = "1.19.1"
+serde_json = "1.0.154"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["full", "test-util"] }
+
+# Slint の生成コードが `#[allow(unsafe_code)]` を付けるため、forbid ではなく deny にする。
+# 手で書くコードでは unsafe を使わない（allow を書いてよいのは src/lib.rs の ui モジュールだけ）。
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
