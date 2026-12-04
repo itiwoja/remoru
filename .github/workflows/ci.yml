@@ -9,6 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: remoru-client 用のシステムライブラリ
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -34,3 +38,33 @@ jobs:
         run: cargo test --workspace
       - name: protocol.gen.ts が最新か
         run: git diff --exit-code web/src/protocol.gen.ts
+
+  windows-exe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-exe-x86_64-pc-windows-msvc
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-xwin
+      - name: xwin の SDK キャッシュ
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/cargo-xwin
+          key: cargo-xwin-sdk-v1
+      - name: Windows exe のビルド
+        run: >-
+          cargo xwin build -p remoru-client --release
+          --target x86_64-pc-windows-msvc
+      - name: remoru-client.exe の保存
+        uses: actions/upload-artifact@v4
+        with:
+          name: remoru-client-windows-x86_64
+          path: target/x86_64-pc-windows-msvc/release/remoru-client.exe
+          retention-days: 7
+          if-no-files-found: error

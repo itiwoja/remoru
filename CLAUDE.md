@@ -24,6 +24,7 @@ cargo fmt && cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 (cd web && npm ci && npm run build)  # ホストは web/dist を埋め込むので先に作る
 node scripts/check-i18n.mjs          # ja / en のキーがそろっているか
+cargo xwin build -p remoru-client --release --target x86_64-pc-windows-msvc  # Windows 向け exe を作る
 ```
 
 ## 決まり
