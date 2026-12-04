@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use remoru_client::conn::task::{ConnOptions, spawn};
-use remoru_client::conn::{ConnCommand, ConnEnvelope, ConnEvent};
+use remoru_client::conn::{ConnCommand, ConnEnvelope, ConnEvent, IdGen};
 use remoru_client::state::{ConnPhase, ConnState};
 use remoru_protocol::conn::{ClientOs, ConnHello, ConnResync, ConnWelcome};
 use remoru_protocol::{Envelope, ErrorBody, ErrorCode, HarnessKind, PROTOCOL_VERSION};
@@ -156,7 +156,7 @@ async fn hello_and_welcome_initial() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
 
         cmd_tx
             .send(ConnCommand::Connect {
@@ -208,7 +208,7 @@ async fn auth_failed_denies_and_does_not_reconnect() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
 
         cmd_tx
             .send(ConnCommand::Connect {
@@ -263,7 +263,7 @@ async fn protocol_version_mismatch_does_not_reconnect() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
 
         cmd_tx
             .send(ConnCommand::Connect {
@@ -313,7 +313,7 @@ async fn superseded_waits_for_reconnect_here() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
 
         cmd_tx
             .send(ConnCommand::Connect {
@@ -398,7 +398,7 @@ async fn reconnect_resyncs_from_max_seq_and_emits_resync_done() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         let mut state = ConnState::default();
 
         cmd_tx
@@ -522,7 +522,7 @@ async fn resync_seq_too_old_emits_event() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         let mut state = ConnState::default();
 
         cmd_tx
@@ -591,7 +591,7 @@ async fn ping_from_host_receives_pong() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options, cmd_rx, ev_tx);
+        let handle = spawn(options, IdGen::new(), cmd_rx, ev_tx);
 
         cmd_tx
             .send(ConnCommand::Connect {
@@ -652,7 +652,7 @@ async fn idle_timeout_disconnects_and_reconnects() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options, cmd_rx, ev_tx);
+        let handle = spawn(options, IdGen::new(), cmd_rx, ev_tx);
 
         cmd_tx
             .send(ConnCommand::Connect {
@@ -707,11 +707,12 @@ async fn send_is_dropped_before_welcome_and_sent_after() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
 
         // 未接続時の Send は捨てられる
         cmd_tx
             .send(ConnCommand::Send {
+                id: "c-900001".to_string(),
                 kind: "repo.list".to_string(),
                 data: serde_json::json!({ "stage": "before_connect" }),
             })
@@ -736,6 +737,7 @@ async fn send_is_dropped_before_welcome_and_sent_after() {
         // welcome 受信前の Send も捨てられる
         cmd_tx
             .send(ConnCommand::Send {
+                id: "c-900001".to_string(),
                 kind: "repo.list".to_string(),
                 data: serde_json::json!({ "stage": "before_welcome" }),
             })
@@ -756,6 +758,7 @@ async fn send_is_dropped_before_welcome_and_sent_after() {
         // welcome 後の Send は届く
         cmd_tx
             .send(ConnCommand::Send {
+                id: "c-900001".to_string(),
                 kind: "repo.list".to_string(),
                 data: serde_json::json!({ "stage": "after_welcome" }),
             })
@@ -786,7 +789,7 @@ async fn welcome_timeout_disconnects_and_reconnects() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options, cmd_rx, ev_tx);
+        let handle = spawn(options, IdGen::new(), cmd_rx, ev_tx);
 
         cmd_tx
             .send(ConnCommand::Connect {
@@ -842,7 +845,7 @@ async fn connect_switches_host_and_resets_session() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         let mut state = ConnState::default();
 
         // ホスト 1 へ接続
@@ -938,7 +941,7 @@ async fn resync_internal_error_keeps_cursor_and_retries_from_same_seq() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         let mut state = ConnState::default();
 
         cmd_tx
@@ -1034,7 +1037,7 @@ async fn internal_deny_before_welcome_reconnects() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         let mut state = ConnState::default();
 
         cmd_tx
@@ -1099,7 +1102,7 @@ async fn internal_deny_after_welcome_reconnects_and_resyncs() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         let mut state = ConnState::default();
 
         cmd_tx
@@ -1164,7 +1167,7 @@ async fn invalid_param_deny_does_not_reconnect() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
 
         cmd_tx
             .send(ConnCommand::Connect {
@@ -1218,7 +1221,7 @@ async fn disconnect_emits_stopped_from_connected_connecting_and_backoff() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options, cmd_rx, ev_tx);
+        let handle = spawn(options, IdGen::new(), cmd_rx, ev_tx);
         let mut state = ConnState::default();
 
         // Idle 中の Disconnect ではイベントを出さない
@@ -1338,7 +1341,7 @@ async fn resync_timeout_despite_pings_keeps_cursor_and_reconnects() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options, cmd_rx, ev_tx);
+        let handle = spawn(options, IdGen::new(), cmd_rx, ev_tx);
         let mut state = ConnState::default();
 
         cmd_tx
@@ -1427,7 +1430,7 @@ async fn resync_mismatched_ref_does_not_complete_and_times_out() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options, cmd_rx, ev_tx);
+        let handle = spawn(options, IdGen::new(), cmd_rx, ev_tx);
         let mut state = ConnState::default();
 
         cmd_tx
@@ -1504,7 +1507,7 @@ async fn write_timeout_cuts_stalled_send_before_idle_timeout() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options, cmd_rx, ev_tx);
+        let handle = spawn(options, IdGen::new(), cmd_rx, ev_tx);
 
         cmd_tx
             .send(ConnCommand::Connect {
@@ -1526,6 +1529,7 @@ async fn write_timeout_cuts_stalled_send_before_idle_timeout() {
         for _ in 0..128 {
             cmd_tx
                 .send(ConnCommand::Send {
+                    id: "c-900001".to_string(),
                     kind: "chat.send".to_string(),
                     data: serde_json::json!({ "body": big_payload }),
                 })
@@ -1561,7 +1565,7 @@ async fn stalled_write_is_interrupted_by_disconnect() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options, cmd_rx, ev_tx);
+        let handle = spawn(options, IdGen::new(), cmd_rx, ev_tx);
 
         cmd_tx
             .send(ConnCommand::Connect {
@@ -1582,6 +1586,7 @@ async fn stalled_write_is_interrupted_by_disconnect() {
         for _ in 0..128 {
             cmd_tx
                 .send(ConnCommand::Send {
+                    id: "c-900001".to_string(),
                     kind: "chat.send".to_string(),
                     data: serde_json::json!({ "body": big_payload }),
                 })
@@ -1620,7 +1625,7 @@ async fn pre_welcome_pong_flush_respects_remaining_welcome_timeout() {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options, cmd_rx, ev_tx);
+        let handle = spawn(options, IdGen::new(), cmd_rx, ev_tx);
 
         cmd_tx
             .send(ConnCommand::Connect {
@@ -1683,7 +1688,7 @@ async fn assert_shutdown_ends_task(
 async fn shutdown_from_idle_ends_task() {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-    let handle = spawn(short_options(), cmd_rx, ev_tx);
+    let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
     assert_shutdown_ends_task(&cmd_tx, handle, &mut ev_rx).await;
 }
 
@@ -1695,7 +1700,7 @@ async fn shutdown_from_connected_closes_ws_and_ends_task() {
         let addr = listener.local_addr().unwrap().to_string();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         cmd_tx
             .send(ConnCommand::Connect {
                 address: addr,
@@ -1731,7 +1736,7 @@ async fn shutdown_during_backoff_ends_task() {
         options.backoff_max = Duration::from_secs(30);
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options, cmd_rx, ev_tx);
+        let handle = spawn(options, IdGen::new(), cmd_rx, ev_tx);
         cmd_tx
             .send(ConnCommand::Connect {
                 address: addr,
@@ -1762,7 +1767,7 @@ async fn shutdown_during_stalled_write_ends_task() {
         options.write_timeout = Duration::from_secs(10);
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options, cmd_rx, ev_tx);
+        let handle = spawn(options, IdGen::new(), cmd_rx, ev_tx);
         cmd_tx
             .send(ConnCommand::Connect {
                 address: addr,
@@ -1779,6 +1784,7 @@ async fn shutdown_during_stalled_write_ends_task() {
         for _ in 0..128 {
             cmd_tx
                 .send(ConnCommand::Send {
+                    id: "c-900001".to_string(),
                     kind: "chat.send".to_string(),
                     data: serde_json::json!({ "body": big }),
                 })
@@ -1800,7 +1806,7 @@ async fn welcome_with_wrong_ref_is_rejected_and_reconnects() {
         let addr = listener.local_addr().unwrap().to_string();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         cmd_tx
             .send(ConnCommand::Connect {
                 address: addr,
@@ -1849,7 +1855,7 @@ async fn welcome_with_wrong_version_is_denied_without_reconnect() {
         let addr = listener.local_addr().unwrap().to_string();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         cmd_tx
             .send(ConnCommand::Connect {
                 address: addr,
@@ -1887,7 +1893,7 @@ async fn seq_before_welcome_does_not_move_cursor() {
         let addr = listener.local_addr().unwrap().to_string();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         cmd_tx
             .send(ConnCommand::Connect {
                 address: addr,
@@ -1939,7 +1945,7 @@ async fn events_carry_latest_connect_generation() {
         let addr = listener.local_addr().unwrap().to_string();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         cmd_tx
             .send(ConnCommand::Connect {
                 address: addr.clone(),
@@ -2002,7 +2008,7 @@ async fn welcome_with_error_is_rejected_and_reconnects() {
         let addr = listener.local_addr().unwrap().to_string();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         cmd_tx
             .send(ConnCommand::Connect {
                 address: addr,
@@ -2060,7 +2066,7 @@ async fn shutdown_during_handshake_and_welcome_wait_ends_task() {
         options.welcome_timeout = Duration::from_secs(30);
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options.clone(), cmd_rx, ev_tx);
+        let handle = spawn(options.clone(), IdGen::new(), cmd_rx, ev_tx);
         cmd_tx
             .send(ConnCommand::Connect {
                 address: addr.clone(),
@@ -2078,7 +2084,7 @@ async fn shutdown_during_handshake_and_welcome_wait_ends_task() {
         // (b) hello を受けたまま welcome を返さない
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(options, cmd_rx, ev_tx);
+        let handle = spawn(options, IdGen::new(), cmd_rx, ev_tx);
         cmd_tx
             .send(ConnCommand::Connect {
                 address: addr,
@@ -2107,7 +2113,7 @@ async fn reconnect_here_keeps_generation() {
         let addr = listener.local_addr().unwrap().to_string();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let handle = spawn(short_options(), cmd_rx, ev_tx);
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
         cmd_tx
             .send(ConnCommand::Connect {
                 address: addr,
@@ -2139,6 +2145,58 @@ async fn reconnect_here_keeps_generation() {
             ConnEvent::Welcome { .. }
         ));
         drop(ws1);
+        drop(cmd_tx);
+        handle.await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+/// 利用者側が振った id がそのままホストに届き、応答の ref がイベントで返る
+#[tokio::test]
+async fn send_uses_given_id() {
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+
+        let ids = IdGen::new();
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let handle = spawn(short_options(), ids.clone(), cmd_rx, ev_tx);
+
+        cmd_tx
+            .send(ConnCommand::Connect {
+                address: addr,
+                token: "tok".to_string(),
+                generation: GEN,
+            })
+            .unwrap();
+        let mut ws = accept_ws(&listener).await;
+        let hello = recv_envelope(&mut ws).await;
+        send_envelope(&mut ws, &make_welcome_env(&hello.id, &make_welcome(1))).await;
+        let _ = recv_event(&mut ev_rx).await; // Connecting
+        let _ = recv_event(&mut ev_rx).await; // Welcome
+
+        let my_id = ids.next();
+        cmd_tx
+            .send(ConnCommand::Send {
+                id: my_id.clone(),
+                kind: "repo.list".to_string(),
+                data: serde_json::json!({}),
+            })
+            .unwrap();
+        let sent = recv_envelope(&mut ws).await;
+        assert_eq!(sent.id, my_id);
+        assert_ne!(sent.id, hello.id, "hello と同じ採番器から別の id になる");
+
+        let mut reply = make_resync_response(&my_id, None);
+        reply.kind = "repo.list".to_string();
+        send_envelope(&mut ws, &reply).await;
+        match recv_event(&mut ev_rx).await {
+            ConnEvent::Message(env) => assert_eq!(env.r#ref.as_deref(), Some(my_id.as_str())),
+            other => panic!("Message のはず: {other:?}"),
+        }
+
         drop(cmd_tx);
         handle.await.unwrap();
     })

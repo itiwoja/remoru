@@ -1,0 +1,50 @@
+// 共通部品：ボタン・読み取り専用テキスト・IME の決まりに沿った入力。
+import { Theme } from "theme.slint";
+
+export component AppButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    callback clicked();
+    border-radius: 8px;
+    height: 32px;
+    background: root.primary ? Theme.accent : Theme.panel-2;
+    Text {
+        text: root.label;
+        color: root.primary ? Theme.accent-text : Theme.text;
+        font-size: Theme.font-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// 会話の文章・コマンドの出力用。選択・コピーできる読み取り専用 TextInput。
+export component ReadOnlyText inherits TextInput {
+    read-only: true;
+    wrap: word-wrap;
+    color: Theme.text;
+    font-size: Theme.font-size;
+    selection-background-color: Theme.accent-soft;
+    selection-foreground-color: Theme.text;
+}
+
+// 入力欄。IME 変換中は選択色を透明にし、プレースホルダーは text と preedit-text が両方空のときだけ出す。
+export component ImeInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    callback accepted();
+    if root.placeholder != "" && input.text == "" && input.preedit-text == "" : Text {
+        text: root.placeholder;
+        color: Theme.text-3;
+        font-size: Theme.font-size;
+        vertical-alignment: center;
+    }
+    input := TextInput {
+        text <=> root.text;
+        color: Theme.text;
+        font-size: Theme.font-size;
+        selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
+        selection-foreground-color: Theme.text;
+        accepted => { root.accepted(); }
+    }
+}

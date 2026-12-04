@@ -125,7 +125,14 @@ font_size = "normal" # small / normal / large
 send_key = "enter"   # enter / ctrl-enter / shift-enter
 sidebar_width = 264
 file_pane_width = 400
+
+[chat."<sessionId>"]   # SCR-006 で選んだ内容。スレッドごと
+harness = "pi"
+model = "anthropic/claude-sonnet-5-5"
+effort = "medium"    # 無ければ省く
 ```
+
+- 要求の `id` は、UI と接続タスクが共有するカウンタから振る（UI が応答の `ref` と対応させるため）。切断・接続先の変更で、応答を待っている要求はすべて失敗にする。期限は 30 秒、`ai.signin.*` だけ 90 秒（Web と同じ）
 
 - `AUTH_FAILED` を受けても保存済みのトークンは消さず、SCR-002 にエラーを出して入れ直しを待つ
 - 生存の判定：最後に何か（ping を含む）を受け取ってから 70 秒（ホストの ping 30 秒×2＋余裕）受け取れなければ、切断として再接続する

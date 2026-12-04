@@ -2,6 +2,7 @@
 //!
 //! 型は親（#20 の骨組み）が決めたもの。中身の実装とテストは作業単位 B。
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -98,6 +99,20 @@ impl std::fmt::Debug for HostEntry {
 pub struct Config {
     pub hosts: Vec<HostEntry>,
     pub ui: UiPrefs,
+    /// `[chat."<sessionId>"]`。SCR-006 で選んだ内容（スレッドごと）
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub chat: BTreeMap<String, ChatPref>,
+}
+
+/// `[chat."<sessionId>"]` の 1 件（docs/design/03_architecture.md「配置 > exe」）。
+/// 未知のキーは読み飛ばす（保存で消える。`[ui]` などと同じ方針）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatPref {
+    pub harness: remoru_protocol::HarnessKind,
+    pub model: String,
+    /// ハーネスが effort に対応しないときは省く
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -267,6 +282,25 @@ fn ensure_parent_dir(parent: &Path, target_path: &Path) -> Result<(), ConfigErro
 }
 
 impl Config {
+    /// セッションで選んだハーネス・モデル・effort。
+    pub fn chat_pref(&self, session_id: &str) -> Option<&ChatPref> {
+        self.chat.get(session_id)
+    }
+
+    /// セッションの選択を覚える。変わったら true（保存が要る）。
+    pub fn set_chat_pref(&mut self, session_id: &str, pref: ChatPref) -> bool {
+        if self.chat.get(session_id) == Some(&pref) {
+            return false;
+        }
+        self.chat.insert(session_id.to_string(), pref);
+        true
+    }
+
+    /// セッションの選択を消す（ワークツリーを消したとき）。あれば true。
+    pub fn remove_chat_pref(&mut self, session_id: &str) -> bool {
+        self.chat.remove(session_id).is_some()
+    }
+
     /// `ui.last_host` の接続先。無い・名前が見つからなければ None。
     pub fn last_host(&self) -> Option<&HostEntry> {
         let name = self.ui.last_host.as_deref()?;
@@ -379,6 +413,7 @@ file_pane_width = 400
                     sidebar_width: 264,
                     file_pane_width: 400,
                 },
+                chat: BTreeMap::new(),
             }
         );
     }
@@ -475,6 +510,7 @@ send_key = "ctrl-enter"
                 sidebar_width: 300,
                 file_pane_width: 450,
             },
+            chat: BTreeMap::new(),
         };
 
         save(&path, &config).unwrap();
@@ -509,6 +545,7 @@ send_key = "ctrl-enter"
                 token: "secret-tok".to_string(),
             }],
             ui: UiPrefs::default(),
+            chat: BTreeMap::new(),
         };
 
         save(&path, &config).unwrap();
@@ -631,6 +668,7 @@ send_key = "ctrl-enter"
                 token: "tok-orig".to_string(),
             }],
             ui: UiPrefs::default(),
+            chat: BTreeMap::new(),
         };
         save(&path, &original).unwrap();
         let before = std::fs::read(&path).unwrap();
@@ -643,6 +681,7 @@ send_key = "ctrl-enter"
                 token: "tok-new".to_string(),
             }],
             ui: UiPrefs::default(),
+            chat: BTreeMap::new(),
         };
         let result = save(&path, &updated);
         // tempdir の後片付けが失敗しないよう先に権限を戻す
@@ -804,6 +843,69 @@ send_key = "ctrl-enter"
     }
 
     #[test]
+    fn chat_pref_roundtrip_and_effort_optional() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut cfg = Config::default();
+        assert!(cfg.set_chat_pref(
+            "s-1",
+            ChatPref {
+                harness: remoru_protocol::HarnessKind::ClaudeCode,
+                model: "anthropic/claude-sonnet-5-5".to_string(),
+                effort: Some("medium".to_string()),
+            },
+        ));
+        assert!(cfg.set_chat_pref(
+            "s-2",
+            ChatPref {
+                harness: remoru_protocol::HarnessKind::Pi,
+                model: "m".to_string(),
+                effort: None,
+            },
+        ));
+        // 同じ内容なら保存不要
+        assert!(!cfg.set_chat_pref(
+            "s-2",
+            ChatPref {
+                harness: remoru_protocol::HarnessKind::Pi,
+                model: "m".to_string(),
+                effort: None,
+            },
+        ));
+        save(&path, &cfg).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            raw.contains("[chat.s-1]") || raw.contains("[chat.\"s-1\"]"),
+            "{raw}"
+        );
+        assert!(raw.contains("harness = \"claude-code\""), "{raw}");
+        assert_eq!(raw.matches("effort").count(), 1, "effort は省く: {raw}");
+        assert_eq!(load(&path).unwrap(), cfg);
+        assert!(cfg.remove_chat_pref("s-1"));
+        assert!(!cfg.remove_chat_pref("s-1"));
+    }
+
+    #[test]
+    fn chat_pref_loads_without_effort_and_ignores_unknown_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let toml = r#"
+[chat."s-9"]
+harness = "opencode"
+model = "x/y"
+future_key = 1
+"#;
+        std::fs::write(&path, toml).unwrap();
+        let loaded = load(&path).unwrap();
+        let pref = loaded.chat_pref("s-9").unwrap();
+        assert_eq!(pref.harness, remoru_protocol::HarnessKind::Opencode);
+        assert_eq!(pref.effort, None);
+        // 空の chat は書き出さない
+        save(&path, &Config::default()).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("chat"));
+    }
+
+    #[test]
     fn host_entry_debug_redacts_token() {
         let entry = HostEntry {
             name: "dev-01".to_string(),
@@ -818,6 +920,7 @@ send_key = "ctrl-enter"
         let cfg = Config {
             hosts: vec![entry],
             ui: UiPrefs::default(),
+            chat: BTreeMap::new(),
         };
         assert!(!format!("{cfg:?}").contains("my-very-secret-token"));
     }

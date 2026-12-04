@@ -10,7 +10,7 @@ use remoru_client::app::{AppModel, BannerKind, Effect};
 use remoru_client::config::{self, Language};
 use remoru_client::conn::task::ConnOptions;
 use remoru_client::conn::{self, ConnCommand, ConnEnvelope};
-use remoru_client::{i18n, strings, theme, ui};
+use remoru_client::{i18n, strings, theme, ui, wire};
 use slint::ComponentHandle;
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -54,6 +54,7 @@ fn main() -> Result<(), slint::PlatformError> {
     sync_ui(&window, &initial_model, true);
 
     let model = Arc::new(Mutex::new(initial_model));
+    let ids_for_net = model.lock().map(|m| m.id_gen()).unwrap_or_default();
     let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel::<ConnCommand>();
     let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel::<ConnEnvelope>();
 
@@ -61,6 +62,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak_for_net = window.as_weak();
     let model_for_net = Arc::clone(&model);
     let cfg_path_for_net = config_path.clone();
+    let cmd_tx_for_net = cmd_tx.clone();
     let net_thread = match std::thread::Builder::new()
         .name("remoru-net".to_string())
         .spawn(move || {
@@ -75,11 +77,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             };
             rt.block_on(async move {
-                let conn_handle = conn::task::spawn(ConnOptions::default(), cmd_rx, ev_tx);
+                let conn_handle =
+                    conn::task::spawn(ConnOptions::default(), ids_for_net, cmd_rx, ev_tx);
                 while let Some(event) = ev_rx.recv().await {
                     let weak = weak_for_net.clone();
                     let model = Arc::clone(&model_for_net);
                     let cfg_path = cfg_path_for_net.clone();
+                    let cmd_tx_net = cmd_tx_for_net.clone();
                     if let Err(err) = slint::invoke_from_event_loop(move || {
                         let (effects, config_snapshot) = {
                             let mut guard = lock_model(&model);
@@ -95,7 +99,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             (effects, snapshot)
                         };
                         if let Some(cfg) = config_snapshot {
-                            run_effects(&effects, &cfg, cfg_path.as_deref());
+                            run_effects(&effects, &cfg, cfg_path.as_deref(), &cmd_tx_net);
                         }
                     }) {
                         tracing::debug!(
@@ -159,6 +163,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = window.as_weak();
         let model = Arc::clone(&model);
         let cfg_path = config_path.clone();
+        let cmd_tx_lang = cmd_tx.clone();
         window.on_set_language(move |code| {
             let lang = match code.as_str() {
                 "ja" => Language::Ja,
@@ -180,10 +185,54 @@ fn main() -> Result<(), slint::PlatformError> {
                 (effects, snapshot)
             };
             if let Some(cfg) = config_snapshot {
-                run_effects(&effects, &cfg, cfg_path.as_deref());
+                run_effects(&effects, &cfg, cfg_path.as_deref(), &cmd_tx_lang);
             }
         });
     }
+
+    // 領域ごとのコールバック結線
+    let ctx = wire::Ctx {
+        model: Arc::clone(&model),
+        cmd_tx: cmd_tx.clone(),
+        config_path: config_path.clone(),
+    };
+    wire::sidebar::bind(&window, &ctx);
+    wire::thread::bind(&window, &ctx);
+    wire::composer::bind(&window, &ctx);
+    wire::modals::bind(&window, &ctx);
+    wire::signin::bind(&window, &ctx);
+
+    // 1 秒ごとの時計（要求の期限・サインインの期限）
+    let started = std::time::Instant::now();
+    let tick_timer = slint::Timer::default();
+    {
+        let weak = window.as_weak();
+        let model = Arc::clone(&model);
+        let cmd_tx = cmd_tx.clone();
+        let cfg_path = config_path.clone();
+        tick_timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_secs(1),
+            move || {
+                let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let (effects, snapshot) = {
+                    let mut guard = lock_model(&model);
+                    let effects = guard.tick(now_ms);
+                    if let Some(win) = weak.upgrade() {
+                        sync_ui(&win, &guard, false);
+                    }
+                    let snapshot = (!effects.is_empty()).then(|| guard.config.clone());
+                    (effects, snapshot)
+                };
+                if let Some(cfg) = snapshot {
+                    run_effects(&effects, &cfg, cfg_path.as_deref(), &cmd_tx);
+                }
+            },
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    install_snapshot_hook(&window);
 
     // 起動時の自動接続（ui.last_host がある場合）
     if let Some(cmd) = startup_cmd
@@ -259,13 +308,45 @@ fn sync_ui(window: &ui::AppWindow, model: &AppModel, sync_inputs: bool) {
 
     window.set_banner_kind(to_ui_banner(model.banner()));
     window.set_connected(model.conn.can_send());
+    {
+        let main = window.global::<ui::MainState>();
+        main.set_sidebar_width(model.main.layout.sidebar_width as f32);
+        main.set_file_pane_width(model.main.layout.file_pane_width as f32);
+        main.set_sidebar_open(model.main.layout.sidebar_open);
+        main.set_files_open(model.main.layout.files_open);
+        main.set_connected(model.conn.can_send());
+        main.set_host_label(model.connected_host_name.clone().unwrap_or_default().into());
+    }
     window.set_connected_host(model.connected_host_name.clone().unwrap_or_default().into());
     window.set_host_version(model.host_version.clone().unwrap_or_default().into());
 }
 
-fn run_effects(effects: &[Effect], config: &config::Config, config_path: Option<&Path>) {
+fn run_effects(
+    effects: &[Effect],
+    config: &config::Config,
+    config_path: Option<&Path>,
+    cmd_tx: &tokio::sync::mpsc::UnboundedSender<ConnCommand>,
+) {
     for effect in effects {
         match effect {
+            Effect::Send { id, kind, data } => {
+                if cmd_tx
+                    .send(ConnCommand::Send {
+                        id: id.clone(),
+                        kind: kind.clone(),
+                        data: data.clone(),
+                    })
+                    .is_err()
+                {
+                    tracing::warn!("接続タスクへの送信コマンドの送信に失敗しました");
+                }
+            }
+            Effect::OpenUrl(url) => {
+                remoru_client::links::open_in_browser(url);
+            }
+            Effect::CopyText(_) | Effect::FocusComposer => {
+                // 結線は wire/* で入る（U1 の骨組みでは何もしない）
+            }
             Effect::SaveConfig => {
                 let Some(path) = config_path else {
                     tracing::warn!("設定ファイルの保存先が未確定のため保存を省略しました");
@@ -277,4 +358,94 @@ fn run_effects(effects: &[Effect], config: &config::Config, config_path: Option<
             }
         }
     }
+}
+
+/// デバッグビルド限定：環境変数 `REMORU_SNAPSHOT=<path>` のとき、数秒後に窓を PNG で保存する。
+#[cfg(debug_assertions)]
+fn install_snapshot_hook(window: &ui::AppWindow) {
+    let Some(path) = std::env::var_os("REMORU_SNAPSHOT") else {
+        return;
+    };
+    let weak = window.as_weak();
+    let timer = Box::new(slint::Timer::default());
+    timer.start(
+        slint::TimerMode::SingleShot,
+        std::time::Duration::from_secs(6),
+        move || {
+            let Some(win) = weak.upgrade() else { return };
+            match win.window().take_snapshot() {
+                Ok(buf) => {
+                    let bytes: Vec<u8> = buf
+                        .as_slice()
+                        .iter()
+                        .flat_map(|p| [p.r, p.g, p.b, p.a])
+                        .collect();
+                    match image_png(&path, buf.width(), buf.height(), &bytes) {
+                        Ok(()) => tracing::info!("スナップショットを保存しました"),
+                        Err(err) => tracing::warn!(error = %err, "スナップショットの保存に失敗"),
+                    }
+                }
+                Err(err) => tracing::warn!(error = %err, "スナップショットを撮れませんでした"),
+            }
+        },
+    );
+    Box::leak(timer);
+}
+
+#[cfg(debug_assertions)]
+fn image_png(path: &std::ffi::OsStr, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    // PNG エンコーダを依存に足さないため、無圧縮（stored）の zlib で書く最小実装
+    fn crc(data: &[u8]) -> u32 {
+        let mut c = 0xffff_ffffu32;
+        for &b in data {
+            c ^= u32::from(b);
+            for _ in 0..8 {
+                c = if c & 1 != 0 {
+                    0xedb8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
+            }
+        }
+        !c
+    }
+    fn adler(data: &[u8]) -> u32 {
+        let (mut a, mut b) = (1u32, 0u32);
+        for &x in data {
+            a = (a + u32::from(x)) % 65521;
+            b = (b + a) % 65521;
+        }
+        (b << 16) | a
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
+        out.extend((body.len() as u32).to_be_bytes());
+        let mut tagged = kind.to_vec();
+        tagged.extend(body);
+        out.extend(&tagged);
+        out.extend(crc(&tagged).to_be_bytes());
+    }
+    let row = width as usize * 4;
+    let mut raw = Vec::with_capacity((row + 1) * height as usize);
+    for line in rgba.chunks(row) {
+        raw.push(0);
+        raw.extend(line);
+    }
+    let mut z = vec![0x78, 0x01];
+    let mut blocks = raw.chunks(65535).peekable();
+    while let Some(b) = blocks.next() {
+        z.push(u8::from(blocks.peek().is_none()));
+        z.extend((b.len() as u16).to_le_bytes());
+        z.extend((!(b.len() as u16)).to_le_bytes());
+        z.extend(b);
+    }
+    z.extend(adler(&raw).to_be_bytes());
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    let mut ihdr = Vec::new();
+    ihdr.extend(width.to_be_bytes());
+    ihdr.extend(height.to_be_bytes());
+    ihdr.extend([8, 6, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &ihdr);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    std::fs::write(path, out).map_err(|e| e.to_string())
 }

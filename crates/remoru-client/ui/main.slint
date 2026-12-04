@@ -1,0 +1,63 @@
+// SCR-001 本体：タブレール・サイドバー・チャット・ファイルペインの 4 列。
+import { Theme } from "theme.slint";
+import { Tr } from "strings.slint";
+
+export global MainState {
+    in property <length> sidebar-width: 264px;
+    in property <length> file-pane-width: 400px;
+    in property <bool> sidebar-open: true;
+    in property <bool> files-open: true;
+    in property <string> host-label;
+    in property <bool> connected;
+}
+
+export component MainScreen inherits Rectangle {
+    background: Theme.bg;
+    HorizontalLayout {
+        spacing: 0px;
+        // タブレール
+        Rectangle {
+            width: 48px;
+            background: Theme.sidebar;
+            Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+        }
+        // サイドバー
+        if MainState.sidebar-open : Rectangle {
+            width: MainState.sidebar-width;
+            background: Theme.sidebar;
+            Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+            Text {
+                x: 12px;
+                y: parent.height - 32px;
+                text: (MainState.connected ? Tr.s.conn-connected : Tr.s.conn-offline) + "  " + MainState.host-label;
+                color: Theme.text-2;
+                font-size: 12px;
+            }
+        }
+        // チャット
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.bg;
+            Text {
+                text: Tr.s.chat-empty;
+                color: Theme.text-2;
+                font-size: 20px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        // ファイルペイン（枠だけ。中身は #22）
+        if MainState.files-open : Rectangle {
+            width: MainState.file-pane-width;
+            background: Theme.panel;
+            Rectangle { x: 0px; width: 1px; background: Theme.border; }
+            Text {
+                text: Tr.s.files-title;
+                x: 16px;
+                y: 14px;
+                color: Theme.text-2;
+                font-size: Theme.font-size;
+            }
+        }
+    }
+}

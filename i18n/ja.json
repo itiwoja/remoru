@@ -190,5 +190,9 @@
   "error.sessionExists": "同じブランチのセッションがすでにあります",
   "error.seqTooOld": "履歴が古すぎるため取り直します",
   "error.internal": "ホストで内部エラーが起きました",
-  "error.unknown": "エラーが起きました"
+  "error.unknown": "エラーが起きました",
+  "shell.copyAll": "出力をすべてコピー",
+  "chat.copyMessage": "発言をコピー",
+  "sidebar.noRepos": "リポジトリがありません",
+  "chat.disconnectedDraft": "接続が切れています。下書きは残ります"
 }

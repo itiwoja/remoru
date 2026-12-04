@@ -6,7 +6,9 @@
 use remoru_protocol::ErrorCode;
 
 use crate::config::{Config, HostEntry, Language};
-use crate::conn::{ConnCommand, ConnEnvelope, ConnEvent};
+use crate::conn::{ConnCommand, ConnEnvelope, ConnEvent, IdGen};
+use crate::main_model::MainModel;
+use crate::rpc::LocalFailure;
 use crate::state::{ConnPhase, ConnState};
 
 /// SCR-015 のバナー表示の種類。
@@ -35,10 +37,39 @@ impl BannerKind {
 }
 
 /// UI・状態遷移の結果として呼び出し元（main.rs）が実行する副作用。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Effect {
     /// `config.toml` を保存する
     SaveConfig,
+    /// ホストへ要求を送る（`ConnCommand::Send` にする。`id` は `IdGen` で振り済み）
+    Send {
+        id: String,
+        kind: String,
+        data: serde_json::Value,
+    },
+    /// 既定のブラウザで URL を開く（https だけ。`links::open_in_browser`）
+    OpenUrl(String),
+    /// クリップボードへ文字列をコピーする
+    CopyText(String),
+    /// 入力欄にフォーカスを戻す
+    FocusComposer,
+}
+
+impl std::fmt::Debug for Effect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SaveConfig => f.write_str("SaveConfig"),
+            Self::Send { id, kind, data } => f
+                .debug_struct("Send")
+                .field("id", id)
+                .field("kind", kind)
+                .field("data", &format_args!("<{} bytes>", data.to_string().len()))
+                .finish(),
+            Self::OpenUrl(url) => f.debug_tuple("OpenUrl").field(url).finish(),
+            Self::CopyText(text) => f.debug_tuple("CopyText").field(text).finish(),
+            Self::FocusComposer => f.write_str("FocusComposer"),
+        }
+    }
 }
 
 /// 接続エラーコードに対応する i18n 文言キー。
@@ -85,6 +116,11 @@ pub struct AppModel {
     pending_target: Option<(String, String)>,
     /// 直近に出した `Connect` の世代（これと違う世代のイベントは捨てる）
     generation: u64,
+    /// 本体画面（SCR-001〜010）の状態
+    pub main: MainModel,
+    ids: IdGen,
+    /// 現在時刻（ms。main.rs が `tick` で進める）
+    now_ms: u64,
 }
 
 /// トークンをログに出さないよう伏せる。
@@ -116,7 +152,12 @@ impl AppModel {
             ),
             None => (String::new(), String::new(), None),
         };
+        let ids = IdGen::new();
+        let main = MainModel::new(ids.clone(), &config);
         Self {
+            main,
+            ids,
+            now_ms: 0,
             config,
             conn: ConnState::default(),
             language,
@@ -131,6 +172,22 @@ impl AppModel {
         }
     }
 
+    /// 要求 ID の採番器（接続タスクと共有する）。
+    pub fn id_gen(&self) -> IdGen {
+        self.ids.clone()
+    }
+
+    /// 現在時刻（ms）を設定する。
+    pub fn set_now(&mut self, now_ms: u64) {
+        self.now_ms = now_ms;
+    }
+
+    /// 1 秒ごとの時計（期限切れの要求を失敗にする）。
+    pub fn tick(&mut self, now_ms: u64) -> Vec<Effect> {
+        self.now_ms = now_ms;
+        self.main.tick(&mut self.config, now_ms)
+    }
+
     /// 起動時に自動接続するコマンド。`ui.last_host` の接続先があれば `Connect`（世代を 1 増やす）。
     pub fn startup_command(&mut self) -> Option<ConnCommand> {
         let (address, token) = {
@@ -142,6 +199,8 @@ impl AppModel {
 
     /// `Connect` を作る。出すたびに世代を 1 増やして覚える。
     fn next_connect(&mut self, address: String, token: String) -> ConnCommand {
+        self.main
+            .on_connection_lost(LocalFailure::TargetChanged, &mut self.config, self.now_ms);
         self.generation = self.generation.saturating_add(1);
         ConnCommand::Connect {
             address,
@@ -308,6 +367,50 @@ impl AppModel {
             | ConnEvent::ResyncDone { .. }
             | ConnEvent::SeqTooOld { .. }
             | ConnEvent::Message(_) => {}
+        }
+
+        // 本体画面（応答待ちの失敗・一覧と履歴の取り直し・メッセージの振り分け）
+        let now = self.now_ms;
+        match event {
+            ConnEvent::Welcome { welcome, .. } => {
+                effects.extend(self.main.on_welcome(welcome, &mut self.config, now));
+            }
+            ConnEvent::ResyncDone { .. } | ConnEvent::SeqTooOld { .. } => {
+                effects.extend(self.main.on_resync(&mut self.config, now));
+            }
+            ConnEvent::Closed => {
+                effects.extend(self.main.on_connection_lost(
+                    LocalFailure::Closed,
+                    &mut self.config,
+                    now,
+                ));
+            }
+            ConnEvent::Stopped => {
+                effects.extend(self.main.on_connection_lost(
+                    LocalFailure::Stopped,
+                    &mut self.config,
+                    now,
+                ));
+            }
+            ConnEvent::Denied(_) => {
+                effects.extend(self.main.on_connection_lost(
+                    LocalFailure::Denied,
+                    &mut self.config,
+                    now,
+                ));
+            }
+            ConnEvent::TargetChanged => {
+                effects.extend(self.main.on_connection_lost(
+                    LocalFailure::TargetChanged,
+                    &mut self.config,
+                    now,
+                ));
+                self.main.reset(self.ids.clone(), &self.config);
+            }
+            ConnEvent::Message(env) => {
+                effects.extend(self.main.on_message(env, &mut self.config, now));
+            }
+            ConnEvent::Connecting { .. } => {}
         }
 
         effects

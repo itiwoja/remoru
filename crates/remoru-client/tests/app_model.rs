@@ -69,7 +69,7 @@ fn startup_with_last_host_emits_connect_command_and_prefills_fields() {
         welcome: sample_welcome("0.2.0", 10),
         reconnect: false,
     });
-    assert_eq!(effects, vec![Effect::SaveConfig]);
+    assert!(effects.contains(&Effect::SaveConfig));
     assert!(!model.shows_connect_screen());
     assert!(!model.is_connecting());
     assert_eq!(model.status_key(), None);
@@ -140,7 +140,7 @@ fn manual_connect_and_welcome_remembers_host_and_saves_config() {
         welcome: sample_welcome("0.1.0", 5),
         reconnect: false,
     });
-    assert_eq!(effects, vec![Effect::SaveConfig]);
+    assert!(effects.contains(&Effect::SaveConfig));
     assert!(!model.shows_connect_screen());
     assert_eq!(model.connected_host_name.as_deref(), Some("127.0.0.1"));
     assert_eq!(model.host_version.as_deref(), Some("0.1.0"));
@@ -236,7 +236,7 @@ fn disconnect_reconnect_and_reloading_banner_lifecycle() {
         welcome: sample_welcome("0.1.0", 20),
         reconnect: true,
     });
-    assert!(effects.is_empty());
+    assert!(!effects.contains(&Effect::SaveConfig));
     assert!(!model.shows_connect_screen());
     assert_eq!(model.banner(), BannerKind::Reloading);
     assert_eq!(model.banner().text_key(), Some("conn.reloading"));
@@ -337,7 +337,7 @@ fn language_switch_updates_config_and_requests_save() {
 
     // Ja -> En で config.ui.language が更新され SaveConfig が出る
     let effects = model.set_language(Language::En);
-    assert_eq!(effects, vec![Effect::SaveConfig]);
+    assert!(effects.contains(&Effect::SaveConfig));
     assert_eq!(model.language, Language::En);
     assert_eq!(model.config.ui.language, Some(Language::En));
 
@@ -347,7 +347,7 @@ fn language_switch_updates_config_and_requests_save() {
 
     // En -> Ja で再度 SaveConfig が出る
     let effects = model.set_language(Language::Ja);
-    assert_eq!(effects, vec![Effect::SaveConfig]);
+    assert!(effects.contains(&Effect::SaveConfig));
     assert_eq!(model.language, Language::Ja);
     assert_eq!(model.config.ui.language, Some(Language::Ja));
 }
@@ -394,7 +394,7 @@ fn token_reentered_after_auth_failed_is_saved_even_when_welcome_is_reconnect() {
         welcome: sample_welcome("0.1.0", 10),
         reconnect: false,
     });
-    assert_eq!(effects, vec![Effect::SaveConfig]);
+    assert!(effects.contains(&Effect::SaveConfig));
     assert_eq!(model.config.last_host().unwrap().token, "old-token");
 
     // 自動再接続の Welcome（pending なし）では保存しない
@@ -404,7 +404,10 @@ fn token_reentered_after_auth_failed_is_saved_even_when_welcome_is_reconnect() {
         welcome: sample_welcome("0.1.0", 12),
         reconnect: true,
     });
-    assert!(effects.is_empty(), "自動再接続で保存してはいけない");
+    assert!(
+        !effects.contains(&Effect::SaveConfig),
+        "自動再接続で保存してはいけない"
+    );
 
     // トークン再発行 → 再接続が AUTH_FAILED
     model.on_event(&ConnEvent::Closed);
@@ -421,7 +424,7 @@ fn token_reentered_after_auth_failed_is_saved_even_when_welcome_is_reconnect() {
         welcome: sample_welcome("0.1.0", 20),
         reconnect: true,
     });
-    assert_eq!(effects, vec![Effect::SaveConfig]);
+    assert!(effects.contains(&Effect::SaveConfig));
     assert_eq!(model.config.last_host().unwrap().token, "new-token");
 
     // 保存したら pending は消える（次の自動再接続では保存しない）
@@ -430,7 +433,7 @@ fn token_reentered_after_auth_failed_is_saved_even_when_welcome_is_reconnect() {
         welcome: sample_welcome("0.1.0", 21),
         reconnect: true,
     });
-    assert!(effects.is_empty());
+    assert!(!effects.contains(&Effect::SaveConfig));
 }
 
 /// 指摘 3: A の Welcome がキューに残っている間に B を接続 → A の Welcome は保存も Connected もしない
@@ -473,7 +476,7 @@ fn stale_generation_welcome_is_discarded_after_new_connect() {
             reconnect: false,
         },
     ));
-    assert_eq!(effects, vec![Effect::SaveConfig]);
+    assert!(effects.contains(&Effect::SaveConfig));
     assert_eq!(model.conn.phase, ConnPhase::Connected);
     let saved = model.config.last_host().unwrap();
     assert_eq!(saved.address, "host-b:4649");
@@ -489,4 +492,267 @@ fn app_model_debug_redacts_token() {
     let rendered = format!("{model:?}");
     assert!(!rendered.contains("top-secret-pairing-token"));
     assert!(rendered.contains("***"));
+}
+
+// ---- #21 U1：再読み込み・MainModel の振り分け ----
+
+fn sends(effects: &[Effect]) -> Vec<(String, serde_json::Value)> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Send { id, kind, data } => {
+                assert!(id.starts_with("c-"), "id={id}");
+                Some((kind.clone(), data.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn connected_model() -> AppModel {
+    let mut model = AppModel::new(Config::default(), Language::Ja);
+    model.on_connect_clicked("127.0.0.1:4649", "tok").unwrap();
+    model
+}
+
+fn select_worktree(model: &mut AppModel) {
+    model.main.sidebar.selected = Some(remoru_client::sidebar::Selection {
+        repo_id: "r-1".to_string(),
+        session_id: "s-1".to_string(),
+    });
+}
+
+#[test]
+fn welcome_requests_repo_list() {
+    let mut model = connected_model();
+    let effects = model.on_envelope(&env(
+        1,
+        ConnEvent::Welcome {
+            welcome: sample_welcome("0.1.0", 3),
+            reconnect: false,
+        },
+    ));
+    let s = sends(&effects);
+    assert!(s.iter().any(|(k, _)| k == "repo.list"), "{effects:?}");
+
+    // 応答は ref で引かれて一覧に入る
+    let id = effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::Send { id, kind, .. } if kind == "repo.list" => Some(id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let reply = remoru_protocol::Envelope {
+        v: 1,
+        id: "h-1".to_string(),
+        kind: "repo.list".to_string(),
+        r#ref: Some(id),
+        seq: None,
+        data: serde_json::json!({ "repos": [
+            { "repoId": "r-1", "name": "remoru", "defaultBranch": "main", "harness": "pi", "status": "ready" }
+        ]}),
+        error: None,
+    };
+    model.on_envelope(&env(1, ConnEvent::Message(reply)));
+    assert_eq!(model.main.sidebar.repos.len(), 1);
+    assert_eq!(model.main.tracker.pending_len(), 0);
+}
+
+#[test]
+fn resync_done_triggers_reload_effects() {
+    let mut model = connected_model();
+    select_worktree(&mut model);
+    let effects = model.on_envelope(&env(1, ConnEvent::ResyncDone { last_seq: 9 }));
+    let s = sends(&effects);
+    let kinds: Vec<&str> = s.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        kinds,
+        ["repo.list", "tree.list", "hist.load"],
+        "{effects:?}"
+    );
+    assert_eq!(s[1].1, serde_json::json!({ "repoId": "r-1" }));
+    assert_eq!(s[2].1, serde_json::json!({ "sessionId": "s-1" }));
+}
+
+#[test]
+fn seq_too_old_reloads_repos_trees_hist() {
+    let mut model = connected_model();
+    select_worktree(&mut model);
+    let effects = model.on_envelope(&env(1, ConnEvent::SeqTooOld { last_seq: 9 }));
+    let s = sends(&effects);
+    let kinds: Vec<&str> = s.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        kinds,
+        ["repo.list", "tree.list", "hist.load"],
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn closed_fails_pending_requests() {
+    let mut model = connected_model();
+    model.on_envelope(&env(
+        1,
+        ConnEvent::Welcome {
+            welcome: sample_welcome("0.1.0", 3),
+            reconnect: false,
+        },
+    ));
+    assert_eq!(model.main.tracker.pending_len(), 1);
+    model.on_envelope(&env(1, ConnEvent::Closed));
+    assert_eq!(model.main.tracker.pending_len(), 0);
+}
+
+#[test]
+fn tick_expires_requests() {
+    let mut model = connected_model();
+    model.set_now(0);
+    model.on_envelope(&env(
+        1,
+        ConnEvent::Welcome {
+            welcome: sample_welcome("0.1.0", 3),
+            reconnect: false,
+        },
+    ));
+    assert!(model.tick(29_000).is_empty());
+    assert_eq!(model.main.tracker.pending_len(), 1);
+    model.tick(30_000);
+    assert_eq!(model.main.tracker.pending_len(), 0);
+}
+
+#[test]
+fn welcome_then_resync_deduplicates_reload() {
+    for event in [
+        ConnEvent::ResyncDone { last_seq: 1 },
+        ConnEvent::SeqTooOld { last_seq: 1 },
+    ] {
+        let mut model = AppModel::new(Config::default(), Language::Ja);
+        model.main.sidebar.selected = Some(remoru_client::sidebar::Selection {
+            repo_id: "r".into(),
+            session_id: "s".into(),
+        });
+        let mut effects = model.on_event(&ConnEvent::Welcome {
+            welcome: sample_welcome("1", 1),
+            reconnect: true,
+        });
+        let kinds: Vec<_> = effects
+            .iter()
+            .filter_map(|e| {
+                if let Effect::Send { kind, .. } = e {
+                    Some(kind.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(kinds, vec!["repo.list", "tree.list", "hist.load"]);
+        effects.extend(model.on_event(&event));
+        for kind in ["repo.list", "tree.list", "hist.load"] {
+            assert_eq!(
+                effects
+                    .iter()
+                    .filter(|e| matches!(e, Effect::Send { kind: k, .. } if k == kind))
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn abort_failures_reach_composer() {
+    use remoru_client::composer::AbortKind;
+    use remoru_client::rpc::ReqKind;
+    for mode in 0..3 {
+        for kind in [AbortKind::Chat, AbortKind::Shell] {
+            let mut model = AppModel::new(Config::default(), Language::Ja);
+            let req = match kind {
+                AbortKind::Chat => ReqKind::ChatAbort {
+                    session_id: "s".into(),
+                },
+                AbortKind::Shell => ReqKind::ShellAbort {
+                    session_id: "s".into(),
+                },
+            };
+            let id = model.main.tracker.issue(req, 0);
+            match mode {
+                0 => {
+                    model.on_event(&ConnEvent::Message(remoru_protocol::Envelope {
+                        v: remoru_protocol::PROTOCOL_VERSION,
+                        id: "h".into(),
+                        kind: "error".into(),
+                        r#ref: Some(id),
+                        seq: None,
+                        data: serde_json::json!({}),
+                        error: Some(remoru_protocol::ErrorBody {
+                            code: remoru_protocol::ErrorCode::Internal,
+                            message: "failed".into(),
+                            details: None,
+                        }),
+                    }));
+                }
+                1 => {
+                    model.tick(30_000);
+                }
+                _ => {
+                    model.on_event(&ConnEvent::Closed);
+                }
+            }
+            assert!(
+                model
+                    .main
+                    .composer
+                    .abort_results
+                    .get(&("s".to_string(), kind))
+                    .unwrap()
+                    .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+fn same_target_connect_immediately_fails_pending() {
+    use remoru_client::composer::AbortKind;
+    use remoru_client::rpc::ReqKind;
+    let mut model = AppModel::new(Config::default(), Language::Ja);
+    model.on_connect_clicked("localhost:4649", "token").unwrap();
+    model.main.tracker.issue(
+        ReqKind::ChatAbort {
+            session_id: "s".into(),
+        },
+        0,
+    );
+    model.on_connect_clicked("localhost:4649", "token").unwrap();
+    assert_eq!(model.main.tracker.pending_len(), 0);
+    assert!(
+        model
+            .main
+            .composer
+            .abort_results
+            .get(&("s".to_string(), AbortKind::Chat))
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[test]
+fn send_debug_redacts_signin_token_data() {
+    let data = serde_json::json!({"token": "secret-token-123"});
+    let cmd = ConnCommand::Send {
+        id: "c-1".into(),
+        kind: "ai.signin.token".into(),
+        data: data.clone(),
+    };
+    let effect = Effect::Send {
+        id: "c-1".into(),
+        kind: "ai.signin.token".into(),
+        data,
+    };
+    for rendered in [format!("{cmd:?}"), format!("{effect:?}")] {
+        assert!(!rendered.contains("secret-token-123"), "{rendered}");
+        assert!(rendered.contains("ai.signin.token"));
+        assert!(rendered.contains("c-1"));
+    }
 }
