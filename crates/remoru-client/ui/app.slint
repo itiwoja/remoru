@@ -1,0 +1,157 @@
+// アプリの最上位ウィンドウ。
+// SCR-002（初回接続）・SCR-015（切断 / 置き換え済み / 読み直しバナー）・仮の接続中画面を切り替える。
+// テーマ（Theme）と文言辞書（Tr）は global で公開する。
+
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Strings, Tr } from "strings.slint";
+import { BannerKind, ConnBanner } from "banner.slint";
+import { ConnectScreen } from "connect.slint";
+
+export { Theme, Strings, Tr, BannerKind }
+
+export component AppWindow inherits Window {
+    title: Tr.s.app-name != "" ? Tr.s.app-name : "Remoru";
+    preferred-width: 960px;
+    preferred-height: 640px;
+    min-width: 480px;
+    min-height: 420px;
+    background: Theme.bg;
+    default-font-family: Theme.sans;
+    default-font-size: Theme.font-size;
+
+    // 画面・接続状態（Rust の AppModel から反映）
+    in property <bool> show-connect-screen: true;
+    in-out property <string> address;
+    in-out property <string> token;
+    in property <string> language: "ja";
+    in property <bool> connecting: false;
+    in property <string> status-text;
+    in property <bool> status-is-error: false;
+    in property <BannerKind> banner-kind: BannerKind.none;
+    in property <bool> connected: false;
+    in property <string> connected-host;
+    in property <string> host-version;
+
+    // OS のダークモード判定（ThemePref::System で参照）
+    out property <bool> os-dark: Palette.color-scheme == ColorScheme.dark;
+
+    callback connect-clicked(string, string);
+    callback reconnect-here();
+    callback set-language(string);
+
+    VerticalLayout {
+        padding: 0px;
+        spacing: 0px;
+
+        // SCR-015 切断・置き換え済み・履歴読み直し中バナー（接続画面以外のとき上部にインライン表示）
+        if !root.show-connect-screen && root.banner-kind != BannerKind.none : ConnBanner {
+            kind: root.banner-kind;
+            reconnect-here => {
+                root.reconnect-here();
+            }
+        }
+
+        // SCR-002 初回接続画面
+        if root.show-connect-screen : ConnectScreen {
+            vertical-stretch: 1;
+            address <=> root.address;
+            token <=> root.token;
+            language: root.language;
+            connecting: root.connecting;
+            status-text: root.status-text;
+            status-is-error: root.status-is-error;
+            connect-clicked(addr, tok) => {
+                root.connect-clicked(addr, tok);
+            }
+            set-language(lang) => {
+                root.set-language(lang);
+            }
+        }
+
+        // 接続中の仮画面（本体画面 SCR-001 は #21 の範囲）
+        if !root.show-connect-screen : Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 10px;
+
+                    // アプリのアイコン：紙色の地に、Yuji Syuku の「る」と朱の点（ui/mock/client.html）
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 8px;
+                        background: Theme.brand-bg;
+                        border-width: 1px;
+                        border-color: Theme.brand-border;
+
+                        Text {
+                            text: "る";
+                            font-family: Theme.brand-serif;
+                            font-size: 24px;
+                            color: Theme.brand-ink;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        Rectangle {
+                            x: 24px;
+                            y: 7px;
+                            width: 5px;
+                            height: 5px;
+                            border-radius: 2.5px;
+                            background: Theme.brand-dot;
+                        }
+                    }
+
+                    Text {
+                        text: Tr.s.app-name;
+                        font-family: Theme.sans;
+                        font-size: 22px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // 接続状態インジケータ（緑：接続中 / 赤：切断・置き換え済み）
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: root.connected ? Theme.ok : Theme.del;
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    Text {
+                        text: root.connected ? Tr.s.conn-connected : Tr.s.conn-offline;
+                        font-family: Theme.sans;
+                        font-size: Theme.font-size;
+                        color: root.connected ? Theme.text-2 : Theme.text-3;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if root.connected-host != "" : Text {
+                    text: root.host-version != ""
+                        ? root.connected-host + " (" + root.host-version + ")"
+                        : root.connected-host;
+                    font-family: Theme.mono;
+                    font-size: 13px;
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}

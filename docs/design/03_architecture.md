@@ -109,22 +109,28 @@ cargo workspace の3 crate と、npm の `web/`。依存は host・client・web 
 
 ### exe
 
-`config.toml`（0600）。Windows は `%APPDATA%\remoru\`、Linux は `~/.config/remoru/`。
+`config.toml`。Windows は `%APPDATA%\remoru\`、Linux は `~/.config/remoru/`（ファイル 0600・ディレクトリ 0700）。Windows では権限ビットを使わず、`%APPDATA%` の既定のユーザー ACL に任せる。保存は一時ファイルに書いてから rename する。
 
 ```toml
 [[hosts]]            # 接続先ごとに1つ
 name = "dev-server-01"
-address = "dev-server-01:4649"
+address = "dev-server-01:4649"  # ポートを省いたら 4649。ws:// は付けない
 token = "…"
 
 [ui]
-language = "ja"      # ja / en
+last_host = "dev-server-01"  # 起動時に自動で接続する先（最後に接続できた hosts.name）
+language = "ja"      # ja / en。無ければ OS のロケールが ja なら ja、それ以外は en
 theme = "system"     # light / dark / system
 font_size = "normal" # small / normal / large
 send_key = "enter"   # enter / ctrl-enter / shift-enter
 sidebar_width = 264
 file_pane_width = 400
 ```
+
+- `AUTH_FAILED` を受けても保存済みのトークンは消さず、SCR-002 にエラーを出して入れ直しを待つ
+- 生存の判定：最後に何か（ping を含む）を受け取ってから 70 秒（ホストの ping 30 秒×2＋余裕）受け取れなければ、切断として再接続する
+- 再接続の待ち時間は 1 秒から倍にして最大 30 秒（Web と同じ）
+- 文言辞書は `build.rs` で `i18n/ja.json` から Slint の構造体を作り、`.slint` からはフィールドとして参照する。キーの誤りはビルドで落ちる
 
 ### Web
 
