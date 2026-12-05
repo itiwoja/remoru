@@ -196,6 +196,20 @@ effort = "medium"    # 無ければ省く
 5. AI にサインインする（ホストでログイン済みの CLI はそのまま使えるので不要）
 6. 常に使うなら、Windows の電源設定でスリープを切る（WSL2 のみ）
 
+### 配布
+
+- `v*` のタグを push すると、GitHub Actions が下の 3 つを作り、GitHub Releases の下書きに置く。公開は手で行う
+- ホストと Linux の exe は Ubuntu 22.04 でビルドする（glibc 2.35 以降で動く。WSL2 の Ubuntu 22.04 を含む）
+
+| ファイル | 中身 |
+|---|---|
+| `remoru-<版>-x86_64-linux.tar.gz` | ホスト。実行ファイルは `remoru`（crate 名は `remoru-host`）。Web を埋め込む |
+| `remoru-client-<版>-x86_64-linux.tar.gz` | Linux の exe |
+| `remoru-client-<版>-x86_64-windows.zip` | Windows の exe |
+| `SHA256SUMS` | 上の 3 つの SHA-256 |
+
+- 手順書は `docs/setup.md` の 1 ページ（上の「手順書」の順）
+
 ## 障害時の動き
 
 | 起きたこと | クライアント | ホスト |
