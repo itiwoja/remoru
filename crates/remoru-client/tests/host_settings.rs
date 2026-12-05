@@ -40,11 +40,10 @@ fn switch_host_clears_host_state_and_fails_pending_requests() {
     assert!(app.switch_host("one").is_some());
     assert_eq!(app.main.tracker.pending_len(), 0);
     assert!(app.main.sidebar.selected.is_none());
-    assert_eq!(app.config.ui.last_host.as_deref(), Some("one"));
 }
 
 #[test]
-fn switching_host_updates_last_host_and_starts_a_new_generation() {
+fn switching_host_starts_a_new_generation() {
     use remoru_client::conn::ConnCommand;
     let mut cfg = Config::default();
     cfg.remember_host(host("one"));
@@ -66,7 +65,6 @@ fn switching_host_updates_last_host_and_starts_a_new_generation() {
         panic!("Connect を返すはず");
     };
     assert!(next > generation);
-    assert_eq!(app.config.ui.last_host.as_deref(), Some("two"));
     assert!(app.switch_host("missing").is_none());
 }
 
@@ -127,4 +125,107 @@ fn system_theme_follows_the_os_and_explicit_theme_does_not() {
     assert!(!app.is_dark(Some(true)));
     app.set_theme(ThemePref::Dark);
     assert!(app.is_dark(Some(false)));
+}
+
+fn welcome_for(app: &mut AppModel, reconnect: bool) {
+    use remoru_client::conn::ConnEvent;
+    app.on_event(&ConnEvent::Welcome {
+        welcome: remoru_protocol::conn::ConnWelcome {
+            host_version: "0.1.0".into(),
+            current_seq: 0,
+            capabilities: vec![],
+            active_runs: vec![],
+        },
+        reconnect,
+    });
+}
+
+#[test]
+fn last_host_is_saved_only_after_the_new_host_welcomes() {
+    use remoru_client::conn::ConnEvent;
+    let mut cfg = Config::default();
+    cfg.remember_host(host("one"));
+    cfg.remember_host(host("two"));
+    cfg.ui.last_host = Some("one".into());
+    let mut app = AppModel::new(cfg, Language::En);
+    app.switch_host("two").unwrap();
+    assert_eq!(app.config.ui.last_host.as_deref(), Some("one"));
+    app.on_event(&ConnEvent::Denied(remoru_protocol::ErrorCode::AuthFailed));
+    assert_eq!(app.config.ui.last_host.as_deref(), Some("one"));
+    app.switch_host("two").unwrap();
+    welcome_for(&mut app, false);
+    assert_eq!(app.config.ui.last_host.as_deref(), Some("two"));
+}
+
+#[test]
+fn switching_host_marks_the_connect_form_for_resync_with_the_screen() {
+    let mut cfg = Config::default();
+    cfg.remember_host(host("one"));
+    cfg.remember_host(host("two"));
+    let mut app = AppModel::new(cfg, Language::En);
+    assert!(!app.take_form_dirty());
+    app.switch_host("one").unwrap();
+    assert_eq!(
+        (app.address.as_str(), app.token.as_str()),
+        ("one:4649", "secret")
+    );
+    assert!(app.take_form_dirty());
+    assert!(!app.take_form_dirty());
+    app.open_host_modal();
+    assert!(app.take_form_dirty());
+}
+
+#[test]
+fn notification_click_on_another_host_switches_then_selects_after_the_list_loads() {
+    use remoru_client::conn::{ConnCommand, ConnEvent};
+    use remoru_protocol::repo::{RepoInfo, RepoStatus, WorktreeInfo};
+    let mut cfg = Config::default();
+    cfg.remember_host(host("a"));
+    cfg.remember_host(host("b"));
+    let mut app = AppModel::new(cfg, Language::En);
+    app.switch_host("b").unwrap();
+    welcome_for(&mut app, false);
+    // ホスト A の通知を、B に切り替えたあとで押す
+    let (_, command) = app.open_notification_thread(Some("a"), "s-a", 0);
+    let Some(ConnCommand::Connect { address, .. }) = command else {
+        panic!("A へ接続し直すはず");
+    };
+    assert_eq!(address, "a:4649");
+    assert!(app.main.sidebar.selected.is_none());
+    welcome_for(&mut app, false);
+    app.main.sidebar.repos.push(RepoInfo {
+        repo_id: "repo".into(),
+        name: "p".into(),
+        default_branch: "main".into(),
+        harness: remoru_protocol::HarnessKind::Pi,
+        status: RepoStatus::Ready,
+    });
+    app.main.sidebar.trees.insert(
+        "repo".into(),
+        vec![WorktreeInfo {
+            session_id: Some("s-a".into()),
+            branch: "x".into(),
+            is_main: false,
+        }],
+    );
+    app.on_event(&ConnEvent::Message(remoru_protocol::Envelope {
+        v: remoru_protocol::PROTOCOL_VERSION,
+        id: "h".into(),
+        kind: "unknown".into(),
+        r#ref: None,
+        seq: None,
+        data: serde_json::Value::Null,
+        error: None,
+    }));
+    assert_eq!(
+        app.main
+            .sidebar
+            .selected
+            .as_ref()
+            .map(|s| s.session_id.as_str()),
+        Some("s-a")
+    );
+    // 今のホストの通知なら切り替えない
+    let (_, command) = app.open_notification_thread(Some("a"), "s-a", 0);
+    assert!(command.is_none());
 }

@@ -24,6 +24,8 @@ pub struct PendingNotification {
     pub session_id: String,
     pub run_id: String,
     pub thread_label: String,
+    /// 通知を出した時点でつないでいたホスト（`hosts.name`。`AppModel::take_notifications` が付ける）
+    pub host: Option<String>,
 }
 
 /// `runId` ごとに 1 件だけ通知するための記録と、まだ送っていない通知の待ち行列。
@@ -54,6 +56,7 @@ impl Notifier {
             session_id: session_id.to_owned(),
             run_id: run_id.to_owned(),
             thread_label,
+            host: None,
         });
     }
 

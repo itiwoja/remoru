@@ -109,8 +109,8 @@ pub struct MainModel {
     pub file_editor: Option<(String, String, crate::file_editor::FileEditor)>,
     /// ウィンドウが前面で操作できる状態か（main.rs が更新する。非アクティブのときだけ OS 通知）
     pub window_active: bool,
-    /// 再接続の `conn.resync` が終わるまで true（この間に届く `chat.done` は再送）
-    pub resyncing: bool,
+    /// 再接続の welcome の時点で終わっていた実行の `runId`（あとで届く `chat.done` は再送。Web と同じ判定）
+    replayed_runs: std::collections::HashSet<String>,
     notifier: crate::notification::Notifier,
 }
 
@@ -129,7 +129,7 @@ impl MainModel {
             files: Files::default(),
             file_editor: None,
             window_active: true,
-            resyncing: false,
+            replayed_runs: std::collections::HashSet::new(),
             notifier: crate::notification::Notifier::default(),
         }
     }
@@ -142,6 +142,36 @@ impl MainModel {
     /// 通知に添えるスレッド名。分かれば main はリポジトリ名・それ以外はブランチ名、無ければ sessionId。
     pub fn thread_label(&self, session_id: &str) -> String {
         thread_label_in(&self.sidebar, session_id)
+    }
+
+    /// 一覧に読み込み済みのスレッドか。
+    pub fn has_session(&self, session_id: &str) -> bool {
+        self.sidebar.repos.iter().any(|repo| {
+            self.sidebar.trees.get(&repo.repo_id).is_some_and(|trees| {
+                trees
+                    .iter()
+                    .any(|t| t.session_id.as_deref() == Some(session_id))
+            })
+        })
+    }
+
+    /// リポジトリを開く（ワークツリー一覧を読む）。
+    pub fn expand_repos(
+        &mut self,
+        ids: &[String],
+        config: &mut Config,
+        now_ms: u64,
+    ) -> Vec<Effect> {
+        let mut cx = Cx {
+            tracker: &mut self.tracker,
+            config,
+            now_ms,
+            effects: Vec::new(),
+        };
+        for id in ids {
+            self.sidebar.expand_repo(id, &mut cx);
+        }
+        cx.effects
     }
 
     /// 通知のクリックなどで、sessionId のスレッドを選ぶ（リポジトリを開き、履歴を読み直す）。
@@ -184,6 +214,22 @@ impl MainModel {
         now_ms: u64,
     ) -> Vec<Effect> {
         self.capabilities = welcome.capabilities.clone();
+        // welcome の時点で実行中でない（追っていたのに終わっていた）実行は、あとで届く完了が再送
+        for (session, run_id) in self
+            .thread
+            .chat_runs
+            .iter()
+            .chain(self.thread.pending_chat_done.iter())
+        {
+            let still_active = welcome.active_runs.iter().any(|r| {
+                r.kind == remoru_protocol::conn::RunKind::Chat
+                    && &r.session_id == session
+                    && &r.run_id == run_id
+            });
+            if !still_active {
+                self.replayed_runs.insert(run_id.clone());
+            }
+        }
         let mut cx = Cx {
             tracker: &mut self.tracker,
             config,
@@ -320,7 +366,7 @@ impl MainModel {
                     self.notifier.on_chat_done(
                         crate::notification::NotificationCandidate {
                             inactive: !self.window_active,
-                            replayed: self.resyncing,
+                            replayed: self.replayed_runs.contains(&run_id),
                             already_notified: false,
                             live_ai_run,
                             status,

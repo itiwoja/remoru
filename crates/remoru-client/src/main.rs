@@ -121,7 +121,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             } else {
                                 Some(guard.config.clone())
                             };
-                            let notes = guard.main.take_notifications();
+                            let notes = guard.take_notifications();
                             (effects, snapshot, notes, guard.language)
                         };
                         if let Some(cfg) = config_snapshot {
@@ -259,12 +259,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     .and_then(|i| m.config.hosts.get(i))
                     .map(|h| h.name.clone());
                 let command = name.and_then(|n| m.switch_host(&n));
-                let effects = if command.is_some() {
-                    vec![Effect::SaveConfig]
-                } else {
-                    Vec::new()
-                };
-                (effects, command)
+                (Vec::new(), command)
             });
         });
         let shared_remove = shared.clone();
@@ -278,6 +273,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     .and_then(|i| m.config.hosts.get(i))
                     .map(|h| h.name.clone());
                 if let Some(name) = name
+                    && m.current_host_name() != Some(name.as_str())
                     && m.config.ui.last_host.as_deref() != Some(name.as_str())
                 {
                     m.main.modals.show(
@@ -292,8 +288,6 @@ fn main() -> Result<(), slint::PlatformError> {
         state.on_add(move || {
             if let Some(win) = shared_add.weak.upgrade() {
                 win.global::<ui::HostsState>().set_open(false);
-                win.set_address("".into());
-                win.set_token("".into());
             }
             shared_add.update(|m| {
                 m.open_host_modal();
@@ -477,15 +471,8 @@ fn sync_ui(window: &ui::AppWindow, model: &AppModel, sync_inputs: bool) {
     );
 
     let hosts = window.global::<ui::HostsState>();
-    let current = model.config.ui.last_host.as_deref();
-    hosts.set_current_name(
-        model
-            .connected_host_name
-            .clone()
-            .or_else(|| current.map(str::to_owned))
-            .unwrap_or_default()
-            .into(),
-    );
+    let current = model.current_host_name();
+    hosts.set_current_name(current.unwrap_or_default().into());
     hosts.set_items(ModelRc::new(VecModel::from(
         model
             .config
@@ -520,8 +507,9 @@ impl Shared {
         let (effects, command, snapshot) = {
             let mut guard = lock_model(&self.model);
             let (effects, command) = f(&mut guard);
+            let form_dirty = guard.take_form_dirty();
             if let Some(win) = self.weak.upgrade() {
-                sync_ui(&win, &guard, false);
+                sync_ui(&win, &guard, form_dirty);
             }
             let snapshot = (!effects.is_empty()).then(|| guard.config.clone());
             (effects, command, snapshot)
@@ -549,15 +537,11 @@ impl Shared {
     }
 
     /// 通知のクリック：ウィンドウを前に出して、そのスレッドを選ぶ。
-    fn open_thread(&self, session_id: &str) {
+    fn open_thread(&self, host: Option<&str>, session_id: &str) {
         if let Some(win) = self.weak.upgrade() {
             bring_to_front(&win);
         }
-        self.update(|m| {
-            let now = wire::sidebar::now_ms();
-            let effects = m.main.select_session(session_id, &mut m.config, now);
-            (effects, None)
-        });
+        self.update(|m| m.open_notification_thread(host, session_id, wire::sidebar::now_ms()));
     }
 }
 
@@ -590,9 +574,11 @@ fn show_notifications(
         let body =
             i18n::text(language, "chat.notificationBody").replace("{thread}", &note.thread_label);
         let shared = shared.clone();
-        let session_id = note.session_id;
+        let (session_id, host) = (note.session_id, note.host);
         remoru_client::os_notify::show(&title, &body, move || {
-            let _ = slint::invoke_from_event_loop(move || shared.open_thread(&session_id));
+            let _ = slint::invoke_from_event_loop(move || {
+                shared.open_thread(host.as_deref(), &session_id)
+            });
         });
     }
 }

@@ -156,3 +156,23 @@ fn notification_click_selects_the_thread_and_expands_its_repo() {
             .is_empty()
     );
 }
+
+#[test]
+fn run_still_active_at_welcome_notifies_when_it_finishes_before_resync_ends() {
+    use remoru_protocol::conn::{ActiveRun, RunKind};
+    let mut app = model_with_thread();
+    app.main.window_active = false;
+    run_chunk(&mut app, "r1");
+    let mut w = welcome();
+    w.active_runs = vec![ActiveRun {
+        run_id: "r1".into(),
+        session_id: "s".into(),
+        kind: RunKind::Chat,
+    }];
+    app.on_event(&ConnEvent::Welcome {
+        welcome: w,
+        reconnect: true,
+    });
+    done(&mut app, "r1", "completed");
+    assert_eq!(app.main.take_notifications().len(), 1);
+}

@@ -8,6 +8,7 @@ use remoru_protocol::ErrorCode;
 use crate::config::{Config, FontSize, HostEntry, Language, SendKey, ThemePref};
 use crate::conn::{ConnCommand, ConnEnvelope, ConnEvent, IdGen};
 use crate::main_model::MainModel;
+use crate::notification::PendingNotification;
 use crate::rpc::LocalFailure;
 use crate::state::{ConnPhase, ConnState};
 
@@ -118,6 +119,13 @@ pub struct AppModel {
     generation: u64,
     /// 2 台目以降の登録（SCR-002 と同じ部品）をモーダルで出しているか
     pub host_modal: bool,
+    /// 今つないでいる（つなごうとしている）接続先の `hosts.name`
+    current_host: Option<String>,
+    /// 接続先を変えたあと、一覧が読めたら選ぶスレッド（通知のクリック）
+    pending_select: Option<String>,
+    pending_select_expanded: bool,
+    /// address・token を画面の入力欄へ反映し直す必要があるか
+    form_dirty: bool,
     /// 設定（SCR-014）を開いているか
     pub settings_open: bool,
     /// 本体画面（SCR-001〜010）の状態
@@ -159,6 +167,10 @@ impl AppModel {
         let ids = IdGen::new();
         let main = MainModel::new(ids.clone(), &config);
         Self {
+            current_host: config.ui.last_host.clone(),
+            pending_select: None,
+            pending_select_expanded: false,
+            form_dirty: false,
             host_modal: false,
             settings_open: false,
             main,
@@ -207,7 +219,7 @@ impl AppModel {
     /// スレッド一覧・開いているスレッド・ファイルペインを新しいホストのものに入れ替え、`ui.last_host` を更新する。
     /// 呼び出し側は返した `Connect` を送り、設定を保存する。今つながっている接続先と同じ名前なら何もしない。
     pub fn switch_host(&mut self, name: &str) -> Option<ConnCommand> {
-        if self.config.ui.last_host.as_deref() == Some(name) && self.conn.can_send() {
+        if self.current_host.as_deref() == Some(name) && self.conn.can_send() {
             return None;
         }
         let host = self
@@ -218,7 +230,9 @@ impl AppModel {
             .clone();
         let command = self.on_connect_clicked(&host.address, &host.token).ok()?;
         self.reset_host_state();
-        self.config.ui.last_host = Some(host.name);
+        // last_host は「最後に接続できた」先。保存は Welcome を受けたときに行う
+        self.current_host = Some(host.name);
+        self.form_dirty = true;
         Some(command)
     }
 
@@ -232,15 +246,93 @@ impl AppModel {
     /// 2 台目以降の登録モーダルを開く（入力欄と状態行は空にする）。
     pub fn open_host_modal(&mut self) {
         self.host_modal = true;
+        self.form_dirty = true;
         self.address.clear();
         self.token.clear();
         self.status_key = None;
         self.status_is_error = false;
     }
 
+    /// 今の接続先の名前（接続先の一覧の「現在」の印に使う）。
+    pub fn current_host_name(&self) -> Option<&str> {
+        self.current_host.as_deref()
+    }
+
+    /// 入力欄の値を画面へ反映し直す必要があれば true（読むと false に戻る）。
+    pub fn take_form_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.form_dirty)
+    }
+
+    /// 送る必要のある OS 通知を、接続元ホストの名前を付けて取り出す。
+    pub fn take_notifications(&mut self) -> Vec<PendingNotification> {
+        let host = self.current_host.clone();
+        let mut list = self.main.take_notifications();
+        for note in &mut list {
+            note.host = host.clone();
+        }
+        list
+    }
+
+    /// 通知のクリック。別のホストの通知なら、そのホストへ切り替え、一覧が読めたあとに選ぶ。
+    pub fn open_notification_thread(
+        &mut self,
+        host: Option<&str>,
+        session_id: &str,
+        now_ms: u64,
+    ) -> (Vec<Effect>, Option<ConnCommand>) {
+        if let Some(host) = host
+            && self.current_host.as_deref() != Some(host)
+        {
+            return match self.switch_host(host) {
+                Some(command) => {
+                    self.pending_select = Some(session_id.to_owned());
+                    self.pending_select_expanded = false;
+                    (Vec::new(), Some(command))
+                }
+                None => (Vec::new(), None),
+            };
+        }
+        (
+            self.main
+                .select_session(session_id, &mut self.config, now_ms),
+            None,
+        )
+    }
+
+    /// 切り替え先の一覧が読めたら、待っていたスレッドを選ぶ。
+    fn try_pending_select(&mut self) -> Vec<Effect> {
+        let Some(session) = self.pending_select.clone() else {
+            return Vec::new();
+        };
+        if !self.conn.can_send() {
+            return Vec::new();
+        }
+        if self.main.has_session(&session) {
+            self.pending_select = None;
+            return self
+                .main
+                .select_session(&session, &mut self.config, self.now_ms);
+        }
+        if !self.pending_select_expanded && !self.main.sidebar.repos.is_empty() {
+            self.pending_select_expanded = true;
+            let ids: Vec<String> = self
+                .main
+                .sidebar
+                .repos
+                .iter()
+                .map(|r| r.repo_id.clone())
+                .collect();
+            return self.main.expand_repos(&ids, &mut self.config, self.now_ms);
+        }
+        Vec::new()
+    }
+
     /// 登録済みの接続先を削除する。今の接続先（`ui.last_host`）は消さない。
     pub fn remove_host(&mut self, name: &str) -> Vec<Effect> {
-        if self.config.ui.last_host.as_deref() == Some(name) || !self.config.remove_host(name) {
+        if self.config.ui.last_host.as_deref() == Some(name)
+            || self.current_host.as_deref() == Some(name)
+            || !self.config.remove_host(name)
+        {
             return Vec::new();
         }
         vec![Effect::SaveConfig]
@@ -426,6 +518,7 @@ impl AppModel {
                             .map(|h| h.name.clone())
                             .unwrap_or_else(|| host_name(&addr));
                         self.connected_host_name = Some(name.clone());
+                        self.current_host = Some(name.clone());
                         self.config.remember_host(HostEntry {
                             name,
                             address: addr,
@@ -456,17 +549,13 @@ impl AppModel {
         // 本体画面（応答待ちの失敗・一覧と履歴の取り直し・メッセージの振り分け）
         let now = self.now_ms;
         match event {
-            ConnEvent::Welcome { welcome, reconnect } => {
+            ConnEvent::Welcome { welcome, .. } => {
                 effects.extend(self.main.on_welcome(welcome, &mut self.config, now));
-                // 再接続のあとは resync が終わるまでに届く chat.done を再送として扱う
-                self.main.resyncing = *reconnect;
             }
             ConnEvent::ResyncDone { .. } | ConnEvent::SeqTooOld { .. } => {
-                self.main.resyncing = false;
                 effects.extend(self.main.on_resync(&mut self.config, now));
             }
             ConnEvent::Closed => {
-                self.main.resyncing = false;
                 effects.extend(self.main.on_connection_lost(
                     LocalFailure::Closed,
                     &mut self.config,
@@ -501,6 +590,7 @@ impl AppModel {
             ConnEvent::Connecting { .. } => {}
         }
 
+        effects.extend(self.try_pending_select());
         effects
     }
 
