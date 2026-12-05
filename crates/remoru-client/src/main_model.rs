@@ -9,6 +9,7 @@ use remoru_protocol::chat::{
     ShellExecResponse, ShellExit,
 };
 use remoru_protocol::conn::ConnWelcome;
+use remoru_protocol::file::{FileChanged, FileListResponse, FileReadResponse};
 use remoru_protocol::hist::HistLoadResponse;
 use remoru_protocol::repo::{
     RepoAddResponse, RepoChanged, RepoCloneProgress, RepoListResponse, TreeListResponse,
@@ -22,6 +23,7 @@ use crate::app::Effect;
 use crate::composer::{AbortKind, Composer};
 use crate::config::Config;
 use crate::conn::IdGen;
+use crate::files::Files;
 use crate::modals::Modals;
 use crate::models::Models;
 use crate::rpc::{LocalFailure, ReqKind, RequestTracker, Resolved};
@@ -103,6 +105,7 @@ pub struct MainModel {
     pub models: Models,
     pub signin: Signin,
     pub modals: Modals,
+    pub files: Files,
 }
 
 impl MainModel {
@@ -117,6 +120,7 @@ impl MainModel {
             models: Models::default(),
             signin: Signin::default(),
             modals: Modals::default(),
+            files: Files::default(),
         }
     }
 
@@ -135,6 +139,8 @@ impl MainModel {
             effects: Vec::new(),
         };
         self.sidebar.reload(&mut cx);
+        sync_files(&mut self.files, &self.sidebar, &self.layout, &mut cx);
+        self.files.on_welcome(&mut cx);
         self.composer
             .on_active_runs(&welcome.active_runs, &self.thread);
         self.thread.on_active_runs(&welcome.active_runs, &mut cx);
@@ -152,6 +158,22 @@ impl MainModel {
             effects: Vec::new(),
         };
         self.sidebar.reload(&mut cx);
+        sync_files(&mut self.files, &self.sidebar, &self.layout, &mut cx);
+        self.files.on_resync(&mut cx);
+        cx.effects
+    }
+
+    /// サイドバーの選択（ワークツリー）とペインの開閉（`layout.files_open`）に、ファイル領域を合わせる。
+    /// 選び直したら一覧を読み直す。`MainModel` の入口（メッセージ・応答・時計）は自分で呼ぶが、
+    /// 画面の操作で選択やペインの開閉を変えた直後は呼び出し側がこれを呼ぶ。
+    pub fn sync_files(&mut self, config: &mut Config, now_ms: u64) -> Vec<Effect> {
+        let mut cx = Cx {
+            tracker: &mut self.tracker,
+            config,
+            now_ms,
+            effects: Vec::new(),
+        };
+        sync_files(&mut self.files, &self.sidebar, &self.layout, &mut cx);
         cx.effects
     }
 
@@ -162,6 +184,7 @@ impl MainModel {
         config: &mut Config,
         now_ms: u64,
     ) -> Vec<Effect> {
+        self.files.on_disconnected();
         let failed = self.tracker.fail_all(reason);
         self.dispatch_resolved(failed, config, now_ms)
     }
@@ -181,6 +204,7 @@ impl MainModel {
             now_ms,
             effects: Vec::new(),
         };
+        sync_files(&mut self.files, &self.sidebar, &self.layout, &mut cx);
         self.signin.tick(&mut cx);
         effects.append(&mut cx.effects);
         effects
@@ -204,7 +228,13 @@ impl MainModel {
             effects: Vec::new(),
         };
         self.thread.generation = self.sidebar.load_gen();
+        sync_files(&mut self.files, &self.sidebar, &self.layout, &mut cx);
         match env.kind.as_str() {
+            "file.changed" => {
+                if let Ok(m) = parse::<FileChanged>(&env.data) {
+                    self.files.on_file_changed(&m, &mut cx);
+                }
+            }
             "repo.changed" => {
                 if let Ok(m) = parse::<RepoChanged>(&env.data) {
                     self.modals.on_repo_changed(&m);
@@ -220,6 +250,7 @@ impl MainModel {
             }
             "chat.chunk" => {
                 if let Ok(m) = parse::<ChatChunk>(&env.data) {
+                    self.files.on_chat_chunk(&m);
                     self.thread.on_chat_chunk(m, &mut cx);
                 }
             }
@@ -280,6 +311,7 @@ impl MainModel {
             now_ms,
             effects: Vec::new(),
         };
+        sync_files(&mut self.files, &self.sidebar, &self.layout, &mut cx);
         for res in list {
             let Resolved {
                 id, kind, result, ..
@@ -335,11 +367,15 @@ impl MainModel {
                     generation,
                 } => {
                     let current = self.sidebar.load_gen();
+                    let loaded = parse_result::<HistLoadResponse>(result);
+                    if let Ok(l) = &loaded {
+                        self.files.on_history(&session_id, &l.messages);
+                    }
                     self.thread.on_hist_load(
                         &session_id,
                         generation == current
                             && self.sidebar.accepts_history(&session_id, generation),
-                        parse_result::<HistLoadResponse>(result),
+                        loaded,
                         &mut cx,
                     );
                 }
@@ -348,11 +384,15 @@ impl MainModel {
                     generation,
                 } => {
                     let current = self.sidebar.load_gen();
+                    let loaded = parse_result::<HistLoadResponse>(result);
+                    if let Ok(l) = &loaded {
+                        self.files.on_history(&session_id, &l.messages);
+                    }
                     self.thread.on_hist_more(
                         &session_id,
                         generation == current
                             && self.sidebar.accepts_history(&session_id, generation),
-                        parse_result::<HistLoadResponse>(result),
+                        loaded,
                         &mut cx,
                     );
                 }
@@ -414,10 +454,52 @@ impl MainModel {
                     self.composer
                         .on_abort_result(&session_id, AbortKind::Shell, result.map(|_| ()))
                 }
+                ReqKind::FileList {
+                    session_id,
+                    path,
+                    generation,
+                } => {
+                    self.files.on_file_list(
+                        &session_id,
+                        &path,
+                        generation,
+                        parse_result::<FileListResponse>(result),
+                        &mut cx,
+                    );
+                }
+                ReqKind::FileRead {
+                    session_id,
+                    path,
+                    generation,
+                    reload,
+                } => {
+                    self.files.on_file_read(
+                        &session_id,
+                        &path,
+                        generation,
+                        reload,
+                        parse_result::<FileReadResponse>(result),
+                    );
+                }
+                ReqKind::FileSave {
+                    session_id,
+                    path,
+                    overwrite,
+                } => {
+                    self.files
+                        .on_file_save(&session_id, &path, overwrite, result);
+                }
             }
         }
         cx.effects
     }
+}
+
+/// ファイル領域を、サイドバーの選択とペインの開閉に合わせる。
+fn sync_files(files: &mut Files, sidebar: &Sidebar, layout: &Layout, cx: &mut Cx<'_>) {
+    let session = sidebar.selected.as_ref().map(|s| s.session_id.as_str());
+    files.sync_selection(session, sidebar.select_gen(), cx);
+    files.set_pane_open(layout.files_open, cx);
 }
 
 fn parse<T: DeserializeOwned>(data: &serde_json::Value) -> Result<T, ErrorBody> {
