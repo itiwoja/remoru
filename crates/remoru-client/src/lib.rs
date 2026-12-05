@@ -7,6 +7,7 @@ pub mod config;
 pub mod conn;
 pub mod i18n;
 pub mod i18n_ident;
+pub mod layout;
 pub mod links;
 pub mod main_model;
 pub mod modals;

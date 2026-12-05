@@ -196,6 +196,7 @@ fn main() -> Result<(), slint::PlatformError> {
         cmd_tx: cmd_tx.clone(),
         config_path: config_path.clone(),
     };
+    wire::layout::bind(&window, &ctx);
     wire::sidebar::bind(&window, &ctx);
     wire::thread::bind(&window, &ctx);
     wire::composer::bind(&window, &ctx);
