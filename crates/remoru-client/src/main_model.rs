@@ -201,6 +201,7 @@ impl MainModel {
             now_ms,
             effects: Vec::new(),
         };
+        self.thread.generation = self.sidebar.load_gen();
         match env.kind.as_str() {
             "repo.changed" => {
                 if let Ok(m) = parse::<RepoChanged>(&env.data) {

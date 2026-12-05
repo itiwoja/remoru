@@ -1,4 +1,31 @@
-// thread の部品と状態。#21 の担当が埋める（U1 は global の置き場だけ）。
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Tr } from "strings.slint";
+import { ReadOnlyText } from "widgets.slint";
+
+export struct ThreadRowView { kind: string, text: string }
 export global ThreadState {
     in property <bool> visible: false;
+    in property <[ThreadRowView]> rows;
+    callback load-more();
+}
+export component ThreadView inherits Rectangle {
+    background: Theme.bg;
+    ListView {
+        width: parent.width;
+        height: parent.height;
+        for row in ThreadState.rows : Rectangle {
+            height: content.preferred-height + 24px;
+            background: row.kind == "User" ? Theme.panel-2 : row.kind == "ShellLine" || row.kind == "ShellHead" || row.kind == "ShellFoot" ? Theme.code-bg : transparent;
+            content := ReadOnlyText {
+                x: 24px;
+                y: 12px;
+                width: parent.width - 48px;
+                text: row.kind == "Empty" ? Tr.s.chat-empty : row.kind == "Thinking" ? Tr.s.chat-thinking : row.kind == "Notice" ? Tr.s.chat-truncated : row.text;
+                font-family: row.kind == "ShellLine" ? Theme.mono : Theme.sans;
+                color: row.kind == "ShellOk" ? Theme.ok : row.kind == "ShellErr" ? Theme.del : Theme.text;
+            }
+            if row.kind == "LoadMore" : TouchArea { clicked => { ThreadState.load-more(); } }
+        }
+    }
 }
