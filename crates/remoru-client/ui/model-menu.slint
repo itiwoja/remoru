@@ -16,7 +16,8 @@ export global ModelMenuState {
 }
 export component ModelMenu inherits Rectangle {
     width: 150px; height: 32px; background: transparent;
-    Text { width: parent.width; text: (ModelMenuState.model-index >= 0 ? ModelMenuState.models[ModelMenuState.model-index] : Tr.s.chat-model) + (ModelMenuState.show-effort && ModelMenuState.effort-index >= 0 ? " · " + ModelMenuState.efforts[ModelMenuState.effort-index] : "") + "  ⌕"; color: Theme.text-2; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+    Text { width: parent.width - 16px; text: (ModelMenuState.model-index >= 0 ? ModelMenuState.models[ModelMenuState.model-index] : Tr.s.chat-model) + (ModelMenuState.show-effort && ModelMenuState.effort-index >= 0 ? " · " + ModelMenuState.efforts[ModelMenuState.effort-index] : ""); color: Theme.text-2; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+    Image { x: parent.width - 12px; y: 11px; width: 10px; height: 10px; source: @image-url("icons/chevron-up.svg"); colorize: Theme.text-3; }
     TouchArea { clicked => { popup.show(); } }
     popup := PopupWindow { x: 0px; y: -150px; width: 220px; height: 145px;
         Rectangle { background: Theme.panel; border-width: 1px; border-color: Theme.border; border-radius: 10px;

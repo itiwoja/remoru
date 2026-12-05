@@ -24,6 +24,34 @@ pub fn file_edit_fields(text: &str) -> Option<(&str, &str, &str)> {
     Some((path, added, removed))
 }
 
+/// Totals are attached to the first row of each consecutive file-edit group.
+pub fn file_edit_totals(rows: &[(bool, &str)]) -> Vec<Option<(u64, u64)>> {
+    let mut totals = vec![None; rows.len()];
+    let mut i = 0;
+    while i < rows.len() {
+        if !rows[i].0 {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let (mut added, mut removed) = (0u64, 0u64);
+        while i < rows.len() && rows[i].0 {
+            if let Some((_, a, r)) = file_edit_fields(rows[i].1) {
+                added = added.saturating_add(a[1..].parse::<u64>().unwrap_or(0));
+                removed = removed.saturating_add(
+                    r.strip_prefix('−')
+                        .unwrap_or("")
+                        .parse::<u64>()
+                        .unwrap_or(0),
+                );
+            }
+            i += 1;
+        }
+        totals[start] = Some((added, removed));
+    }
+    totals
+}
+
 pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
     let session = model
         .main
@@ -43,10 +71,17 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
                 == crate::composer::ButtonState::Send,
     );
     let old = state.get_rows();
+    let totals = file_edit_totals(
+        &rows
+            .iter()
+            .map(|r| (r.kind == RowKind::FileEdit, r.text.as_str()))
+            .collect::<Vec<_>>(),
+    );
     let mut previous_file = false;
     let new: Vec<ui::ThreadRowView> = rows
         .into_iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(index, r)| {
             let is_file = r.kind == RowKind::FileEdit;
             let first_file = is_file && !previous_file;
             previous_file = is_file;
@@ -58,6 +93,14 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
                 added: added.into(),
                 removed: removed.into(),
                 first_file,
+                total_added: totals[index]
+                    .map(|(a, _)| format!("+{a}"))
+                    .unwrap_or_default()
+                    .into(),
+                total_removed: totals[index]
+                    .map(|(_, r)| format!("−{r}"))
+                    .unwrap_or_default()
+                    .into(),
                 kind: if r.kind == RowKind::Tool && is_command_tool(&r.text) {
                     "Command".into()
                 } else {
@@ -85,6 +128,8 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
                     crate::i18n::text(model.language, "shell.exit")
                         .replace("{code}", &r.text)
                         .into()
+                } else if r.kind == RowKind::Tool && is_command_tool(&r.text) {
+                    r.text.trim_start().to_owned().into()
                 } else {
                     r.text.into()
                 },
@@ -98,6 +143,8 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
                     && v.text == r.text
                     && v.seq == r.seq
                     && v.first_file == r.first_file
+                    && v.total_added == r.total_added
+                    && v.total_removed == r.total_removed
             })
         })
     {
@@ -105,7 +152,12 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
     }
     if let Some(existing) = old.as_any().downcast_ref::<VecModel<ui::ThreadRowView>>() {
         let equal = |a: &ui::ThreadRowView, b: &ui::ThreadRowView| {
-            a.kind == b.kind && a.text == b.text && a.seq == b.seq && a.first_file == b.first_file
+            a.kind == b.kind
+                && a.text == b.text
+                && a.seq == b.seq
+                && a.first_file == b.first_file
+                && a.total_added == b.total_added
+                && a.total_removed == b.total_removed
         };
         let mut prefix = 0;
         while prefix < old.row_count()
