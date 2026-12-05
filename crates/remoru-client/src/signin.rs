@@ -118,6 +118,7 @@ impl Signin {
         cx: &mut Cx<'_>,
     ) -> bool {
         let Some(req) = self.token_request(harness, provider.clone(), token) else {
+            self.local_error("aiSignin.tokenEmpty");
             return false;
         };
         self.select(harness, provider.clone());
@@ -142,6 +143,14 @@ impl Signin {
             return false;
         };
         self.submit_token(harness, provider, token, cx)
+    }
+    pub fn local_error(&mut self, key: &str) {
+        self.completed = false;
+        self.error = Some(ErrorBody {
+            code: remoru_protocol::ErrorCode::Internal,
+            message: key.into(),
+            details: None,
+        });
     }
     pub fn request_status(&mut self, cx: &mut Cx<'_>) {
         cx.send(
@@ -227,6 +236,13 @@ impl Signin {
         {
             self.latest_request = None;
             self.on_status(res, cx);
+            if self.error.is_none() && !self.completed {
+                self.error = Some(ErrorBody {
+                    code: remoru_protocol::ErrorCode::HarnessNotSignedIn,
+                    message: String::new(),
+                    details: None,
+                });
+            }
         }
     }
 }

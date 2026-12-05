@@ -56,6 +56,20 @@ pub fn bind(window: &ui::AppWindow, ctx: &Ctx) {
     });
     let c = ctx.clone();
     state.on_submit(move |token, generation| {
+        {
+            let mut m = c.model.lock().unwrap_or_else(|e| e.into_inner());
+            if generation != m.main.signin.selection_generation {
+                return;
+            }
+            if token.trim().is_empty() {
+                m.main.signin.local_error("aiSignin.tokenEmpty");
+                return;
+            }
+            if !m.conn.can_send() {
+                m.main.signin.local_error("aiSignin.disconnected");
+                return;
+            }
+        }
         change(&c, |s, cx| {
             s.submit_token_for_generation(generation, token.as_str(), cx);
         })
