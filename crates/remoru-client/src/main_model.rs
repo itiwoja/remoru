@@ -201,6 +201,7 @@ impl MainModel {
             now_ms,
             effects: Vec::new(),
         };
+        self.thread.generation = self.sidebar.load_gen();
         match env.kind.as_str() {
             "repo.changed" => {
                 if let Ok(m) = parse::<RepoChanged>(&env.data) {
@@ -311,7 +312,12 @@ impl MainModel {
                     let current = self.sidebar.load_gen();
                     self.thread.on_hist_load(
                         &session_id,
-                        generation == current,
+                        generation == current
+                            && self
+                                .sidebar
+                                .selected
+                                .as_ref()
+                                .is_some_and(|s| s.session_id == session_id),
                         parse_result::<HistLoadResponse>(result),
                         &mut cx,
                     );
@@ -323,7 +329,12 @@ impl MainModel {
                     let current = self.sidebar.load_gen();
                     self.thread.on_hist_more(
                         &session_id,
-                        generation == current,
+                        generation == current
+                            && self
+                                .sidebar
+                                .selected
+                                .as_ref()
+                                .is_some_and(|s| s.session_id == session_id),
                         parse_result::<HistLoadResponse>(result),
                         &mut cx,
                     );

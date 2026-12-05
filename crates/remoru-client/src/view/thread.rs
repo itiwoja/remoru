@@ -1,0 +1,75 @@
+//! Convert thread rows to Slint's model.
+use crate::{
+    thread::rows::{RowKind, flatten},
+    ui,
+};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use std::rc::Rc;
+
+pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
+    let session = model
+        .main
+        .sidebar
+        .selected
+        .as_ref()
+        .map(|s| s.session_id.as_str())
+        .unwrap_or("");
+    let rows = flatten(&model.main.thread, session);
+    let state = window.global::<ui::ThreadState>();
+    let old = state.get_rows();
+    let new: Vec<ui::ThreadRowView> = rows
+        .into_iter()
+        .map(|r| ui::ThreadRowView {
+            kind: format!("{:?}", r.kind).into(),
+            text: if r.kind == RowKind::LoadMore {
+                crate::i18n::text(model.language, "hist.loadMore").into()
+            } else if r.kind == RowKind::ShellAborted {
+                crate::i18n::text(model.language, "shell.aborted").into()
+            } else if matches!(r.kind, RowKind::ShellOk | RowKind::ShellErr) {
+                crate::i18n::text(model.language, "shell.exit")
+                    .replace("{code}", &r.text)
+                    .into()
+            } else {
+                r.text.into()
+            },
+        })
+        .collect();
+    if old.row_count() == new.len()
+        && new.iter().enumerate().all(|(i, r)| {
+            old.row_data(i)
+                .is_some_and(|v| v.kind == r.kind && v.text == r.text)
+        })
+    {
+        return;
+    }
+    if let Some(existing) = old.as_any().downcast_ref::<VecModel<ui::ThreadRowView>>() {
+        let equal =
+            |a: &ui::ThreadRowView, b: &ui::ThreadRowView| a.kind == b.kind && a.text == b.text;
+        let mut prefix = 0;
+        while prefix < old.row_count()
+            && prefix < new.len()
+            && old
+                .row_data(prefix)
+                .is_some_and(|row| equal(&row, &new[prefix]))
+        {
+            prefix += 1;
+        }
+        let mut suffix = 0;
+        while suffix < old.row_count() - prefix
+            && suffix < new.len() - prefix
+            && old
+                .row_data(old.row_count() - 1 - suffix)
+                .is_some_and(|row| equal(&row, &new[new.len() - 1 - suffix]))
+        {
+            suffix += 1;
+        }
+        for _ in prefix..old.row_count() - suffix {
+            existing.remove(prefix);
+        }
+        for (offset, row) in new[prefix..new.len() - suffix].iter().cloned().enumerate() {
+            existing.insert(prefix + offset, row);
+        }
+    } else {
+        state.set_rows(ModelRc::from(Rc::new(VecModel::from(new))));
+    }
+}
