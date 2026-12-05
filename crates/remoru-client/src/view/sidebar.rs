@@ -31,13 +31,16 @@ pub fn rows(model: &AppModel) -> Vec<(String, String, Option<String>)> {
     }
     out
 }
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayRow {
     pub name: String,
     pub branch: String,
+    pub status: String,
     pub selected: bool,
     pub expanded: bool,
     pub tree: bool,
+    pub can_add: bool,
+    pub can_delete: bool,
 }
 pub fn display_rows(model: &AppModel) -> Vec<DisplayRow> {
     let mut out = Vec::new();
@@ -45,6 +48,17 @@ pub fn display_rows(model: &AppModel) -> Vec<DisplayRow> {
         let expanded = model.main.sidebar.expanded.contains(&repo.repo_id);
         out.push(DisplayRow {
             name: repo.name.clone(),
+            status: match repo.status {
+                remoru_protocol::repo::RepoStatus::Cloning => {
+                    crate::i18n::text(model.language, "repo.cloning")
+                }
+                remoru_protocol::repo::RepoStatus::Failed => {
+                    crate::i18n::text(model.language, "repo.cloneFailed")
+                }
+                remoru_protocol::repo::RepoStatus::Ready => String::new(),
+            },
+            can_add: repo.status == remoru_protocol::repo::RepoStatus::Ready,
+            can_delete: repo.status != remoru_protocol::repo::RepoStatus::Cloning,
             branch: String::new(),
             selected: false,
             expanded,
@@ -59,6 +73,7 @@ pub fn display_rows(model: &AppModel) -> Vec<DisplayRow> {
                         tree.branch.clone()
                     },
                     branch: tree.branch.clone(),
+                    status: String::new(),
                     selected: tree.session_id.as_ref().is_some_and(|id| {
                         model
                             .main
@@ -69,6 +84,9 @@ pub fn display_rows(model: &AppModel) -> Vec<DisplayRow> {
                     }),
                     expanded: false,
                     tree: true,
+                    can_add: false,
+                    can_delete: !tree.is_main
+                        && tree.session_id.as_ref().is_some_and(|s| !s.is_empty()),
                 });
             }
         }
@@ -85,9 +103,12 @@ pub fn sync(window: &ui::AppWindow, model: &AppModel) {
             .map(|r| ui::SidebarRowView {
                 name: r.name.into(),
                 branch: r.branch.into(),
+                status: r.status.into(),
                 selected: r.selected,
                 expanded: r.expanded,
                 tree: r.tree,
+                can_add: r.can_add,
+                can_delete: r.can_delete,
             })
             .collect::<Vec<_>>(),
     ))));

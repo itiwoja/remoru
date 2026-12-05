@@ -28,6 +28,12 @@ pub fn bind(window: &ui::AppWindow, ctx: &Ctx) {
             let Some((_, repo, session)) = view::rows(&m).get(index as usize).cloned() else {
                 return;
             };
+            let Some(display) = view::display_rows(&m).get(index as usize).cloned() else {
+                return;
+            };
+            if (action == 1 && !display.can_add) || (action == 2 && !display.can_delete) {
+                return;
+            }
             if action == 1 && session.is_none() {
                 m.main.modals.show(
                     ModalKind::TreeCreate {
