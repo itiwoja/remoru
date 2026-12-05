@@ -62,6 +62,8 @@ pub struct Composer {
     sent_drafts: HashMap<String, String>,
     pending_harnesses: HashMap<String, remoru_protocol::HarnessKind>,
     auth_error_harnesses: HashMap<String, remoru_protocol::HarnessKind>,
+    /// 実行中のチャットのハーネス。`chat.done` の認証エラーを、サインインで消せるようにする
+    run_harnesses: HashMap<String, remoru_protocol::HarnessKind>,
     shell_baselines: HashMap<String, u64>,
     pub abort_results: HashMap<(String, AbortKind), Result<(), ErrorBody>>,
 }
@@ -279,6 +281,10 @@ impl Composer {
         self.finish_request(session_id, res.is_err());
         if let Ok(ok) = res {
             self.auth_error_harnesses.remove(session_id);
+            match harness {
+                Some(harness) => self.run_harnesses.insert(session_id.to_string(), harness),
+                None => self.run_harnesses.remove(session_id),
+            };
             thread.chat_outcomes.remove(session_id);
             if self.stopping.contains(session_id) {
                 Self::send_abort(AbortKind::Chat, session_id, &ok.run_id, cx);
@@ -287,11 +293,8 @@ impl Composer {
             thread.chat_runs.insert(session_id.to_string(), ok.run_id);
         } else if let Err(error) = res {
             self.auth_error_harnesses.remove(session_id);
-            if matches!(
-                error.code,
-                remoru_protocol::ErrorCode::HarnessNotSignedIn
-                    | remoru_protocol::ErrorCode::HarnessUnavailable
-            ) && let Some(harness) = harness
+            if is_auth_error(error.code)
+                && let Some(harness) = harness
             {
                 self.auth_error_harnesses
                     .insert(session_id.to_string(), harness);
@@ -301,6 +304,26 @@ impl Composer {
                 session_id.to_string(),
                 (remoru_protocol::chat::ChatStatus::Failed, Some(error)),
             );
+        }
+    }
+
+    /// `chat.done` を `Thread` に渡した後に呼ぶ。認証エラーで終わったら、サインインで消せるように覚える。
+    pub fn on_chat_done(&mut self, session_id: &str, thread: &Thread) {
+        if thread.chat_runs.contains_key(session_id) {
+            // 今の run とは別の run の終わり（Thread が無視した）
+            return;
+        }
+        let Some(harness) = self.run_harnesses.remove(session_id) else {
+            return;
+        };
+        let auth_error = thread
+            .chat_outcomes
+            .get(session_id)
+            .and_then(|(_, error)| error.as_ref())
+            .is_some_and(|error| is_auth_error(error.code));
+        if auth_error {
+            self.auth_error_harnesses
+                .insert(session_id.to_string(), harness);
         }
     }
 
@@ -320,13 +343,7 @@ impl Composer {
                 .chat_outcomes
                 .get(session)
                 .and_then(|(_, error)| error.as_ref())
-                .is_some_and(|error| {
-                    matches!(
-                        error.code,
-                        remoru_protocol::ErrorCode::HarnessNotSignedIn
-                            | remoru_protocol::ErrorCode::HarnessUnavailable
-                    )
-                })
+                .is_some_and(|error| is_auth_error(error.code))
             {
                 thread.chat_outcomes.remove(session);
             }
@@ -361,4 +378,12 @@ impl Composer {
             self.stopping.remove(session_id);
         }
     }
+}
+
+fn is_auth_error(code: remoru_protocol::ErrorCode) -> bool {
+    matches!(
+        code,
+        remoru_protocol::ErrorCode::HarnessNotSignedIn
+            | remoru_protocol::ErrorCode::HarnessUnavailable
+    )
 }

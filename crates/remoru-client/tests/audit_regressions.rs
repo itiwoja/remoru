@@ -248,3 +248,52 @@ fn failed_history_and_signin_recover_through_screen_message_path() {
         (vec![true, true], true, true)
     );
 }
+
+#[test]
+fn signin_clears_auth_error_from_chat_done() {
+    let mut model = AppModel::new(Config::default(), Language::En);
+    let id = submit(&mut model, "s", HarnessKind::Pi, "hello");
+    receive(
+        &mut model,
+        message(
+            "chat.send",
+            Some(id),
+            json!({"runId":"r1","harnessContextFresh":false}),
+            None,
+        ),
+    );
+    receive(
+        &mut model,
+        message(
+            "chat.done",
+            None,
+            json!({
+                "sessionId":"s","runId":"r1","status":"failed",
+                "error":{"code":"HARNESS_NOT_SIGNED_IN","message":"failed"},
+                "usage":null,"truncated":false
+            }),
+            None,
+        ),
+    );
+    assert!(model.main.thread.chat_outcomes.contains_key("s"));
+    receive(
+        &mut model,
+        message(
+            "ai.signin.status",
+            None,
+            json!({"statuses":[{"harness":"opencode","provider":null,"signedIn":true}]}),
+            None,
+        ),
+    );
+    assert!(model.main.thread.chat_outcomes.contains_key("s"));
+    receive(
+        &mut model,
+        message(
+            "ai.signin.status",
+            None,
+            json!({"statuses":[{"harness":"pi","provider":null,"signedIn":true}]}),
+            None,
+        ),
+    );
+    assert!(!model.main.thread.chat_outcomes.contains_key("s"));
+}
