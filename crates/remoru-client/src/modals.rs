@@ -14,6 +14,24 @@ use crate::main_model::Cx;
 use crate::sidebar::Sidebar;
 use crate::thread::Thread;
 
+/// Web の errorMessageKey と同じ対応表。
+pub fn error_message_key(code: ErrorCode) -> &'static str {
+    match code {
+        ErrorCode::AuthFailed => "error.authFailed",
+        ErrorCode::ProtocolVersionMismatch => "error.protocolMismatch",
+        ErrorCode::Superseded => "error.superseded",
+        ErrorCode::InvalidParam => "error.invalidParam",
+        ErrorCode::NotFound => "error.notFound",
+        ErrorCode::CloneFailed => "error.cloneFailed",
+        ErrorCode::HarnessNotSignedIn => "error.harnessNotSignedIn",
+        ErrorCode::HarnessUnavailable => "error.harnessUnavailable",
+        ErrorCode::FileConflict => "error.fileConflict",
+        ErrorCode::SessionExists => "error.sessionExists",
+        ErrorCode::SeqTooOld => "error.seqTooOld",
+        ErrorCode::Internal => "error.internal",
+    }
+}
+
 /// 開いているモーダル。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ModalKind {
@@ -106,6 +124,11 @@ impl Modals {
         match &self.open {
             ModalKind::DeleteRepo { repo_id } => {
                 let id = repo_id.clone();
+                if cx.tracker.is_pending(&ReqKind::RepoDelete {
+                    repo_id: id.clone(),
+                }) {
+                    return;
+                }
                 cx.send(
                     ReqKind::RepoDelete {
                         repo_id: id.clone(),
@@ -116,6 +139,11 @@ impl Modals {
             }
             ModalKind::DeleteTree { session_id } => {
                 let id = session_id.clone();
+                if cx.tracker.is_pending(&ReqKind::TreeDelete {
+                    session_id: id.clone(),
+                }) {
+                    return;
+                }
                 cx.send(
                     ReqKind::TreeDelete {
                         session_id: id.clone(),
@@ -170,10 +198,12 @@ impl Modals {
             self.error = Some("repo.duplicate".into());
             return false;
         }
-        if cx.tracker.is_pending(&ReqKind::RepoAdd) {
+        if self.pending_clone.is_some() || cx.tracker.is_pending(&ReqKind::RepoAdd) {
             return false;
         }
         self.error = None;
+        self.progress = None;
+        self.retry_available = false;
         cx.send(
             ReqKind::RepoAdd,
             "repo.add",
@@ -200,6 +230,7 @@ impl Modals {
                 }
                 RepoStatus::Failed => {
                     self.pending_clone = None;
+                    self.progress = None;
                     self.error = Some("repo.cloneFailed".into());
                     self.retry_available = true;
                 }
@@ -247,11 +278,15 @@ impl Modals {
             },
             Err(error) => {
                 self.retry_available = error.code != ErrorCode::InvalidParam;
-                self.error = Some(match error.details {
-                    Some(ErrorDetails::CloneFailed(details)) if !details.reason.is_empty() => {
-                        details.reason
+                self.error = Some(match (&error.code, &error.details) {
+                    (ErrorCode::CloneFailed, Some(ErrorDetails::CloneFailed(details)))
+                        if !details.reason.is_empty() =>
+                    {
+                        format!("repo.cloneFailed: {}", details.reason)
                     }
-                    _ => error.message,
+                    (ErrorCode::CloneFailed, _) => "repo.cloneFailed".into(),
+                    (ErrorCode::InvalidParam, _) => "repo.invalidUrl".into(),
+                    _ => error_message_key(error.code).into(),
                 });
             }
         }
@@ -282,7 +317,7 @@ impl Modals {
                 self.close();
                 sidebar.request_repo_list(cx);
             }
-            Err(error) => self.error = Some(error.message),
+            Err(error) => self.error = Some(error_message_key(error.code).into()),
         }
     }
 
@@ -319,7 +354,7 @@ impl Modals {
                     }
                     _ => None,
                 };
-                self.error = Some(error.message);
+                self.error = Some(error_message_key(error.code).into());
             }
         }
     }
@@ -350,7 +385,7 @@ impl Modals {
                 }
                 self.close();
             }
-            Err(error) => self.error = Some(error.message),
+            Err(error) => self.error = Some(error_message_key(error.code).into()),
         }
     }
 }

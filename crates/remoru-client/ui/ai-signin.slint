@@ -24,6 +24,9 @@ export global AiSigninState {
 export component AiSigninPanel inherits Rectangle {
     background: #0009;
     TouchArea { clicked => { AiSigninState.visible = false; } }
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => { if event.text == Key.Escape { AiSigninState.visible = false; return accept; } return reject; }
     Rectangle {
         width: min(parent.width - 32px, 620px);
         height: min(parent.height - 32px, 700px);
@@ -95,5 +98,6 @@ export component AiSigninPanel inherits Rectangle {
                 }
             }
         }
+    }
     }
 }

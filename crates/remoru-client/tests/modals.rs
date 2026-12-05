@@ -127,7 +127,7 @@ fn clone_failed_shows_reason_and_retry() {
         &mut Sidebar::default(),
         &mut cx,
     );
-    assert_eq!(modal.error.as_deref(), Some("network"));
+    assert_eq!(modal.error.as_deref(), Some("repo.cloneFailed: network"));
     assert!(modal.retry_available);
 }
 
@@ -288,4 +288,90 @@ fn tree_create_clears_previous_history_before_loading_new_session() {
     );
     assert!(thread.history.is_empty());
     assert!(!thread.has_more);
+}
+
+#[test]
+fn duplicate_delete_submission_is_suppressed() {
+    use remoru_client::{config::Config, conn::IdGen, main_model::Cx, rpc::RequestTracker};
+    let mut tracker = RequestTracker::new(IdGen::default());
+    let mut config = Config::default();
+    let mut cx = Cx {
+        tracker: &mut tracker,
+        config: &mut config,
+        now_ms: 0,
+        effects: vec![],
+    };
+    let mut modal = Modals::default();
+    modal.show(
+        ModalKind::DeleteRepo {
+            repo_id: "r".into(),
+        },
+        "delete",
+    );
+    modal.submit_delete(&mut cx);
+    modal.submit_delete(&mut cx);
+    assert_eq!(cx.effects.len(), 1);
+}
+
+#[test]
+fn error_codes_match_web_keys() {
+    use remoru_client::modals::error_message_key;
+    use remoru_protocol::ErrorCode::*;
+    for (code, key) in [
+        (AuthFailed, "error.authFailed"),
+        (ProtocolVersionMismatch, "error.protocolMismatch"),
+        (Superseded, "error.superseded"),
+        (InvalidParam, "error.invalidParam"),
+        (NotFound, "error.notFound"),
+        (CloneFailed, "error.cloneFailed"),
+        (HarnessNotSignedIn, "error.harnessNotSignedIn"),
+        (HarnessUnavailable, "error.harnessUnavailable"),
+        (FileConflict, "error.fileConflict"),
+        (SessionExists, "error.sessionExists"),
+        (SeqTooOld, "error.seqTooOld"),
+        (Internal, "error.internal"),
+    ] {
+        assert_eq!(error_message_key(code), key);
+    }
+}
+
+#[test]
+fn escape_closes_open_modal() {
+    use remoru_client::{
+        app::AppModel,
+        config::{Config, Language},
+        ui::{AppWindow, ModalState},
+        wire::{self, Ctx},
+    };
+    use slint::{
+        ComponentHandle,
+        platform::{Key, WindowEvent},
+    };
+    use std::sync::{Arc, Mutex};
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
+    )))
+    .unwrap();
+    let window = AppWindow::new().unwrap();
+    let mut model = AppModel::new(Config::default(), Language::En);
+    model.main.modals.show(ModalKind::RepoAdd, "add");
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let ctx = Ctx {
+        model: Arc::new(Mutex::new(model)),
+        cmd_tx: tx,
+        config_path: None,
+    };
+    wire::modals::bind(&window, &ctx);
+    window.set_show_connect_screen(false);
+    window.global::<ModalState>().set_kind(1);
+    window.global::<ModalState>().set_visible(true);
+    window.show().unwrap();
+    window.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Escape.into(),
+    });
+    assert_eq!(ctx.model.lock().unwrap().main.modals.open, ModalKind::None);
 }

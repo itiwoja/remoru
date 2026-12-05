@@ -78,3 +78,66 @@ fn stale_hist_load_for_old_gen_dropped() {
     assert!(!sidebar.accepts_history("a", old));
     assert!(sidebar.accepts_history("b", sidebar.load_gen()));
 }
+
+#[test]
+fn cloning_repo_row_shows_status() {
+    use remoru_client::{app::AppModel, config::Language, view::sidebar::display_rows};
+    use remoru_protocol::repo::{RepoInfo, RepoStatus};
+    let mut app = AppModel::new(Config::default(), Language::En);
+    app.main.sidebar.repos.push(RepoInfo {
+        repo_id: "r".into(),
+        name: "project".into(),
+        default_branch: "main".into(),
+        harness: remoru_protocol::HarnessKind::Pi,
+        status: RepoStatus::Cloning,
+    });
+    assert!(
+        display_rows(&app)[0]
+            .status
+            .contains(&remoru_client::i18n::text(Language::En, "repo.cloning"))
+    );
+}
+
+#[test]
+fn row_actions_follow_repo_status_and_main_worktree() {
+    use remoru_client::{app::AppModel, config::Language, view::sidebar::display_rows};
+    use remoru_protocol::repo::{RepoInfo, RepoStatus, WorktreeInfo};
+    let mut app = AppModel::new(Config::default(), Language::En);
+    app.main.sidebar.repos.push(RepoInfo {
+        repo_id: "r".into(),
+        name: "project".into(),
+        default_branch: "main".into(),
+        harness: remoru_protocol::HarnessKind::Pi,
+        status: RepoStatus::Cloning,
+    });
+    app.main.sidebar.expanded.insert("r".into());
+    app.main.sidebar.trees.insert(
+        "r".into(),
+        vec![
+            WorktreeInfo {
+                branch: "main".into(),
+                is_main: true,
+                session_id: Some("main".into()),
+            },
+            WorktreeInfo {
+                branch: "feature".into(),
+                is_main: false,
+                session_id: Some("feature".into()),
+            },
+        ],
+    );
+    let rows = display_rows(&app);
+    assert!(!rows[0].can_add && !rows[0].can_delete);
+    assert!(!rows[1].can_delete && rows[2].can_delete);
+    app.main.sidebar.repos[0].status = RepoStatus::Failed;
+    let rows = display_rows(&app);
+    assert!(!rows[0].can_add && rows[0].can_delete);
+    assert!(
+        rows[0]
+            .status
+            .contains(&remoru_client::i18n::text(Language::En, "repo.cloneFailed"))
+    );
+    app.main.sidebar.repos[0].status = RepoStatus::Ready;
+    let rows = display_rows(&app);
+    assert!(rows[0].can_add && rows[0].can_delete);
+}

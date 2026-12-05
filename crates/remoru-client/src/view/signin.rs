@@ -43,7 +43,14 @@ pub fn sync(window: &ui::AppWindow, model: &AppModel) {
         signin
             .error
             .as_ref()
-            .map(|e| e.message.clone())
+            .map(|e| {
+                let key = if e.message.starts_with("aiSignin.") {
+                    e.message.as_str()
+                } else {
+                    crate::modals::error_message_key(e.code)
+                };
+                i18n::text(model.language, key)
+            })
             .unwrap_or_default()
             .into(),
     );

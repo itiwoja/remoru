@@ -275,3 +275,97 @@ fn completed_status_rejects_pending_begin_response() {
     assert!(model.signin.completed);
     assert!(model.signin.auth_url.is_none());
 }
+
+#[test]
+fn empty_token_reports_error() {
+    let mut signin = Signin::default();
+    let mut tracker = RequestTracker::new(IdGen::default());
+    let mut config = Config::default();
+    let mut cx = Cx {
+        tracker: &mut tracker,
+        config: &mut config,
+        now_ms: 0,
+        effects: vec![],
+    };
+    signin.select(HarnessKind::Pi, None);
+    signin.submit_token_for_generation(signin.selection_generation, "  ", &mut cx);
+    assert!(signin.error.is_some());
+}
+
+#[test]
+fn token_response_that_is_not_signed_in_reports_error() {
+    let mut signin = Signin::default();
+    let mut tracker = RequestTracker::new(IdGen::default());
+    let mut config = Config::default();
+    let mut cx = Cx {
+        tracker: &mut tracker,
+        config: &mut config,
+        now_ms: 0,
+        effects: vec![],
+    };
+    signin.submit_token(HarnessKind::Pi, None, "secret", &mut cx);
+    let id = match &cx.effects[0] {
+        Effect::Send { id, .. } => id.clone(),
+        _ => unreachable!(),
+    };
+    signin.on_token(
+        &id,
+        HarnessKind::Pi,
+        None,
+        Ok(AiSigninStatusResponse {
+            statuses: vec![status(None, false)],
+        }),
+        &mut cx,
+    );
+    assert_eq!(
+        signin.error.as_ref().map(|e| e.code),
+        Some(remoru_protocol::ErrorCode::HarnessNotSignedIn)
+    );
+}
+
+#[test]
+fn disconnected_token_callback_reports_localized_error() {
+    use remoru_client::{
+        app::AppModel,
+        config::Language,
+        ui::{AiSigninState, AppWindow},
+        wire::{self, Ctx},
+    };
+    use slint::ComponentHandle;
+    use std::sync::{Arc, Mutex};
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
+    )))
+    .unwrap();
+    let window = AppWindow::new().unwrap();
+    let mut model = AppModel::new(Config::default(), Language::En);
+    model.main.signin.select(HarnessKind::Pi, None);
+    let generation = model.main.signin.selection_generation;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let ctx = Ctx {
+        model: Arc::new(Mutex::new(model)),
+        cmd_tx: tx,
+        config_path: None,
+    };
+    wire::signin::bind(&window, &ctx);
+    window
+        .global::<AiSigninState>()
+        .invoke_submit("secret".into(), generation);
+    assert_eq!(
+        ctx.model
+            .lock()
+            .unwrap()
+            .main
+            .signin
+            .error
+            .as_ref()
+            .unwrap()
+            .message,
+        "aiSignin.disconnected"
+    );
+    assert!(rx.try_recv().is_err());
+}
