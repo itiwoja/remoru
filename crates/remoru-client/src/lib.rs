@@ -15,6 +15,8 @@ pub mod links;
 pub mod main_model;
 pub mod modals;
 pub mod models;
+pub mod notification;
+pub mod os_notify;
 pub mod rpc;
 pub mod sidebar;
 pub mod signin;

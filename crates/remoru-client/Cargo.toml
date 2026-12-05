@@ -21,6 +21,8 @@ slint = { version = "1.19.1", default-features = false, features = [
   "backend-winit",
   "renderer-software",
   "accessibility",
+  # ウィンドウの前面化・フォーカス判定（OS 通知）のため winit の窓に触れる
+  "unstable-winit-030",
 ] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
 tokio-tungstenite = "0.30.0"
@@ -35,6 +37,13 @@ thiserror = "2.0.21"
 webbrowser = "1.2.8"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+# OS 通知。Windows はトースト（クリックを on_activated で受ける）、Linux は D-Bus（zbus の純 Rust 版。
+# システムの libdbus は不要）でクリックのアクションを待つ。
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.8"
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+notify-rust = { version = "4.18", default-features = false, features = ["z"] }
 
 [build-dependencies]
 slint-build = "1.19.1"

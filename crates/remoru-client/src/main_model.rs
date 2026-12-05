@@ -107,6 +107,14 @@ pub struct MainModel {
     pub modals: Modals,
     pub files: Files,
     pub file_editor: Option<(String, String, crate::file_editor::FileEditor)>,
+    /// ウィンドウが前面で操作できる状態か（main.rs が更新する。非アクティブのときだけ OS 通知）
+    pub window_active: bool,
+    /// 再接続の welcome の時点で終わっていた実行の `runId`（あとで届く `chat.done` は再送。Web と同じ判定）
+    replayed_runs: std::collections::HashSet<String>,
+    /// 再接続の welcome から resync 完了まで true。この間に初めて見る `runId`（welcome で実行中でないもの）は再送
+    pub resyncing: bool,
+    welcome_active_runs: std::collections::HashSet<String>,
+    notifier: crate::notification::Notifier,
 }
 
 impl MainModel {
@@ -123,7 +131,161 @@ impl MainModel {
             modals: Modals::default(),
             files: Files::default(),
             file_editor: None,
+            window_active: true,
+            replayed_runs: std::collections::HashSet::new(),
+            resyncing: false,
+            welcome_active_runs: std::collections::HashSet::new(),
+            notifier: crate::notification::Notifier::default(),
         }
+    }
+
+    /// 送る必要のある OS 通知を取り出す（`runId` ごとに 1 件。判定は `notification::should_notify`）。
+    pub fn take_notifications(&mut self) -> Vec<crate::notification::PendingNotification> {
+        self.notifier.take()
+    }
+
+    /// 通知に添えるスレッド名。分かれば main はリポジトリ名・それ以外はブランチ名、無ければ sessionId。
+    pub fn thread_label(&self, session_id: &str) -> String {
+        thread_label_in(&self.sidebar, session_id)
+    }
+
+    /// 一覧に読み込み済みのスレッドか。
+    pub fn has_session(&self, session_id: &str) -> bool {
+        self.sidebar.repos.iter().any(|repo| {
+            self.sidebar.trees.get(&repo.repo_id).is_some_and(|trees| {
+                trees
+                    .iter()
+                    .any(|t| t.session_id.as_deref() == Some(session_id))
+            })
+        })
+    }
+
+    /// サイドバーの一覧のうち、未取得で要求待ちでもないものを要求する（通知クリック）。
+    pub fn ensure_sidebar_loaded(&mut self, config: &mut Config, now_ms: u64) -> Vec<Effect> {
+        let mut cx = Cx {
+            tracker: &mut self.tracker,
+            config,
+            now_ms,
+            effects: Vec::new(),
+        };
+        self.sidebar.ensure_loaded(&mut cx);
+        cx.effects
+    }
+
+    /// 一覧のキャッシュを信用せず、`repo.list` と既知の全リポジトリの `tree.list` を取り直す。
+    pub fn refetch_sidebar(
+        &mut self,
+        asked: &mut std::collections::HashSet<String>,
+        config: &mut Config,
+        now_ms: u64,
+    ) -> Vec<Effect> {
+        let mut cx = Cx {
+            tracker: &mut self.tracker,
+            config,
+            now_ms,
+            effects: Vec::new(),
+        };
+        self.sidebar.request_repo_list(&mut cx);
+        let ids: Vec<String> = self
+            .sidebar
+            .repos
+            .iter()
+            .map(|r| r.repo_id.clone())
+            .collect();
+        asked.clear();
+        for id in ids {
+            asked.insert(id.clone());
+            self.sidebar.request_tree_list(&id, &mut cx);
+        }
+        cx.effects
+    }
+
+    /// 取り直しの途中で見つかった、まだ一度も取っていないリポジトリの `tree.list` を要求する。
+    pub fn request_missing_trees(
+        &mut self,
+        asked: &mut std::collections::HashSet<String>,
+        config: &mut Config,
+        now_ms: u64,
+    ) -> Vec<Effect> {
+        let mut cx = Cx {
+            tracker: &mut self.tracker,
+            config,
+            now_ms,
+            effects: Vec::new(),
+        };
+        let ids: Vec<String> = self
+            .sidebar
+            .repos
+            .iter()
+            .filter(|r| !self.sidebar.trees.contains_key(&r.repo_id) && !asked.contains(&r.repo_id))
+            .map(|r| r.repo_id.clone())
+            .collect();
+        for id in ids {
+            asked.insert(id.clone());
+            self.sidebar.request_tree_list(&id, &mut cx);
+        }
+        cx.effects
+    }
+
+    /// `repo.list`・`tree.list` の応答待ちがあるか。
+    pub fn sidebar_loading(&self) -> bool {
+        self.tracker.is_pending(&ReqKind::RepoList)
+            || self.sidebar.repos.iter().any(|r| {
+                self.tracker.is_pending(&ReqKind::TreeList {
+                    repo_id: r.repo_id.clone(),
+                })
+            })
+    }
+
+    /// リポジトリを開く（ワークツリー一覧を読む）。
+    pub fn expand_repos(
+        &mut self,
+        ids: &[String],
+        config: &mut Config,
+        now_ms: u64,
+    ) -> Vec<Effect> {
+        let mut cx = Cx {
+            tracker: &mut self.tracker,
+            config,
+            now_ms,
+            effects: Vec::new(),
+        };
+        for id in ids {
+            self.sidebar.expand_repo(id, &mut cx);
+        }
+        cx.effects
+    }
+
+    /// 通知のクリックなどで、sessionId のスレッドを選ぶ（リポジトリを開き、履歴を読み直す）。
+    /// 一覧に無い sessionId なら何もしない。
+    pub fn select_session(
+        &mut self,
+        session_id: &str,
+        config: &mut Config,
+        now_ms: u64,
+    ) -> Vec<Effect> {
+        let Some(repo_id) = self.sidebar.repos.iter().find_map(|repo| {
+            self.sidebar
+                .trees
+                .get(&repo.repo_id)?
+                .iter()
+                .any(|t| t.session_id.as_deref() == Some(session_id))
+                .then(|| repo.repo_id.clone())
+        }) else {
+            return Vec::new();
+        };
+        let mut cx = Cx {
+            tracker: &mut self.tracker,
+            config,
+            now_ms,
+            effects: Vec::new(),
+        };
+        self.sidebar.expanded.insert(repo_id.clone());
+        self.sidebar
+            .select_and_clear(&repo_id, session_id, &mut self.thread, &mut cx);
+        let mut effects = cx.effects;
+        effects.extend(self.sync_files(config, now_ms));
+        effects
     }
 
     /// `conn.welcome`（初回・再接続とも）。一覧を取り直す。
@@ -134,6 +296,27 @@ impl MainModel {
         now_ms: u64,
     ) -> Vec<Effect> {
         self.capabilities = welcome.capabilities.clone();
+        self.welcome_active_runs = welcome
+            .active_runs
+            .iter()
+            .map(|r| r.run_id.clone())
+            .collect();
+        // welcome の時点で実行中でない（追っていたのに終わっていた）実行は、あとで届く完了が再送
+        for (session, run_id) in self
+            .thread
+            .chat_runs
+            .iter()
+            .chain(self.thread.pending_chat_done.iter())
+        {
+            let still_active = welcome.active_runs.iter().any(|r| {
+                r.kind == remoru_protocol::conn::RunKind::Chat
+                    && &r.session_id == session
+                    && &r.run_id == run_id
+            });
+            if !still_active {
+                self.replayed_runs.insert(run_id.clone());
+            }
+        }
         let mut cx = Cx {
             tracker: &mut self.tracker,
             config,
@@ -263,7 +446,23 @@ impl MainModel {
                     {
                         self.composer.on_run_finished(&m.session_id);
                     }
-                    self.thread.on_chat_done(m, &mut cx);
+                    let (session_id, run_id, status) =
+                        (m.session_id.clone(), m.run_id.clone(), m.status);
+                    let live_ai_run = self.thread.on_chat_done(m, &mut cx);
+                    let label = thread_label_in(&self.sidebar, &session_id);
+                    self.notifier.on_chat_done(
+                        crate::notification::NotificationCandidate {
+                            inactive: !self.window_active,
+                            replayed: self.replayed_runs.contains(&run_id)
+                                || (self.resyncing && !self.welcome_active_runs.contains(&run_id)),
+                            already_notified: false,
+                            live_ai_run,
+                            status,
+                        },
+                        &session_id,
+                        &run_id,
+                        label,
+                    );
                 }
             }
             "shell.chunk" => {
@@ -539,4 +738,22 @@ fn bad_data() -> ErrorBody {
         message: "invalid response data".to_string(),
         details: None,
     }
+}
+
+fn thread_label_in(sidebar: &Sidebar, session_id: &str) -> String {
+    for repo in &sidebar.repos {
+        let found = sidebar.trees.get(&repo.repo_id).and_then(|trees| {
+            trees
+                .iter()
+                .find(|t| t.session_id.as_deref() == Some(session_id))
+        });
+        if let Some(tree) = found {
+            return if tree.is_main {
+                repo.name.clone()
+            } else {
+                tree.branch.clone()
+            };
+        }
+    }
+    session_id.to_owned()
 }

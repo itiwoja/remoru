@@ -157,6 +157,10 @@ effort = "medium"    # 無ければ省く
 | `remoru host export` | スレッドごとに人が読める形で出す |
 | `remoru host verify` | DB の整合性（参照切れ・チャンク数・壊れた JSON）を調べる |
 
+- `dump` / `export` / `verify` はまず DB を直接開く。redb は 1 プロセスしか開けないので、`serve` が稼働中で開けなければ、`serve` がデータディレクトリに作る `admin.sock`（Unix ドメインソケット、0600）に 1 行のコマンド（`dump` / `export` / `verify`）を送り、結果を受け取る。DB は 1 つの読み取りトランザクションで読むので、稼働中でも一貫した内容になる。結果は全件をためずに逐次送る（1 行 1 フレームの JSON。`dump` は 1 行、`export` はファイルの開始・本文の断片（64KiB 以下）・終了、`verify` は 1 問題ごと。最後に `done`）。`verify` は値本体を持たず、参照の情報とチャンク長だけを集める。`serve` は保守処理を同時に 1 件だけ受け付け、2 件目はすぐ「実行中」で断る。接続は同時 4 つまでで、超えた接続はすぐ閉じる。コマンド行は 256 バイト以内で 5 秒以内に届かなければ閉じる。`dump --out` は同じディレクトリの一時ファイルに書いて成功後に置き換え、出力先が DB 自身（リンク・ハードリンクを含む）なら断る。`export` の書き出しは、出力先ルートを開いた FD から 1 段ずつリンクをたどらずに開き、既存のファイルは切り詰めず、同じディレクトリの一時ファイルに書いて `FileEnd` で置き換える（失敗したら一時ファイルを消す）。シェル出力の UTF-8 の持ち越しはメッセージごとに閉じる。出力のファイル名・ディレクトリ名は 255 バイトに収まるよう UTF-8 の境界で切り詰め、切ったときは元の名前の 8 桁のハッシュを付ける
+- `dump` は 1 行に 1 キー。`{"key": "<キー。数値の部分は 10 進>", "raw_key": "<base64>", "value": <JSON>}`、シェル出力は `value` の代わりに `"bytes": "<base64>"`。`raw_key` で元のキーに戻せる（入れ直しに使う）
+- `export [--out DIR]` はスレッドごとに `DIR/<リポジトリ名>/<ブランチ>.md` を書く。既定の `DIR` は `./remoru-export`
+- `verify` は問題を 1 件 1 行で出し、問題があれば終了コード 1 で終わる
 - トークンの認証は `conn.hello` ごとにトークンファイルを読み直す（書き込みは一時ファイル＋`rename`）。`serve` の稼働中でも `--reissue` / `--revoke` が即座に効く
 - `--revoke` はトークンファイルを空にして `conn.hello` を全拒否する。復帰は `--reissue`（ファイルが無ければ勝手に生成し直すので、失効に削除は使わない）
 - `token --link` は `tailscale status --json` の自分の DNS 名から `https://<マシン名>.<tailnet>.ts.net/#t=<token>` を出す。tailscale が使えない環境では `http://127.0.0.1:<port>/#t=<token>` に戻す
@@ -184,6 +188,11 @@ effort = "medium"    # 無ければ省く
 5. WSL2 なら、`schtasks.exe` で Windows のタスク「Remoru Host (WSL)」を登録する。ログオン時に `wsl.exe -d <ディストロ> --exec /bin/sleep infinity` をウィンドウなしで動かし、WSL2 を起こして止めない。登録に失敗しても常駐は続け、手で登録するコマンドを出す
 6. Web リンク `https://<マシン名>.<tailnet>.ts.net/` を表示する。WSL2 なら「Windows のスリープ中は止まる」と添える
 
+- `--no-serve` は 4 の `tailscale serve` をしない（常駐はさせる）。`--no-wsl-task` は 5 をしない
+- 実行者のホーム・uid は `/etc/passwd` から、ログインシェルの `PATH` は `sudo -u <実行者> -i printenv PATH` で取る。取れなければ今の `PATH` を使い、そう表示する
+- データディレクトリ・リポジトリ置き場・DB・トークンの作成と書き込みは、root ではなく実行者の権限で行う（実行ファイルを `runuser` / `setpriv` / `sudo -u` で再実行する隠しサブコマンド `remoru host install-user-step`）。root が書くのは unit と、`systemctl`・`tailscale`・`schtasks.exe` の実行だけで、実行者のパスを chown しない。`--data-dir` と `--repos-root` は、同じ場所や入れ子にしない。実行者側ステップはシンボリックリンクを解決した実体で、同一・入れ子と `/mnt/*` を作成の前に拒否する
+- 実行者側ステップは、導入に成功したときの `repos_root` をデータディレクトリの `install.json`（0600）にも書く。稼働中は DB を serve が開いていて読めないので、`--repos-root` を付けた再実行は、この値と同じときだけ通し、違うとき・ファイルが無い（古い導入）ときは `sudo systemctl stop remoru` を案内して中断する
+- 2 回目以降の実行でも壊さない。トークンは作り直さず、unit が変わったときだけサービスを再起動する
 - WSL2 の判定：`/proc/sys/fs/binfmt_misc/WSLInterop` か `WSL_DISTRO_NAME` があれば WSL2。PID 1 が systemd でなければ systemd 無効
 - WSL2 では Tailscale を WSL2 の中に入れる
 

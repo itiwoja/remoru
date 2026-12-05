@@ -291,12 +291,13 @@ impl Thread {
             .push(msg.part);
     }
 
-    pub fn on_chat_done(&mut self, msg: ChatDone, cx: &mut Cx<'_>) {
+    /// この接続で追っていた AI の実行の `chat.done` なら true（通知の対象になりうる）。
+    pub fn on_chat_done(&mut self, msg: ChatDone, cx: &mut Cx<'_>) -> bool {
         let active = self.chat_runs.get(&msg.session_id) == Some(&msg.run_id);
         let pending = self.pending_chat_done.get(&msg.session_id) == Some(&msg.run_id)
             && !self.chat_runs.contains_key(&msg.session_id);
         if !active && !pending {
-            return;
+            return false;
         }
         self.pending_chat_done.remove(&msg.session_id);
         self.chat_runs.remove(&msg.session_id);
@@ -320,6 +321,7 @@ impl Thread {
                 session_id: msg.session_id,
             },
         );
+        true
     }
 
     pub fn on_shell_chunk(&mut self, msg: ShellChunk, _cx: &mut Cx<'_>) {
