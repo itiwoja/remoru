@@ -4,8 +4,8 @@
 
 用意するもの：
 
-- ホスト：systemd のある Linux、または WSL2（Windows 10 21H2 以降 / 11）。x86_64
-- クライアントの端末：Windows か Linux（exe）、またはデスクトップのブラウザ（Web）
+- ホスト：systemd のある Linux、または WSL2（Windows 10 21H2 以降 / 11）。x86_64、glibc 2.35 以降（Ubuntu 22.04 以降など）
+- クライアントの端末：Windows か Linux（exe。Linux は x86_64・glibc 2.35 以降）、またはデスクトップのブラウザ（Web）
 - ホストとクライアントの両方が入った Tailscale のネットワーク
 
 ## 1. （WSL2 のみ）systemd を有効にし、WSL2 の中に Tailscale を入れる
@@ -34,10 +34,10 @@ Tailscale の管理画面の DNS の設定で、MagicDNS と HTTPS Certificates 
 
 ## 3. `remoru` を置いて `sudo remoru host install` を実行する
 
-GitHub Releases から `remoru-<版>-x86_64-linux.tar.gz` を取ってきて、展開します。
+GitHub Releases から `remoru-<版>-x86_64-linux.tar.gz` を取ってきて、展開します（`<版>` は取ってきたファイルの版に置き換えます。`remoru-client-…` とは別のファイルです）。
 
 ```sh
-tar xzf remoru-*-x86_64-linux.tar.gz
+tar xzf remoru-<版>-x86_64-linux.tar.gz
 sudo install -m 0755 remoru /usr/local/bin/remoru
 sudo remoru host install
 ```
@@ -63,7 +63,7 @@ WSL2 のデータとリポジトリは、`/mnt/c` などの Windows のドライ
 ## 4. クライアントからつなぐ
 
 - **exe**：Releases から `remoru-client-<版>-x86_64-windows.zip`（Windows）か `remoru-client-<版>-x86_64-linux.tar.gz`（Linux）を取ってきて、`remoru-client` を起動します。アドレス（例：`my-host:4649`）とトークンを入れて接続します
-- **Web**：3 で表示されたリンクを開いて、トークンを入れます。トークン付きのリンク（`remoru host token --link` で出せます）から開いた場合は、トークンの入力は要りません
+- **Web**：3 で表示されたリンクを開きます。このリンクにはトークンが入っているので、そのままつながります。トークンの入っていないアドレスを開いたときは、トークンを入れます（トークン付きのリンクは `remoru host token --link` でいつでも出せます）
 
 ## 5. AI にサインインする
 
