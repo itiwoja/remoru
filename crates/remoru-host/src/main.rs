@@ -9,6 +9,7 @@ mod id;
 mod session;
 mod store;
 
+use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -356,9 +357,38 @@ impl Drop for AdminSocket {
 /// （待たせると接続と読み取りトランザクションがたまるため）。
 const ADMIN_BUSY_MESSAGE: &str = "別の保守処理を実行中です。終わってからやり直してください";
 
+/// admin.sock の接続・入力の上限。
+#[derive(Clone, Copy)]
+struct AdminLimits {
+    /// 同時に開ける接続数。超えた接続はすぐ閉じる
+    max_connections: usize,
+    /// コマンド行の最大バイト数（改行を除く）
+    line_bytes: usize,
+    /// コマンド行を受け取るまでの期限
+    read_timeout: Duration,
+}
+
+impl Default for AdminLimits {
+    fn default() -> Self {
+        Self {
+            max_connections: 4,
+            line_bytes: 256,
+            read_timeout: Duration::from_secs(5),
+        }
+    }
+}
+
 async fn admin_start(dir: &Path, store: StoreHandle) -> std::io::Result<AdminSocket> {
+    admin_start_with(dir, store, AdminLimits::default()).await
+}
+
+async fn admin_start_with(
+    dir: &Path,
+    store: StoreHandle,
+    limits: AdminLimits,
+) -> std::io::Result<AdminSocket> {
     use std::os::unix::fs::PermissionsExt;
-    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
     let path = dir.join("admin.sock");
     match std::fs::remove_file(&path) {
         Ok(()) => {}
@@ -368,14 +398,30 @@ async fn admin_start(dir: &Path, store: StoreHandle) -> std::io::Result<AdminSoc
     let listener = tokio::net::UnixListener::bind(&path)?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     let slots = Arc::new(tokio::sync::Semaphore::new(1));
+    let connections = Arc::new(tokio::sync::Semaphore::new(limits.max_connections));
     let task = tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
+            // 受け付けた時点で数える。多すぎる接続は何も読まずに閉じる。
+            let Ok(connection) = Arc::clone(&connections).try_acquire_owned() else {
+                continue;
+            };
             let store = store.clone();
             let slots = Arc::clone(&slots);
             tokio::spawn(async move {
+                let _connection = connection;
                 let (read, mut write) = stream.into_split();
-                let mut line = String::new();
-                if BufReader::new(read).read_line(&mut line).await.is_err() {
+                let mut line = Vec::new();
+                let mut reader = BufReader::new(read.take(limits.line_bytes as u64 + 1));
+                let read_line = reader.read_until(b'\n', &mut line);
+                match tokio::time::timeout(limits.read_timeout, read_line).await {
+                    Ok(Ok(_)) => {}
+                    _ => return,
+                }
+                if line.len() > limits.line_bytes {
+                    let long = store::Frame::Error {
+                        message: "コマンドが長すぎます".into(),
+                    };
+                    let _ = write_frame(&mut write, &long).await;
                     return;
                 }
                 let Ok(_permit) = slots.try_acquire_owned() else {
@@ -385,7 +431,8 @@ async fn admin_start(dir: &Path, store: StoreHandle) -> std::io::Result<AdminSoc
                     let _ = write_frame(&mut write, &busy).await;
                     return;
                 };
-                let mut frames = store.maintenance_stream(line.trim().to_string());
+                let command = String::from_utf8_lossy(&line).trim().to_string();
+                let mut frames = store.maintenance_stream(command);
                 while let Some(frame) = frames.recv().await {
                     // 書けなければ rx を捨てて、読み取り側も止める。
                     if write_frame(&mut write, &frame).await.is_err() {
@@ -427,6 +474,58 @@ async fn maintenance_command(
     maintenance_command_in_dir(&dir, command, out).await
 }
 
+/// dump の出力先。同じディレクトリの一時ファイルに書き、成功してから置き換える
+/// （失敗しても既存の出力先は壊れない）。
+struct DumpTarget {
+    tmp: std::path::PathBuf,
+    dest: std::path::PathBuf,
+}
+
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+impl DumpTarget {
+    /// DB 自体（リンク・ハードリンクを含む）を出力先にしようとしたら拒否する。
+    fn create(dest: &Path, db: &Path) -> std::io::Result<(Self, std::fs::File)> {
+        if let (Ok(d), Ok(b)) = (std::fs::metadata(dest), std::fs::metadata(db))
+            && same_file(&d, &b)
+        {
+            return Err(std::io::Error::other(
+                "出力先がデータベース自身です。別のファイルを指定してください",
+            ));
+        }
+        let name = dest
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("出力先が不正です"))?
+            .to_string_lossy();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let tmp = dest.with_file_name(format!(".{name}.tmp.{}.{nanos}", std::process::id()));
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        Ok((
+            Self {
+                tmp,
+                dest: dest.to_path_buf(),
+            },
+            file,
+        ))
+    }
+
+    fn commit(self) -> std::io::Result<()> {
+        std::fs::rename(&self.tmp, &self.dest)
+    }
+
+    fn discard(self) {
+        let _ = std::fs::remove_file(&self.tmp);
+    }
+}
+
 async fn maintenance_command_in_dir(
     dir: &Path,
     command: &str,
@@ -434,17 +533,41 @@ async fn maintenance_command_in_dir(
 ) -> std::result::Result<bool, Box<dyn std::error::Error>> {
     use std::io::Write;
     // dump の出力先ファイルか標準出力（verify の問題一覧も標準出力）。export の出力先はディレクトリ。
+    let mut target = None;
     let mut writer: Box<dyn Write> = match (command, &out) {
-        ("dump", Some(path)) => Box::new(std::io::BufWriter::new(std::fs::File::create(path)?)),
+        ("dump", Some(path)) => {
+            let (t, file) = DumpTarget::create(path, &dir.join(DB_FILE_NAME))?;
+            target = Some(t);
+            Box::new(std::io::BufWriter::new(file))
+        }
         _ => Box::new(std::io::stdout().lock()),
     };
     let export_dir = match (command, out) {
         ("export", out) => Some(out.unwrap_or_else(|| "remoru-export".into())),
         _ => None,
     };
-    let clean = maintenance_run(dir, command, export_dir, &mut *writer).await?;
-    writer.flush()?;
-    Ok(clean)
+    let result = maintenance_run(dir, command, export_dir, &mut *writer).await;
+    let flushed = writer.flush();
+    drop(writer);
+    match (result, flushed, target) {
+        (Ok(clean), Ok(()), Some(t)) => {
+            t.commit()?;
+            Ok(clean)
+        }
+        (Ok(clean), Ok(()), None) => Ok(clean),
+        (Ok(_), Err(e), t) => {
+            if let Some(t) = t {
+                t.discard();
+            }
+            Err(e.into())
+        }
+        (Err(e), _, t) => {
+            if let Some(t) = t {
+                t.discard();
+            }
+            Err(e)
+        }
+    }
 }
 
 /// 受け取ったフレームを、届いた順に出力先へ書く。全件をためない。
@@ -452,6 +575,7 @@ struct MaintenanceOutput<'a> {
     writer: &'a mut dyn std::io::Write,
     export_dir: Option<std::path::PathBuf>,
     export_root: Option<export_fs::ExportRoot>,
+    export_file: Option<std::fs::File>,
     problems: usize,
     done: bool,
 }
@@ -460,17 +584,25 @@ impl MaintenanceOutput<'_> {
     fn apply(&mut self, frame: store::Frame) -> std::io::Result<()> {
         match frame {
             store::Frame::Dump { line } => self.writer.write_all(line.as_bytes()),
-            store::Frame::File { path, content } => {
+            store::Frame::FileStart { path } => {
                 if self.export_root.is_none() {
                     let dir = self.export_dir.as_deref().ok_or_else(|| {
                         std::io::Error::other("export 以外でファイルが届きました")
                     })?;
                     self.export_root = Some(export_fs::ExportRoot::open(dir)?);
                 }
-                match &self.export_root {
-                    Some(root) => root.write(Path::new(&path), content.as_bytes()),
-                    None => Ok(()),
+                if let Some(root) = &self.export_root {
+                    self.export_file = Some(root.create(Path::new(&path))?);
                 }
+                Ok(())
+            }
+            store::Frame::FileData { data } => match self.export_file.as_mut() {
+                Some(file) => file.write_all(data.as_bytes()),
+                None => Err(std::io::Error::other("ファイルの開始前に本文が届きました")),
+            },
+            store::Frame::FileEnd => {
+                self.export_file = None;
+                Ok(())
             }
             store::Frame::Problem { message } => {
                 self.problems += 1;
@@ -500,6 +632,7 @@ async fn maintenance_run(
         writer,
         export_dir,
         export_root: None,
+        export_file: None,
         problems: 0,
         done: false,
     };
@@ -1036,5 +1169,148 @@ mod admin_streaming_tests {
         line.clear();
         BufReader::new(third).read_line(&mut line).await.unwrap();
         assert!(!line.contains("実行中"), "{line}");
+    }
+}
+
+#[cfg(test)]
+mod review_b_tests {
+    use std::os::unix::fs::symlink;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn seeded(dir: &std::path::Path) {
+        let store = super::StoreHandle::open(dir.join(super::DB_FILE_NAME))
+            .await
+            .unwrap();
+        store
+            .put_repo("r".into(), Default::default())
+            .await
+            .unwrap();
+        drop(store);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    #[tokio::test]
+    async fn dump_out_refuses_the_db_itself_and_its_links() {
+        let dir = tempfile::tempdir().unwrap();
+        seeded(dir.path()).await;
+        let db = dir.path().join(super::DB_FILE_NAME);
+        let before = std::fs::read(&db).unwrap();
+        let soft = dir.path().join("soft");
+        symlink(&db, &soft).unwrap();
+        let hard = dir.path().join("hard");
+        std::fs::hard_link(&db, &hard).unwrap();
+        for target in [db.clone(), soft, hard] {
+            assert!(
+                super::maintenance_command_in_dir(dir.path(), "dump", Some(target))
+                    .await
+                    .is_err()
+            );
+            assert_eq!(std::fs::read(&db).unwrap(), before);
+        }
+        // 普通の出力先は成功し、一時ファイルが残らない。
+        let out = dir.path().join("out.jsonl");
+        assert!(
+            super::maintenance_command_in_dir(dir.path(), "dump", Some(out.clone()))
+                .await
+                .unwrap()
+        );
+        assert!(std::fs::read_to_string(&out).unwrap().contains("repo/r"));
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_dump_keeps_the_existing_output() {
+        let dir = tempfile::tempdir().unwrap();
+        // DB が無い（開けない）ので失敗する。既存の出力先は消えない。
+        let out = dir.path().join("keep.jsonl");
+        std::fs::write(&out, "old").unwrap();
+        let sub = dir.path().join("empty");
+        std::fs::create_dir(&sub).unwrap();
+        assert!(
+            super::maintenance_command_in_dir(&sub, "dump", Some(out.clone()))
+                .await
+                .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(out).unwrap(), "old");
+    }
+
+    async fn read_to_end_within(
+        s: &mut tokio::net::UnixStream,
+        secs: u64,
+    ) -> Result<Vec<u8>, &'static str> {
+        let mut buf = Vec::new();
+        match tokio::time::timeout(std::time::Duration::from_secs(secs), async {
+            loop {
+                let mut chunk = [0u8; 4096];
+                match s.read(&mut chunk).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+            }
+        })
+        .await
+        {
+            Ok(()) => Ok(buf),
+            Err(_) => Err("閉じられなかった"),
+        }
+    }
+
+    #[tokio::test]
+    async fn admin_closes_overlong_command_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::StoreHandle::open(dir.path().join(super::DB_FILE_NAME))
+            .await
+            .unwrap();
+        let _socket = super::admin_start(dir.path(), store).await.unwrap();
+        let mut c = tokio::net::UnixStream::connect(dir.path().join("admin.sock"))
+            .await
+            .unwrap();
+        let _ = c.write_all(&vec![b'a'; 4096]).await;
+        let reply = read_to_end_within(&mut c, 2).await.unwrap();
+        assert!(String::from_utf8_lossy(&reply).contains("長すぎ"));
+    }
+
+    #[tokio::test]
+    async fn admin_limits_open_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::StoreHandle::open(dir.path().join(super::DB_FILE_NAME))
+            .await
+            .unwrap();
+        let _socket = super::admin_start(dir.path(), store).await.unwrap();
+        let path = dir.path().join("admin.sock");
+        let mut idle = Vec::new();
+        for _ in 0..4 {
+            idle.push(tokio::net::UnixStream::connect(&path).await.unwrap());
+        }
+        let mut fifth = tokio::net::UnixStream::connect(&path).await.unwrap();
+        read_to_end_within(&mut fifth, 2).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn admin_drops_connection_that_never_finishes_the_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::StoreHandle::open(dir.path().join(super::DB_FILE_NAME))
+            .await
+            .unwrap();
+        let _socket = super::admin_start_with(
+            dir.path(),
+            store,
+            super::AdminLimits {
+                read_timeout: std::time::Duration::from_millis(200),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let mut c = tokio::net::UnixStream::connect(dir.path().join("admin.sock"))
+            .await
+            .unwrap();
+        c.write_all(b"dum").await.unwrap();
+        read_to_end_within(&mut c, 2).await.unwrap();
     }
 }

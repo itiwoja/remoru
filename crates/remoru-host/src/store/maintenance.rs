@@ -18,10 +18,15 @@ pub enum Frame {
     Dump {
         line: String,
     },
-    File {
+    /// export のファイル 1 つの始まり。続く `FileData` を `FileEnd` まで連結したものが本文
+    FileStart {
         path: String,
-        content: String,
     },
+    /// 本文の断片（`FILE_DATA_MAX` バイト以下）
+    FileData {
+        data: String,
+    },
+    FileEnd,
     Problem {
         message: String,
     },
@@ -30,6 +35,9 @@ pub enum Frame {
     },
     Done,
 }
+
+/// `FileData` 1 件の最大バイト数。
+pub const FILE_DATA_MAX: usize = 64 * 1024;
 
 /// フレームの受け手。`Err` を返すと処理を打ち切る。
 pub type Sink<'a> = &'a mut dyn FnMut(Frame) -> Result<()>;
@@ -268,7 +276,7 @@ pub(super) fn verify(db: &Database, sink: Sink) -> Result<()> {
     }
     for ((sid, seq), (output_bytes, output_truncated)) in &messages {
         let cs = chunks.get(&(sid.clone(), *seq));
-        if output_bytes.is_none() && cs.is_none() {
+        if output_bytes.is_none() && cs.is_none() && output_truncated != &Some(true) {
             continue;
         }
         let total = output_bytes.unwrap_or(0);
@@ -336,7 +344,83 @@ thread_local! {
     pub(super) static SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// 1 セッション = 1 ファイルを 1 フレームで送る。session・message のプレフィックス範囲だけを読む。
+/// 本文を `FILE_DATA_MAX` バイト以下の断片に区切って送る。UTF-8 の未完の末尾は次の入力へ持ち越す。
+struct FileWriter<'a> {
+    sink: &'a mut dyn FnMut(Frame) -> Result<()>,
+    buf: String,
+    carry: Vec<u8>,
+}
+
+impl FileWriter<'_> {
+    fn flush(&mut self) -> Result<()> {
+        if !self.buf.is_empty() {
+            let data = std::mem::take(&mut self.buf);
+            (self.sink)(Frame::FileData { data })?;
+        }
+        Ok(())
+    }
+
+    fn push_str(&mut self, mut text: &str) -> Result<()> {
+        while !text.is_empty() {
+            let room = FILE_DATA_MAX - self.buf.len();
+            let mut cut = text.len().min(room);
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            if cut == 0 {
+                self.flush()?;
+                continue;
+            }
+            self.buf.push_str(&text[..cut]);
+            text = &text[cut..];
+            if self.buf.len() >= FILE_DATA_MAX - 3 {
+                self.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn push_bytes(&mut self, bytes: &[u8]) -> Result<()> {
+        let mut input = std::mem::take(&mut self.carry);
+        input.extend_from_slice(bytes);
+        let mut rest: &[u8] = &input;
+        while !rest.is_empty() {
+            match std::str::from_utf8(rest) {
+                Ok(valid) => {
+                    self.push_str(valid)?;
+                    rest = &[];
+                }
+                Err(e) => {
+                    let (valid, tail) = rest.split_at(e.valid_up_to());
+                    self.push_str(std::str::from_utf8(valid).unwrap_or_default())?;
+                    match e.error_len() {
+                        Some(n) => {
+                            self.push_str("\u{fffd}")?;
+                            rest = &tail[n..];
+                        }
+                        None => {
+                            self.carry = tail.to_vec();
+                            rest = &[];
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<()> {
+        let carry = std::mem::take(&mut self.carry);
+        if !carry.is_empty() {
+            self.push_str(&String::from_utf8_lossy(&carry))?;
+        }
+        self.flush()?;
+        (self.sink)(Frame::FileEnd)
+    }
+}
+
+/// 1 セッション = 1 ファイルを、開始・断片・終了のフレームで送る。
+/// session・message のプレフィックス範囲だけを読み、本文は断片ごとに流す（1 スレッド分をためない）。
 pub(super) fn export(db: &Database, sink: Sink) -> Result<()> {
     let txn = db.begin_read()?;
     let table = txn.open_table(KV_TABLE)?;
@@ -347,6 +431,9 @@ pub(super) fn export(db: &Database, sink: Sink) -> Result<()> {
             continue;
         };
         let Ok(sess) = serde_json::from_slice::<super::model::SessionRecord>(v.value()) else {
+            continue;
+        };
+        let Ok(msg_prefix) = keys::msg_prefix(&sid) else {
             continue;
         };
         let repo = keys::repo_key(&rid)
@@ -365,13 +452,16 @@ pub(super) fn export(db: &Database, sink: Sink) -> Result<()> {
             path = format!("{base}-{i}.md");
             i += 1;
         }
-        let mut text = format!(
+        sink(Frame::FileStart { path })?;
+        let mut out = FileWriter {
+            sink: &mut *sink,
+            buf: String::new(),
+            carry: Vec::new(),
+        };
+        out.push_str(&format!(
             "# {} / {}\n\n作成日時: {} (UTC epoch ms)\n",
             repo.name, sess.branch, sess.created_at
-        );
-        let Ok(msg_prefix) = keys::msg_prefix(&sid) else {
-            continue;
-        };
+        ))?;
         for mrow in prefix_range(&table, &msg_prefix)? {
             let (mk, mv) = mrow?;
             let Ok((_, seq)) = keys::parse_msg_key(mk.value()) else {
@@ -380,10 +470,10 @@ pub(super) fn export(db: &Database, sink: Sink) -> Result<()> {
             let Ok(msg) = serde_json::from_slice::<super::model::MessageRecord>(mv.value()) else {
                 continue;
             };
-            text.push_str(&format!(
+            out.push_str(&format!(
                 "\n## {:?} / {:?} / {:?} / {:?}\n\n{}\n",
                 msg.role, msg.harness, msg.model, msg.status, msg.content
-            ));
+            ))?;
             if let Ok(pp) = keys::part_msg_prefix(&sid, seq) {
                 for prow in prefix_range(&table, &pp)? {
                     let (_, pv) = prow?;
@@ -393,36 +483,31 @@ pub(super) fn export(db: &Database, sink: Sink) -> Result<()> {
                     };
                     match part {
                         super::model::StoredPart::Text { text: body } => {
-                            text.push_str(&format!("\n{body}\n"))
+                            out.push_str(&format!("\n{body}\n"))?
                         }
                         super::model::StoredPart::Tool { name, summary, .. } => {
-                            text.push_str(&format!("\n{name}: {summary}\n"))
+                            out.push_str(&format!("\n{name}: {summary}\n"))?
                         }
                         super::model::StoredPart::FileEdit {
                             path,
                             added,
                             removed,
-                        } => text.push_str(&format!("\n{path} +{added} -{removed}\n")),
+                        } => out.push_str(&format!("\n{path} +{added} -{removed}\n"))?,
                     }
                 }
             }
-            // チャンクの切れ目で UTF-8 が割れるので、連結してから復号する。
-            let mut shell_bytes = Vec::new();
+            // シェル出力はチャンクごとに流す。チャンクの切れ目で割れた UTF-8 は持ち越す。
             if let Ok(sp) = keys::shout_msg_prefix(&sid, seq) {
                 for srow in prefix_range(&table, &sp)? {
                     let (_, sv) = srow?;
-                    shell_bytes.extend_from_slice(sv.value());
+                    out.push_bytes(sv.value())?;
                 }
             }
-            text.push_str(&String::from_utf8_lossy(&shell_bytes));
             if msg.output_truncated == Some(true) {
-                text.push_str("\n古い出力は消えています\n");
+                out.push_str("\n古い出力は消えています\n")?;
             }
         }
-        sink(Frame::File {
-            path,
-            content: text,
-        })?;
+        out.finish()?;
     }
     Ok(())
 }

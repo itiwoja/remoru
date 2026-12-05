@@ -2,7 +2,9 @@
 //! 出力先ルートを開いたディレクトリ FD から 1 段ずつ `O_NOFOLLOW | O_DIRECTORY` で開くので、
 //! 確認と作成のあいだにパスを差し替えられても、出力先の外へ書かれない。
 use std::fs::File;
-use std::io::{Error, ErrorKind, Result, Write};
+#[cfg(test)]
+use std::io::Write as _;
+use std::io::{Error, ErrorKind, Result};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Component, Path};
 
@@ -28,7 +30,13 @@ impl ExportRoot {
 
     /// `relative`（ルートからの相対パス）へ書く。途中のディレクトリは作る。
     /// 途中や最後にシンボリックリンクがあれば書かずに失敗する。
+    #[cfg(test)]
     pub fn write(&self, relative: &Path, content: &[u8]) -> Result<()> {
+        self.create(relative)?.write_all(content)
+    }
+
+    /// 書き込み用に開く（既存なら空にする）。リンクはたどらない。
+    pub fn create(&self, relative: &Path) -> Result<File> {
         let mut names = Vec::new();
         for component in relative.components() {
             match component {
@@ -57,7 +65,7 @@ impl ExportRoot {
                 | OFlag::O_CLOEXEC,
             Mode::from_bits_truncate(0o644),
         )?;
-        let mut file = File::from(fd);
+        let file = File::from(fd);
         if !file.metadata()?.is_file() {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -65,7 +73,7 @@ impl ExportRoot {
             ));
         }
         file.set_len(0)?;
-        file.write_all(content)
+        Ok(file)
     }
 }
 

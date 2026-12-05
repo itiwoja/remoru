@@ -2697,13 +2697,15 @@ fn m_verify(db: &redb::Database) -> super::error::Result<Vec<String>> {
 }
 
 fn m_export(db: &redb::Database) -> super::error::Result<Vec<(String, String)>> {
-    Ok(m_frames(db, "export")?
-        .into_iter()
-        .filter_map(|f| match f {
-            super::Frame::File { path, content } => Some((path, content)),
-            _ => None,
-        })
-        .collect())
+    let mut files = Vec::new();
+    for f in m_frames(db, "export")? {
+        match f {
+            super::Frame::FileStart { path } => files.push((path, String::new())),
+            super::Frame::FileData { data } => files.last_mut().unwrap().1.push_str(&data),
+            _ => {}
+        }
+    }
+    Ok(files)
 }
 
 #[test]
@@ -2770,7 +2772,7 @@ fn export_sends_one_file_per_frame_and_scans_by_prefix() {
     }
     let mut files = 0;
     let _ = super::maintenance::run(&store.db, "export", &mut |f| {
-        if matches!(f, super::Frame::File { .. }) {
+        if matches!(f, super::Frame::FileEnd) {
             files += 1;
             if files == 1 {
                 return Err(super::error::StoreError::Output("stop".into()));
@@ -2804,4 +2806,69 @@ fn export_range_scans_stay_linear_in_messages() {
     let scans = super::maintenance::SCANS.with(|c| c.get());
     // sess 1 + msg 1 + (part + shout) × 100 メッセージ
     assert_eq!(scans, 1 + 1 + 2 * 100);
+}
+
+#[test]
+fn maintenance_verify_truncated_without_bytes_or_chunks() {
+    verify_case(
+        |t| {
+            t.insert(
+                super::keys::msg_key("s", 1).unwrap().as_slice(),
+                br#"{"kind":"shell","output_truncated":true}"#.as_slice(),
+            )
+            .unwrap();
+        },
+        "出力チャンク",
+    );
+}
+
+#[test]
+fn export_frames_stay_small_for_a_huge_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = super::Store::open(dir.path().join("h.redb")).unwrap();
+    store.put_repo("r", &Default::default()).unwrap();
+    store.put_session("r", "s", &Default::default()).unwrap();
+    let chunk = super::model::SHELL_CHUNK_SIZE;
+    let tx = store.db.begin_write().unwrap();
+    {
+        let mut t = tx.open_table(super::KV_TABLE).unwrap();
+        for seq in 1..=3u64 {
+            t.insert(
+                super::keys::msg_key("s", seq).unwrap().as_slice(),
+                br#"{"kind":"shell"}"#.as_slice(),
+            )
+            .unwrap();
+            for no in 0..super::model::SHELL_MAX_CHUNKS as u64 {
+                // 3 バイト文字を敷き詰め、チャンクの切れ目で文字が割れるようにする
+                let mut body = "あ".repeat(chunk / 3).into_bytes();
+                body.extend_from_slice(&"あ".as_bytes()[..chunk - body.len()]);
+                t.insert(
+                    super::keys::shout_key("s", seq, no).unwrap().as_slice(),
+                    body.as_slice(),
+                )
+                .unwrap();
+            }
+        }
+    }
+    tx.commit().unwrap();
+    let mut max = 0;
+    let mut frames = 0;
+    let mut total = 0;
+    let mut text = String::new();
+    super::maintenance::run(&store.db, "export", &mut |f| {
+        frames += 1;
+        if let super::Frame::FileData { data } = f {
+            max = max.max(data.len());
+            total += data.len();
+            if text.len() < 1000 {
+                text.push_str(&data);
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(max <= super::maintenance::FILE_DATA_MAX, "{max}");
+    assert!(frames > 100);
+    assert!(total > 3 * 160 * chunk * 9 / 10);
+    assert!(!text.contains('\u{fffd}'), "切れ目で文字が壊れた");
 }
