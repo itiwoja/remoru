@@ -6,6 +6,7 @@ mod gateway;
 mod gitops;
 mod harness;
 mod id;
+mod install;
 mod session;
 mod store;
 
@@ -45,6 +46,35 @@ enum Top {
 enum HostCmd {
     /// 本体。systemd から起動する
     Serve,
+    /// systemd の unit・データディレクトリ・トークンなどを整える（`sudo` で実行する）
+    Install {
+        /// 待ち受けポート（unit の REMORU_PORT に書く。既定 4649）
+        #[arg(long)]
+        port: Option<u16>,
+        /// データディレクトリ（unit の REMORU_DATA_DIR に書く。既定 ~/.local/share/remoru）
+        #[arg(long)]
+        data_dir: Option<std::path::PathBuf>,
+        /// リポジトリの保存先（既定 ~/remoru/repos）
+        #[arg(long)]
+        repos_root: Option<std::path::PathBuf>,
+        /// tailscale serve だけを省く（サービスは起動する）。公開するコマンドを表示する
+        #[arg(long)]
+        no_serve: bool,
+        /// WSL2 の Windows タスク（Remoru Host (WSL)）を登録しない
+        #[arg(long)]
+        no_wsl_task: bool,
+    },
+    /// （内部用）実行者の権限でデータディレクトリ・DB・トークンを整える。`install` が呼ぶ
+    #[command(hide = true)]
+    InstallUserStep {
+        #[arg(long)]
+        data_dir: std::path::PathBuf,
+        #[arg(long)]
+        repos_root: std::path::PathBuf,
+        /// 稼働中のサービスがある（repos_root を変えるなら止めてもらう）
+        #[arg(long)]
+        service_running: bool,
+    },
     /// DB を JSON Lines で出力する
     Dump {
         #[arg(long)]
@@ -102,6 +132,46 @@ async fn main() -> ExitCode {
         }
         Top::Host {
             command:
+                HostCmd::Install {
+                    port,
+                    data_dir,
+                    repos_root,
+                    no_serve,
+                    no_wsl_task,
+                },
+        } => {
+            let opts = install::InstallOptions {
+                port,
+                data_dir,
+                repos_root,
+                no_serve,
+                no_wsl_task,
+            };
+            return match install::run(&install::RealSystem, &opts).await {
+                Ok(lines) => {
+                    for line in lines {
+                        println!("{line}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("install を中断しました: {err}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Top::Host {
+            command:
+                HostCmd::InstallUserStep {
+                    data_dir,
+                    repos_root,
+                    service_running,
+                },
+        } => {
+            return run_install_user_step(&data_dir, &repos_root, service_running).await;
+        }
+        Top::Host {
+            command:
                 HostCmd::Token {
                     show,
                     reissue,
@@ -113,6 +183,35 @@ async fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// `remoru host install-user-step`（隠し）：実行者の権限で準備し、結果を JSON 1 行で標準出力へ返す。
+/// root で呼ばれたら何もしない（root が実行者のパスを作る事故を防ぐ。docs/design/03_architecture.md「導入」）。
+async fn run_install_user_step(
+    data_dir: &Path,
+    repos_root: &Path,
+    service_running: bool,
+) -> ExitCode {
+    if nix::unistd::geteuid().is_root() {
+        eprintln!("install-user-step は root では実行できません");
+        return ExitCode::FAILURE;
+    }
+    match install::user_step::run(data_dir, repos_root, service_running).await {
+        Ok(output) => match serde_json::to_string(&output) {
+            Ok(line) => {
+                println!("{line}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("結果を出力できません: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// `remoru host serve`：Web の配信と WebSocket の待ち受けを始める。
@@ -275,8 +374,8 @@ fn token_link(data_dir: &Path) -> Result<bool> {
         return Ok(false);
     };
     let port = port_from_env()?;
-    let origin = tailscale_web_origin().unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
-    println!("{origin}/#t={}", token.as_str());
+    let origin = tailscale_web_origin().unwrap_or_else(|| gateway::link::local_origin(port));
+    println!("{}", gateway::link::token_link(&origin, token.as_str()));
     eprintln!("このリンクにはトークンが含まれます。人に送らないでください。");
     Ok(true)
 }
@@ -306,17 +405,7 @@ fn tailscale_web_origin() -> Option<String> {
     if !output.status.success() {
         return None;
     }
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-    let name = value
-        .get("Self")?
-        .get("DNSName")?
-        .as_str()?
-        .trim_end_matches('.');
-    if name.is_empty() {
-        None
-    } else {
-        Some(format!("https://{name}"))
-    }
+    gateway::link::web_origin_from_status_json(&output.stdout)
 }
 
 /// `run_serve()` のゲートウェイとディスパッチャを組み立てる。
@@ -423,7 +512,7 @@ async fn admin_start_with(
                     let _ = write_frame(&mut write, &long).await;
                     return;
                 }
-                let Ok(_permit) = slots.try_acquire_owned() else {
+                let Ok(permit) = slots.try_acquire_owned() else {
                     let busy = store::Frame::Error {
                         message: ADMIN_BUSY_MESSAGE.into(),
                     };
@@ -432,7 +521,13 @@ async fn admin_start_with(
                 };
                 let command = String::from_utf8_lossy(&line).trim().to_string();
                 let mut frames = store.maintenance_stream(command);
+                let mut permit = Some(permit);
                 while let Some(frame) = frames.recv().await {
+                    // クライアントは Done を受けたら次のコマンドを送ってよいので、
+                    // Done を書く前に枠を返す（後で返すと次の接続が「実行中」で断られる）
+                    if matches!(frame, store::Frame::Done) {
+                        drop(permit.take());
+                    }
                     // 書けなければ rx を捨てて、読み取り側も止める。
                     if write_frame(&mut write, &frame).await.is_err() {
                         break;
@@ -657,6 +752,106 @@ async fn maintenance_run(
         Err(e) => return Err(e.into()),
     }
     Ok(output.problems == 0)
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use clap::Parser;
+
+    use super::{Cli, HostCmd, Top};
+
+    #[test]
+    fn install_flags_are_parsed() {
+        let cli = Cli::try_parse_from([
+            "remoru",
+            "host",
+            "install",
+            "--port",
+            "5000",
+            "--data-dir",
+            "/d",
+            "--repos-root",
+            "/r",
+            "--no-serve",
+            "--no-wsl-task",
+        ])
+        .unwrap();
+        let Top::Host {
+            command:
+                HostCmd::Install {
+                    port,
+                    data_dir,
+                    repos_root,
+                    no_serve,
+                    no_wsl_task,
+                },
+        } = cli.command
+        else {
+            panic!("install ではない");
+        };
+        assert_eq!(port, Some(5000));
+        assert_eq!(data_dir.as_deref(), Some(std::path::Path::new("/d")));
+        assert_eq!(repos_root.as_deref(), Some(std::path::Path::new("/r")));
+        assert!(no_serve && no_wsl_task);
+    }
+
+    #[test]
+    fn install_user_step_is_hidden_but_parses() {
+        use clap::CommandFactory;
+        let cli = Cli::try_parse_from([
+            "remoru",
+            "host",
+            "install-user-step",
+            "--data-dir",
+            "/d",
+            "--repos-root",
+            "/r",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Top::Host {
+                command: HostCmd::InstallUserStep { .. }
+            }
+        ));
+        let mut cmd = Cli::command();
+        let host = cmd.find_subcommand_mut("host").unwrap();
+        let step = host.find_subcommand("install-user-step").unwrap();
+        assert!(step.is_hide_set(), "ヘルプに出さない");
+    }
+
+    #[test]
+    fn no_serve_help_says_only_tailscale_serve_is_skipped() {
+        use clap::CommandFactory;
+        let mut cmd = Cli::command();
+        let host = cmd.find_subcommand_mut("host").unwrap();
+        let install = host.find_subcommand("install").unwrap();
+        let arg = install
+            .get_arguments()
+            .find(|a| a.get_id() == "no_serve")
+            .unwrap();
+        let help = arg.get_help().unwrap().to_string();
+        assert!(help.contains("tailscale serve"));
+        assert!(help.contains("サービスは起動する"), "{help}");
+        assert!(!help.contains("サービスの起動と"), "{help}");
+    }
+
+    #[test]
+    fn install_defaults_to_no_flags() {
+        let cli = Cli::try_parse_from(["remoru", "host", "install"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Top::Host {
+                command: HostCmd::Install {
+                    port: None,
+                    data_dir: None,
+                    repos_root: None,
+                    no_serve: false,
+                    no_wsl_task: false
+                }
+            }
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -937,6 +1132,25 @@ mod tests {
 
 #[cfg(test)]
 mod admin_socket_roundtrip_tests {
+    /// 前の処理の Done を受けた直後に次を送っても「別の保守処理を実行中」で断られない。
+    #[tokio::test]
+    async fn back_to_back_commands_are_not_refused_as_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::StoreHandle::open(dir.path().join(super::DB_FILE_NAME))
+            .await
+            .unwrap();
+        let socket = super::admin_start(dir.path(), store).await.unwrap();
+        for i in 0..500 {
+            let result = super::maintenance_command_in_dir(dir.path(), "verify", None).await;
+            assert!(
+                matches!(result, Ok(true)),
+                "{i} 回目で失敗: {:?}",
+                result.map_err(|e| e.to_string())
+            );
+        }
+        drop(socket);
+    }
+
     #[tokio::test]
     async fn dump_verify_export_through_socket() {
         let dir = tempfile::tempdir().unwrap();
