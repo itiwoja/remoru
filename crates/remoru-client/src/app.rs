@@ -301,7 +301,13 @@ impl AppModel {
         self.pending_select = Some((host.to_owned(), session_id.to_owned(), self.generation));
         self.pending_select_expanded = false;
         if self.current_host.as_deref() == Some(host) && self.target_is_live() {
-            return (self.try_pending_select(), None);
+            let mut effects = if self.conn.can_send() {
+                self.main.ensure_sidebar_loaded(&mut self.config, now_ms)
+            } else {
+                Vec::new()
+            };
+            effects.extend(self.try_pending_select());
+            return (effects, None);
         }
         match self.switch_host(host) {
             Some(command) => {

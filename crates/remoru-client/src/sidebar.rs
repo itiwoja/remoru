@@ -29,6 +29,8 @@ pub struct Sidebar {
     /// `repoId` → ワークツリー
     pub trees: HashMap<String, Vec<WorktreeInfo>>,
     pub selected: Option<Selection>,
+    /// `repo.list`（または `repo.changed`）を一度でも受け取ったか
+    repos_loaded: bool,
     /// 読み込みの世代。選択を変えるたびに進め、古い `hist.load` の応答を捨てる
     load_gen: u64,
     /// `select_worktree` を呼んだ回数（同じワークツリーの選び直しも数える）
@@ -164,7 +166,15 @@ impl Sidebar {
             self.request_tree_list(&sel.repo_id, cx);
             self.request_hist_load(cx);
         }
-        // 展開済みなのに中身が未取得（取得中に切断した・失敗した）のリポジトリは取り直す
+        self.ensure_loaded(cx);
+    }
+
+    /// 一覧の取り直しを 1 か所で行う。未取得（受け取っていない）で、要求待ちでもないものをすべて要求する：
+    /// `repo.list`、展開済みなのに中身が無い `tree.list`。再接続と通知クリックが使う。
+    pub fn ensure_loaded(&mut self, cx: &mut Cx<'_>) {
+        if !self.repos_loaded && self.repos.is_empty() {
+            self.request_repo_list(cx);
+        }
         let mut missing: Vec<String> = self
             .expanded
             .iter()
@@ -181,12 +191,14 @@ impl Sidebar {
     pub fn on_repo_list(&mut self, res: Result<RepoListResponse, ErrorBody>, _cx: &mut Cx<'_>) {
         if let Ok(list) = res {
             self.repos = list.repos;
+            self.repos_loaded = true;
         }
     }
 
     /// `repo.changed`（一覧を差し替える。選択は残す）。
     pub fn on_repo_changed(&mut self, msg: RepoChanged, _cx: &mut Cx<'_>) {
         self.repos = msg.repos;
+        self.repos_loaded = true;
     }
 
     /// `repo.cloneProgress`。

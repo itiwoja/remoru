@@ -271,3 +271,83 @@ fn clicking_again_after_a_failed_tree_list_requests_it_again() {
     }));
     assert_eq!(selected(&app).as_deref(), Some("s1"));
 }
+
+fn reply(
+    app: &mut AppModel,
+    kind: &str,
+    id: &str,
+    data: serde_json::Value,
+    failed: bool,
+) -> Vec<remoru_client::app::Effect> {
+    app.on_event(&ConnEvent::Message(Envelope {
+        v: PROTOCOL_VERSION,
+        id: "h".into(),
+        kind: kind.into(),
+        r#ref: Some(id.into()),
+        seq: None,
+        data,
+        error: failed.then(|| remoru_protocol::ErrorBody {
+            code: ErrorCode::Internal,
+            message: "failed".into(),
+            details: None,
+        }),
+    }))
+}
+
+fn requests(effects: &[remoru_client::app::Effect], kind: &str) -> Vec<String> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            remoru_client::app::Effect::Send { id, kind: k, .. } if k == kind => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn clicking_again_after_a_failed_repo_list_requests_everything_again() {
+    let mut app = app();
+    app.switch_host("a").unwrap();
+    // Welcome の repo.list は応答が来ないまま失敗する（このテストでは Welcome の要求を捨てる）
+    let effects = app.on_event(&ConnEvent::Welcome {
+        welcome: ConnWelcome {
+            host_version: "0.1.0".into(),
+            current_seq: 0,
+            capabilities: vec![],
+            active_runs: vec![],
+        },
+        reconnect: false,
+    });
+    let first = requests(&effects, "repo.list");
+    assert_eq!(first.len(), 1);
+    reply(
+        &mut app,
+        "repo.list",
+        &first[0],
+        serde_json::Value::Null,
+        true,
+    );
+    assert!(app.main.sidebar.repos.is_empty());
+    // 押し直す → repo.list が再要求される
+    let (effects, _) = app.open_notification_thread(Some("a"), "s1", 0);
+    let second = requests(&effects, "repo.list");
+    assert_eq!(second.len(), 1, "未取得で要求待ちでもない一覧は取り直す");
+    let effects = reply(
+        &mut app,
+        "repo.list",
+        &second[0],
+        serde_json::json!({"repos":[{"repoId":"repo","name":"p","defaultBranch":"main","harness":"pi","status":"ready"}]}),
+        false,
+    );
+    // 一覧が届いたら tree.list を要求する
+    let trees = requests(&effects, "tree.list");
+    assert_eq!(trees.len(), 1);
+    reply(
+        &mut app,
+        "tree.list",
+        &trees[0],
+        serde_json::json!({"worktrees":[{"branch":"s1","isMain":false,"sessionId":"s1"}]}),
+        false,
+    );
+    assert_eq!(selected(&app).as_deref(), Some("s1"));
+}

@@ -160,6 +160,18 @@ impl MainModel {
         })
     }
 
+    /// サイドバーの一覧のうち、未取得で要求待ちでもないものを要求する（通知クリック）。
+    pub fn ensure_sidebar_loaded(&mut self, config: &mut Config, now_ms: u64) -> Vec<Effect> {
+        let mut cx = Cx {
+            tracker: &mut self.tracker,
+            config,
+            now_ms,
+            effects: Vec::new(),
+        };
+        self.sidebar.ensure_loaded(&mut cx);
+        cx.effects
+    }
+
     /// リポジトリを開く（ワークツリー一覧を読む）。
     pub fn expand_repos(
         &mut self,
