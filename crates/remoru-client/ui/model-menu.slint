@@ -1,5 +1,6 @@
 import { ComboBox } from "std-widgets.slint";
 import { Tr } from "strings.slint";
+import { Theme } from "theme.slint";
 
 export global ModelMenuState {
     in property <[string]> harnesses;
@@ -13,9 +14,17 @@ export global ModelMenuState {
     callback select-model(int);
     callback select-effort(int);
 }
-export component ModelMenu inherits HorizontalLayout {
-    spacing: 4px;
-    ComboBox { model: ModelMenuState.harnesses; current-index: ModelMenuState.harness-index; selected(_) => { ModelMenuState.select-harness(self.current-index); } accessible-label: Tr.s.chat-harness; }
-    ComboBox { model: ModelMenuState.models; current-index: ModelMenuState.model-index; selected(_) => { ModelMenuState.select-model(self.current-index); } accessible-label: Tr.s.chat-model; }
-    if ModelMenuState.show-effort : ComboBox { model: ModelMenuState.efforts; current-index: ModelMenuState.effort-index; selected(_) => { ModelMenuState.select-effort(self.current-index); } accessible-label: Tr.s.chat-effort; }
+export component ModelMenu inherits Rectangle {
+    width: 150px; height: 32px; background: transparent;
+    Text { width: parent.width; text: (ModelMenuState.model-index >= 0 ? ModelMenuState.models[ModelMenuState.model-index] : Tr.s.chat-model) + (ModelMenuState.show-effort && ModelMenuState.effort-index >= 0 ? " · " + ModelMenuState.efforts[ModelMenuState.effort-index] : "") + "  ⌕"; color: Theme.text-2; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+    TouchArea { clicked => { popup.show(); } }
+    popup := PopupWindow { x: 0px; y: -150px; width: 220px; height: 145px;
+        Rectangle { background: Theme.panel; border-width: 1px; border-color: Theme.border; border-radius: 10px;
+            VerticalLayout { padding: 8px; spacing: 4px;
+                ComboBox { model: ModelMenuState.harnesses; current-index: ModelMenuState.harness-index; selected(_) => { ModelMenuState.select-harness(self.current-index); } accessible-label: Tr.s.chat-harness; }
+                ComboBox { model: ModelMenuState.models; current-index: ModelMenuState.model-index; selected(_) => { ModelMenuState.select-model(self.current-index); } accessible-label: Tr.s.chat-model; }
+                if ModelMenuState.show-effort : ComboBox { model: ModelMenuState.efforts; current-index: ModelMenuState.effort-index; selected(_) => { ModelMenuState.select-effort(self.current-index); } accessible-label: Tr.s.chat-effort; }
+            }
+        }
+    }
 }

@@ -3,6 +3,9 @@
 //! 設定（`config.toml`）・接続タスク（tokio 別スレッド）・Slint UI を結線する。
 //! 設計は docs/design/03_architecture.md「動き方」「配置 > exe」に従う。
 
+#[cfg(debug_assertions)]
+mod demo;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -47,6 +50,24 @@ fn main() -> Result<(), slint::PlatformError> {
         .set_s(strings::strings_for(language));
 
     let mut initial_model = AppModel::new(loaded_config, language);
+    #[cfg(debug_assertions)]
+    let demo_enabled = std::env::var_os("REMORU_DEMO").is_some_and(|v| v == "1");
+    #[cfg(debug_assertions)]
+    if demo_enabled {
+        demo::populate(&mut initial_model);
+        window.global::<ui::Theme>().set_dark(false);
+        window.global::<ui::Theme>().set_font_size(14.0);
+        window
+            .global::<ui::Tr>()
+            .set_s(strings::strings_for(initial_model.language));
+    }
+    #[cfg(debug_assertions)]
+    let startup_cmd = if demo_enabled {
+        None
+    } else {
+        initial_model.startup_command()
+    };
+    #[cfg(not(debug_assertions))]
     let startup_cmd = initial_model.startup_command();
     if config_load_failed {
         initial_model.set_status_error("error.unknown");

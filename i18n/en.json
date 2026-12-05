@@ -194,5 +194,6 @@
   "shell.copyAll": "Copy all output",
   "chat.copyMessage": "Copy message",
   "sidebar.noRepos": "No repositories",
-  "chat.disconnectedDraft": "Disconnected. Your draft is kept"
+  "chat.disconnectedDraft": "Disconnected. Your draft is kept",
+  "chat.command": "Run command"
 }

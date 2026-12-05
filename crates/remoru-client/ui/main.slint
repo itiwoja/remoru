@@ -6,7 +6,6 @@ import { Sidebar } from "sidebar.slint";
 import { ModalOverlay, ModalState } from "modal.slint";
 import { ThreadView } from "thread.slint";
 import { AiSigninState, AiSigninPanel } from "ai-signin.slint";
-import { AppButton } from "widgets.slint";
 
 
 export global MainState {
@@ -97,17 +96,10 @@ export component MainScreen inherits Rectangle {
         if MainState.sidebar-open : Rectangle {
             width: MainState.sidebar-width;
             background: Theme.sidebar;
-            Sidebar { height: parent.height - 70px; }
-            AppButton { x: 12px; y: parent.height - 68px; width: 48px; label: "AI"; clicked => { AiSigninState.visible = true; AiSigninState.refresh(); } }
+            Sidebar { height: parent.height; connected: MainState.connected; close => { MainState.toggle(0); } }
             Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
             PaneHandle { x: parent.width - 9px; height: parent.height; pane: 0; pane-width: MainState.sidebar-width; window-width: root.width; other-width: MainState.files-open ? MainState.file-pane-width : 0px; }
-            Text {
-                x: 12px;
-                y: parent.height - 32px;
-                text: (MainState.connected ? Tr.s.conn-connected : Tr.s.conn-offline) + "  " + MainState.host-label;
-                color: Theme.text-2;
-                font-size: 12px;
-            }
+
         }
         // チャット
         Rectangle {

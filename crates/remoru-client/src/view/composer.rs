@@ -33,7 +33,11 @@ pub fn sync(window: &AppWindow, model: &AppModel) {
         .as_ref()
         .map(|s| s.session_id.as_str())
     else {
-        ui.set_visible(false);
+        ui.set_visible(true);
+        ui.set_enabled(false);
+        ui.set_draft("".into());
+        ui.set_fresh(false);
+        ui.set_signin_required(false);
         return;
     };
     ui.set_visible(true);

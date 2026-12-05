@@ -194,5 +194,6 @@
   "shell.copyAll": "出力をすべてコピー",
   "chat.copyMessage": "発言をコピー",
   "sidebar.noRepos": "リポジトリがありません",
-  "chat.disconnectedDraft": "接続が切れています。下書きは残ります"
+  "chat.disconnectedDraft": "接続が切れています。下書きは残ります",
+  "chat.command": "コマンドを実行"
 }
