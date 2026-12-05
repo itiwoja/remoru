@@ -1,5 +1,6 @@
 // SCR-001 本体：タブレール・サイドバー・チャット・ファイルペインの 4 列。
 import { Theme } from "theme.slint";
+import { ComposerPanel, ComposerState } from "composer.slint";
 import { Tr } from "strings.slint";
 import { Sidebar } from "sidebar.slint";
 import { ModalOverlay, ModalState } from "modal.slint";
@@ -42,7 +43,10 @@ export component MainScreen inherits Rectangle {
         Rectangle {
             horizontal-stretch: 1;
             background: Theme.bg;
-            ThreadView { width: parent.width; height: parent.height; }
+            VerticalLayout {
+                ThreadView { vertical-stretch: 1; }
+                if ComposerState.visible : ComposerPanel { }
+            }
         }
         // ファイルペイン（枠だけ。中身は #22）
         if MainState.files-open : Rectangle {

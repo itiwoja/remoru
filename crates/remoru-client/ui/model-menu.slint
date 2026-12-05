@@ -1,4 +1,21 @@
-// model-menu の部品と状態。#21 の担当が埋める（U1 は global の置き場だけ）。
+import { ComboBox } from "std-widgets.slint";
+import { Tr } from "strings.slint";
+
 export global ModelMenuState {
-    in property <bool> visible: false;
+    in property <[string]> harnesses;
+    in property <[string]> models;
+    in property <[string]> efforts;
+    in property <int> harness-index: -1;
+    in property <int> model-index: -1;
+    in property <int> effort-index: -1;
+    in property <bool> show-effort: false;
+    callback select-harness(int);
+    callback select-model(int);
+    callback select-effort(int);
+}
+export component ModelMenu inherits HorizontalLayout {
+    spacing: 4px;
+    ComboBox { model: ModelMenuState.harnesses; current-index: ModelMenuState.harness-index; selected(_) => { ModelMenuState.select-harness(self.current-index); } accessible-label: Tr.s.chat-harness; }
+    ComboBox { model: ModelMenuState.models; current-index: ModelMenuState.model-index; selected(_) => { ModelMenuState.select-model(self.current-index); } accessible-label: Tr.s.chat-model; }
+    if ModelMenuState.show-effort : ComboBox { model: ModelMenuState.efforts; current-index: ModelMenuState.effort-index; selected(_) => { ModelMenuState.select-effort(self.current-index); } accessible-label: Tr.s.chat-effort; }
 }
