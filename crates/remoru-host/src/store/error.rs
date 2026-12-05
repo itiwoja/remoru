@@ -21,6 +21,9 @@ pub enum StoreError {
     #[error("コミットに失敗しました: {0}")]
     Commit(#[from] redb::CommitError),
 
+    #[error("DB ファイルを作れませんでした: {0}")]
+    CreateFile(std::io::Error),
+
     #[error("JSON の変換に失敗しました: {0}")]
     Json(#[from] serde_json::Error),
 

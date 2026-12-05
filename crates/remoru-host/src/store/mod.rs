@@ -93,12 +93,14 @@ impl std::fmt::Debug for Store {
 }
 
 impl Store {
-    /// DB ファイルを開く（無ければ作成する）。
+    /// DB ファイルを開く（無ければ 0600 で作成する）。
     ///
     /// - `meta/schema_version` が無ければ現在の版（1）を書き込む。
     /// - 異なる版なら [`StoreError::UnsupportedSchemaVersion`] を返す。
     /// - 起動時の修復として、`status: running` のメッセージを `interrupted` に直す。
     fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        create_private_file(path)?;
         let db = Database::create(path)?;
         let write_txn = db.begin_write()?;
         {
@@ -1759,4 +1761,20 @@ fn finalize_rev_message_page(mut rev_messages: Vec<MessageRecord>, limit: usize)
 pub fn maintenance_direct(path: &Path, command: &str, sink: Sink) -> Result<()> {
     let db = Database::open(path)?;
     maintenance::run(&db, command, sink)
+}
+
+/// DB ファイルが無ければ 0600 の空ファイルとして先に作る（docs/design/03_architecture.md「配置 > ホスト」）。
+/// redb は空のファイルを新しい DB として初期化する。既にあるファイルの権限は変えない。
+fn create_private_file(path: &Path) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(err) => Err(StoreError::CreateFile(err)),
+    }
 }

@@ -2999,3 +2999,14 @@ fn export_short_names_are_unchanged() {
         vec!["repo/feature_a.md"]
     );
 }
+
+/// 新しく作る DB ファイルは 0600（docs/design/03_architecture.md「配置 > ホスト」）。
+#[test]
+fn new_db_file_is_created_with_mode_0600() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("remoru.redb");
+    let _store = Store::open(&path).unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+}
