@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | Web の配信サイズ | gzip 後 500KB 以下 | 56.9KB（`web/dist` の全ファイルを `gzip -9` した合計。JS 45.4KB・CSS 7.3KB・HTML 4.2KB） | 2026-12-05 | 満たす |
 | ホストの idle 時のメモリ | 実メモリ 50MB 以下 | 9.6MB（release ビルド、空の DB、起動して 35 秒後の VmRSS） | 2026-12-05 | 満たす（履歴のある DB でも測る） |
-| exe のメモリ | チャットとファイル編集を開いて 80MB 以下 | 未測定 | | |
+| exe のメモリ | チャットとファイル編集を開いて 80MB 以下 | 参考：33.0MB（Linux の exe を WSLg で起動し、ホストに自動接続して 40 秒後の VmRSS。リポジトリ・スレッドなし） | 2026-12-05 | 目標の条件（チャットとファイル編集を開く）では未測定 |
 | 再接続 | 通信が戻ってから 30 秒以内 | 未測定 | | |
 | 導入から初回接続 | 10 分以内・手順書 1 ページ | 未測定（手順書は `docs/setup.md` の 1 ページ） | | |
 
@@ -29,6 +29,24 @@ sleep 35; grep VmRSS /proc/$(pgrep -x remoru-host)/status
 ```
 
 測った環境：WSL2（Linux 6.18）、x86_64。
+
+### exe のメモリ（参考値の測り方）
+
+手元の `config.toml` に触れないよう、`XDG_CONFIG_HOME` を一時ディレクトリに向ける。
+
+```sh
+cargo build --release -p remoru-host -p remoru-client
+T=$(mktemp -d); mkdir -p $T/cfg/remoru; mkdir -m 700 $T/data
+REMORU_DATA_DIR=$T/data REMORU_PORT=4794 timeout 100 target/release/remoru-host host serve &
+sleep 3
+printf '[[hosts]]\nname = "local"\naddress = "127.0.0.1:4794"\ntoken = "%s"\n\n[ui]\nlast_host = "local"\n' "$(cat $T/data/token)" > $T/cfg/remoru/config.toml
+XDG_CONFIG_HOME=$T/cfg timeout 60 target/release/remoru-client &
+sleep 40; grep VmRSS /proc/$(pgrep -x remoru-client)/status
+```
+
+### 配布のワークフロー
+
+2026-12-05 に main で `workflow_dispatch` を実行し、3 つの成果物ができることを確かめた（host-linux 5.1MB・client-linux 18.9MB・client-windows 14.9MB。いずれも zip 化された artifact の大きさ）。リリースの作成は意図どおり飛ばされた。
 
 ### まだ測っていないもの
 
