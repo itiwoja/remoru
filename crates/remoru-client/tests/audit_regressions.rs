@@ -351,3 +351,67 @@ fn signin_clears_auth_error_from_restored_run() {
     );
     assert!(!model.main.thread.chat_outcomes.contains_key("s"));
 }
+
+#[test]
+fn signin_clears_auth_error_from_restored_run_without_saved_pref() {
+    use remoru_protocol::conn::{ActiveRun, ConnWelcome, RunKind};
+    use remoru_protocol::repo::{RepoInfo, RepoStatus};
+    let mut model = AppModel::new(Config::default(), Language::En);
+    let welcome = ConnWelcome {
+        host_version: "0.1.0".into(),
+        current_seq: 0,
+        capabilities: vec![HarnessKind::Pi, HarnessKind::Opencode],
+        active_runs: vec![ActiveRun {
+            run_id: "r1".into(),
+            session_id: "s".into(),
+            kind: RunKind::Chat,
+        }],
+    };
+    model.main.on_welcome(&welcome, &mut model.config, 0);
+    // 保存した設定は無く、リポジトリの既定が OpenCode（使える先頭の Pi とは違う）
+    model.main.sidebar.repos.push(RepoInfo {
+        repo_id: "repo".into(),
+        name: "project".into(),
+        default_branch: "main".into(),
+        harness: HarnessKind::Opencode,
+        status: RepoStatus::Ready,
+    });
+    model.main.sidebar.selected = Some(Selection {
+        repo_id: "repo".into(),
+        session_id: "s".into(),
+    });
+    receive(
+        &mut model,
+        message(
+            "chat.done",
+            None,
+            json!({
+                "sessionId":"s","runId":"r1","status":"failed",
+                "error":{"code":"HARNESS_NOT_SIGNED_IN","message":"failed"},
+                "usage":null,"truncated":false
+            }),
+            None,
+        ),
+    );
+    assert!(model.main.thread.chat_outcomes.contains_key("s"));
+    receive(
+        &mut model,
+        message(
+            "ai.signin.status",
+            None,
+            json!({"statuses":[{"harness":"pi","provider":null,"signedIn":true}]}),
+            None,
+        ),
+    );
+    assert!(model.main.thread.chat_outcomes.contains_key("s"));
+    receive(
+        &mut model,
+        message(
+            "ai.signin.status",
+            None,
+            json!({"statuses":[{"harness":"opencode","provider":null,"signedIn":true}]}),
+            None,
+        ),
+    );
+    assert!(!model.main.thread.chat_outcomes.contains_key("s"));
+}

@@ -232,7 +232,12 @@ impl MainModel {
                     }
                     let session_id = m.session_id.clone();
                     let accepted = self.thread.on_chat_done(m, &mut cx);
-                    let fallback = cx.config.chat_pref(&session_id).map(|p| p.harness);
+                    let fallback = crate::composer::resolve_harness(
+                        cx.config.chat_pref(&session_id),
+                        &self.capabilities,
+                        &self.sidebar,
+                        &session_id,
+                    );
                     self.composer
                         .on_chat_done(&session_id, accepted, fallback, &self.thread);
                 }

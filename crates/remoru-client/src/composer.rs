@@ -309,7 +309,7 @@ impl Composer {
 
     /// `chat.done` を `Thread` に渡した後に呼ぶ（`accepted` はその戻り値）。
     /// 認証エラーで終わったら、サインインで消せるように覚える。
-    /// 再接続で復元した run はハーネスを知らないので、`fallback`（セッションの設定）を使う。
+    /// 再接続で復元した run はハーネスを知らないので、`fallback`（画面と同じ決め方）を使う。
     pub fn on_chat_done(
         &mut self,
         session_id: &str,
@@ -393,4 +393,27 @@ fn is_auth_error(code: remoru_protocol::ErrorCode) -> bool {
         remoru_protocol::ErrorCode::HarnessNotSignedIn
             | remoru_protocol::ErrorCode::HarnessUnavailable
     )
+}
+
+/// 入力欄が使うハーネスを決める（Web の selectedHarness と同じ順）。
+/// 保存した設定 → 選択中のリポジトリの既定 → ホストが使える先頭。使えないハーネスは飛ばす。
+pub fn resolve_harness(
+    saved: Option<&crate::config::ChatPref>,
+    capabilities: &[remoru_protocol::HarnessKind],
+    sidebar: &crate::sidebar::Sidebar,
+    session: &str,
+) -> Option<remoru_protocol::HarnessKind> {
+    let valid =
+        |h: &remoru_protocol::HarnessKind| capabilities.is_empty() || capabilities.contains(h);
+    let repo_harness = sidebar
+        .selected
+        .as_ref()
+        .filter(|s| s.session_id == session)
+        .and_then(|s| sidebar.repos.iter().find(|r| r.repo_id == s.repo_id))
+        .map(|r| r.harness);
+    saved
+        .map(|p| p.harness)
+        .filter(valid)
+        .or_else(|| repo_harness.filter(valid))
+        .or_else(|| capabilities.first().copied())
 }

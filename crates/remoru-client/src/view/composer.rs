@@ -26,28 +26,12 @@ fn index(values: &[String], value: &str) -> i32 {
 /// Resolve the same transient selection used by the Web composer.
 pub fn selection(model: &AppModel, session: &str) -> Option<crate::config::ChatPref> {
     let saved = model.config.chat_pref(session);
-    let available = &model.main.capabilities;
-    let valid = |h| available.is_empty() || available.contains(&h);
-    let repo_harness = model
-        .main
-        .sidebar
-        .selected
-        .as_ref()
-        .filter(|s| s.session_id == session)
-        .and_then(|s| {
-            model
-                .main
-                .sidebar
-                .repos
-                .iter()
-                .find(|r| r.repo_id == s.repo_id)
-        })
-        .map(|r| r.harness);
-    let harness = saved
-        .map(|p| p.harness)
-        .filter(|h| valid(*h))
-        .or_else(|| repo_harness.filter(|h| valid(*h)))
-        .or_else(|| available.first().copied())?;
+    let harness = crate::composer::resolve_harness(
+        saved,
+        &model.main.capabilities,
+        &model.main.sidebar,
+        session,
+    )?;
     let models = model.main.models.by_harness.get(&harness_key(harness))?;
     let chosen = saved
         .filter(|p| p.harness == harness)
