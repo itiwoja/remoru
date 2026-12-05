@@ -93,11 +93,17 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
             seq: None,
         }]
     } else if model.main.thread.history_error_session.as_deref() == Some(session) {
-        vec![crate::thread::rows::ThreadRow {
+        let mut rows = vec![crate::thread::rows::ThreadRow {
             kind: RowKind::HistoryError,
             text: String::new(),
             seq: None,
-        }]
+        }];
+        rows.extend(
+            flatten(&model.main.thread, session)
+                .into_iter()
+                .filter(|row| row.kind != RowKind::Empty),
+        );
+        rows
     } else {
         flatten(&model.main.thread, session)
     };
