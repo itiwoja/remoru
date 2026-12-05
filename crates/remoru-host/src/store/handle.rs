@@ -12,13 +12,13 @@ use remoru_protocol::repo::RepoStatus;
 use remoru_protocol::{HarnessKind, Part};
 use tokio::sync::{mpsc, oneshot};
 
-use super::Store;
 use super::error::{Result, StoreError};
 use super::model::{
     HostConfig, JournalEntry, JournalResync, MessagePage, MessageRecord, NewMessage, PartEntry,
     RepoEntry, RepoRecord, SessionEntry, SessionRecord, ShellChunkEntry, ShellOutputStats,
     WorktreeEntry, WorktreeRecord,
 };
+use super::{Frame, Store};
 
 /// panic の payload から人が読める文字列を取り出す。
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
@@ -525,11 +525,26 @@ impl StoreHandle {
     }
 }
 
+/// 保守コマンドの応答チャンネルの深さ。受け手が遅いと読み取り側がここで止まる。
+const MAINTENANCE_CHANNEL_DEPTH: usize = 4;
+
 impl StoreHandle {
-    pub async fn maintenance(&self, command: String) -> Result<serde_json::Value> {
+    /// 保守コマンド（dump・verify・export）を 1 つの読み取りトランザクションで実行し、
+    /// 結果をフレームで逐次返す。最後は `Done` か `Error`。受け手が捨てられたら読み取りも止まる。
+    pub fn maintenance_stream(&self, command: String) -> tokio::sync::mpsc::Receiver<Frame> {
+        let (tx, rx) = tokio::sync::mpsc::channel(MAINTENANCE_CHANNEL_DEPTH);
         let store = self.store.clone();
-        tokio::task::spawn_blocking(move || super::maintenance::handle(&store.db, &command))
-            .await
-            .map_err(|e| StoreError::Join(e.to_string()))?
+        tokio::task::spawn_blocking(move || {
+            let result = super::maintenance::run(&store.db, &command, &mut |frame| {
+                tx.blocking_send(frame)
+                    .map_err(|_| StoreError::Output("受け手が閉じました".into()))
+            });
+            if let Err(e) = result {
+                let _ = tx.blocking_send(Frame::Error {
+                    message: e.to_string(),
+                });
+            }
+        });
+        rx
     }
 }

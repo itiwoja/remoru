@@ -2034,7 +2034,7 @@ fn dump_includes_raw_keys_and_corrupt_values() {
             .unwrap();
     }
     tx.commit().unwrap();
-    let lines = super::maintenance::dump(&store.db).unwrap();
+    let lines = m_dump(&store.db).unwrap();
     let rows: Vec<serde_json::Value> = lines
         .lines()
         .map(|s| serde_json::from_str(s).unwrap())
@@ -2094,7 +2094,7 @@ fn maintenance_verify_detects_dangling_and_corrupt_records() {
             .unwrap();
     }
     tx.commit().unwrap();
-    let problems = super::maintenance::verify(&store.db).unwrap();
+    let problems = m_verify(&store.db).unwrap();
     assert!(problems.len() >= 6, "{problems:?}");
 }
 
@@ -2121,7 +2121,7 @@ fn maintenance_export_sanitizes_and_includes_content() {
             },
         )
         .unwrap();
-    let files = super::maintenance::export(&store.db).unwrap();
+    let files = m_export(&store.db).unwrap();
     assert_eq!(files.len(), 1);
     assert!(files[0].0.contains("repo_name"));
     assert!(files[0].0.contains("feature_a"));
@@ -2132,13 +2132,7 @@ fn maintenance_export_sanitizes_and_includes_content() {
 fn admin_handler_returns_dump() {
     let dir = tempfile::tempdir().unwrap();
     let store = super::Store::open(dir.path().join("admin.redb")).unwrap();
-    let response = super::maintenance::handle(&store.db, "dump").unwrap();
-    assert!(
-        response["dump"]
-            .as_str()
-            .unwrap()
-            .contains("meta/schema_version")
-    );
+    assert!(m_dump(&store.db).unwrap().contains("meta/schema_version"));
 }
 
 #[test]
@@ -2208,7 +2202,7 @@ fn maintenance_export_parts_shell_and_collisions() {
         }
     }
     tx.commit().unwrap();
-    let files = super::maintenance::export(&store.db).unwrap();
+    let files = m_export(&store.db).unwrap();
     assert_eq!(files.len(), 2);
     assert_ne!(files[0].0, files[1].0);
     let text = files
@@ -2234,7 +2228,7 @@ fn maintenance_export_parts_shell_and_collisions() {
 fn maintenance_verify_clean_and_chunk_corruption() {
     let dir = tempfile::tempdir().unwrap();
     let store = super::Store::open(dir.path().join("verify-chunks.redb")).unwrap();
-    assert!(super::maintenance::verify(&store.db).unwrap().is_empty());
+    assert!(m_verify(&store.db).unwrap().is_empty());
     store.put_repo("r", &Default::default()).unwrap();
     store
         .put_session(
@@ -2261,7 +2255,7 @@ fn maintenance_verify_clean_and_chunk_corruption() {
         .unwrap();
     }
     tx.commit().unwrap();
-    assert!(super::maintenance::verify(&store.db).unwrap().is_empty());
+    assert!(m_verify(&store.db).unwrap().is_empty());
     let tx = store.db.begin_write().unwrap();
     {
         let mut t = tx.open_table(super::KV_TABLE).unwrap();
@@ -2273,7 +2267,7 @@ fn maintenance_verify_clean_and_chunk_corruption() {
     }
     tx.commit().unwrap();
     assert!(
-        super::maintenance::verify(&store.db)
+        m_verify(&store.db)
             .unwrap()
             .iter()
             .any(|s| s.contains("出力チャンク"))
@@ -2295,14 +2289,14 @@ fn verify_case(change: impl FnOnce(&mut redb::Table<&[u8], &[u8]>), expected: &s
             },
         )
         .unwrap();
-    assert!(super::maintenance::verify(&store.db).unwrap().is_empty());
+    assert!(m_verify(&store.db).unwrap().is_empty());
     let tx = store.db.begin_write().unwrap();
     {
         let mut t = tx.open_table(super::KV_TABLE).unwrap();
         change(&mut t);
     }
     tx.commit().unwrap();
-    let problems = super::maintenance::verify(&store.db).unwrap();
+    let problems = m_verify(&store.db).unwrap();
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains(expected), "{problems:?}");
 }
@@ -2342,7 +2336,7 @@ verify_test!(verify_msg_missing_session, "sess", |t| {
 verify_test!(verify_part_missing_session, "sess", |t| {
     t.insert(
         super::keys::part_key("missing", 1, 0).unwrap().as_slice(),
-        b"{}".as_slice(),
+        br#"{"kind":"text","text":""}"#.as_slice(),
     )
     .unwrap();
 });
@@ -2356,7 +2350,7 @@ verify_test!(verify_shout_missing_session, "sess", |t| {
 verify_test!(verify_part_missing_msg, "msg", |t| {
     t.insert(
         super::keys::part_key("s", 1, 0).unwrap().as_slice(),
-        b"{}".as_slice(),
+        br#"{"kind":"text","text":""}"#.as_slice(),
     )
     .unwrap();
 });
@@ -2452,7 +2446,7 @@ fn dump_round_trips_all_raw_keys_and_values() {
         }
     }
     tx.commit().unwrap();
-    let dump = super::maintenance::dump(&source.db).unwrap();
+    let dump = m_dump(&source.db).unwrap();
     let target = super::Store::open(dir.path().join("target.redb")).unwrap();
     let tx = target.db.begin_write().unwrap();
     {
@@ -2487,3 +2481,327 @@ verify_test!(verify_schema_bad_json, "schema_version", |t| {
     t.insert(super::keys::KEY_SCHEMA_VERSION, b"{".as_slice())
         .unwrap();
 });
+
+#[test]
+fn maintenance_verify_missing_output_bytes_with_chunks() {
+    verify_case(
+        |t| {
+            t.insert(
+                super::keys::msg_key("s", 1).unwrap().as_slice(),
+                br#"{"kind":"shell"}"#.as_slice(),
+            )
+            .unwrap();
+            t.insert(
+                super::keys::shout_key("s", 1, 0).unwrap().as_slice(),
+                b"x".as_slice(),
+            )
+            .unwrap();
+            t.insert(
+                super::keys::shout_key("s", 1, 2).unwrap().as_slice(),
+                b"x".as_slice(),
+            )
+            .unwrap();
+        },
+        "出力チャンク",
+    );
+}
+
+#[test]
+fn maintenance_verify_typed_worktree() {
+    verify_case(
+        |t| {
+            t.insert(b"wt/r/main".as_slice(), br#"{"session_id":123}"#.as_slice())
+                .unwrap();
+        },
+        "レコード",
+    );
+}
+
+#[test]
+fn maintenance_verify_typed_repo() {
+    verify_case(
+        |t| {
+            t.insert(b"repo/invalid".as_slice(), b"null".as_slice())
+                .unwrap();
+        },
+        "レコード",
+    );
+}
+
+#[test]
+fn maintenance_export_split_utf8() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = super::Store::open(dir.path().join("utf8.redb")).unwrap();
+    store.put_repo("r", &Default::default()).unwrap();
+    store.put_session("r", "s", &Default::default()).unwrap();
+    let tx = store.db.begin_write().unwrap();
+    {
+        let mut t = tx.open_table(super::KV_TABLE).unwrap();
+        t.insert(
+            super::keys::msg_key("s", 1).unwrap().as_slice(),
+            br#"{"kind":"shell"}"#.as_slice(),
+        )
+        .unwrap();
+        let mut first = vec![b'a'; 65535];
+        first.push(0xe3);
+        t.insert(
+            super::keys::shout_key("s", 1, 0).unwrap().as_slice(),
+            first.as_slice(),
+        )
+        .unwrap();
+        t.insert(
+            super::keys::shout_key("s", 1, 1).unwrap().as_slice(),
+            [0x81, 0x82].as_slice(),
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    let files = m_export(&store.db).unwrap();
+    assert!(files[0].1.contains('あ'));
+}
+
+#[test]
+fn maintenance_verify_typed_journal() {
+    verify_case(
+        |t| {
+            t.insert(
+                super::keys::journal_key(1).as_slice(),
+                br#"{"created_at":"x"}"#.as_slice(),
+            )
+            .unwrap();
+        },
+        "レコード",
+    );
+}
+
+#[test]
+fn maintenance_verify_typed_journal_seq() {
+    verify_case(
+        |t| {
+            t.insert(b"meta/journal_seq".as_slice(), br#""one""#.as_slice())
+                .unwrap();
+        },
+        "journal_seq",
+    );
+}
+
+#[test]
+fn maintenance_verify_typed_cfg() {
+    verify_case(
+        |t| {
+            t.insert(b"cfg/install_done".as_slice(), br#""yes""#.as_slice())
+                .unwrap();
+        },
+        "cfg/install_done",
+    );
+    verify_case(
+        |t| {
+            t.insert(b"cfg/repos_root".as_slice(), b"5".as_slice())
+                .unwrap();
+        },
+        "cfg/repos_root",
+    );
+    verify_case(
+        |t| {
+            t.insert(b"cfg/default_harness".as_slice(), br#""nope""#.as_slice())
+                .unwrap();
+        },
+        "cfg/default_harness",
+    );
+}
+
+#[test]
+fn maintenance_verify_accepts_valid_journal_cfg_and_unknown_cfg() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = super::Store::open(dir.path().join("ok.redb")).unwrap();
+    let tx = store.db.begin_write().unwrap();
+    {
+        let mut t = tx.open_table(super::KV_TABLE).unwrap();
+        t.insert(
+            b"journal/1".as_slice(),
+            br#"{"event_type":"x","created_at":1}"#.as_slice(),
+        )
+        .unwrap();
+        t.insert(b"meta/journal_seq".as_slice(), b"1".as_slice())
+            .unwrap();
+        t.insert(b"cfg/repos_root".as_slice(), br#""/r""#.as_slice())
+            .unwrap();
+        t.insert(b"cfg/repos_root_x".as_slice(), b"[1]".as_slice())
+            .unwrap();
+        t.insert(b"cfg/install_done".as_slice(), b"true".as_slice())
+            .unwrap();
+        t.insert(b"cfg/default_harness".as_slice(), br#""pi""#.as_slice())
+            .unwrap();
+    }
+    tx.commit().unwrap();
+    assert_eq!(m_verify(&store.db).unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn maintenance_export_is_not_quadratic() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = super::Store::open(dir.path().join("q.redb")).unwrap();
+    store.put_repo("r", &Default::default()).unwrap();
+    store.put_session("r", "s", &Default::default()).unwrap();
+    let n = 4000u64;
+    let tx = store.db.begin_write().unwrap();
+    {
+        let mut t = tx.open_table(super::KV_TABLE).unwrap();
+        for seq in 1..=n {
+            t.insert(
+                super::keys::msg_key("s", seq).unwrap().as_slice(),
+                br#"{"kind":"shell"}"#.as_slice(),
+            )
+            .unwrap();
+            t.insert(
+                super::keys::shout_key("s", seq, 0).unwrap().as_slice(),
+                b"x".as_slice(),
+            )
+            .unwrap();
+        }
+    }
+    tx.commit().unwrap();
+    let start = std::time::Instant::now();
+    let files = m_export(&store.db).unwrap();
+    let elapsed = start.elapsed();
+    eprintln!("export elapsed {elapsed:?}");
+    assert_eq!(files.len(), 1);
+    assert!(
+        elapsed < std::time::Duration::from_millis(500),
+        "{elapsed:?}"
+    );
+}
+
+fn m_frames(db: &redb::Database, cmd: &str) -> super::error::Result<Vec<super::Frame>> {
+    super::maintenance::collect(db, cmd)
+}
+
+fn m_dump(db: &redb::Database) -> super::error::Result<String> {
+    Ok(m_frames(db, "dump")?
+        .into_iter()
+        .filter_map(|f| match f {
+            super::Frame::Dump { line } => Some(line),
+            _ => None,
+        })
+        .collect())
+}
+
+fn m_verify(db: &redb::Database) -> super::error::Result<Vec<String>> {
+    Ok(m_frames(db, "verify")?
+        .into_iter()
+        .filter_map(|f| match f {
+            super::Frame::Problem { message } => Some(message),
+            _ => None,
+        })
+        .collect())
+}
+
+fn m_export(db: &redb::Database) -> super::error::Result<Vec<(String, String)>> {
+    Ok(m_frames(db, "export")?
+        .into_iter()
+        .filter_map(|f| match f {
+            super::Frame::File { path, content } => Some((path, content)),
+            _ => None,
+        })
+        .collect())
+}
+
+#[test]
+fn maintenance_frames_end_with_done_and_unknown_command_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = super::Store::open(dir.path().join("f.redb")).unwrap();
+    for cmd in ["dump", "verify", "export"] {
+        assert_eq!(
+            m_frames(&store.db, cmd).unwrap().last(),
+            Some(&super::Frame::Done)
+        );
+    }
+    assert!(m_frames(&store.db, "nope").is_err());
+}
+
+#[test]
+fn dump_sends_one_frame_per_record_before_finishing() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = super::Store::open(dir.path().join("d.redb")).unwrap();
+    let tx = store.db.begin_write().unwrap();
+    {
+        let mut t = tx.open_table(super::KV_TABLE).unwrap();
+        for i in 0..50u64 {
+            t.insert(
+                super::keys::shout_key("s", 1, i).unwrap().as_slice(),
+                b"x".as_slice(),
+            )
+            .unwrap();
+        }
+    }
+    tx.commit().unwrap();
+    // 1 件目を受けた時点で、残りはまだ生成されていない（sink が 1 件ごとに呼ばれる）。
+    let mut seen = 0;
+    let err = super::maintenance::run(&store.db, "dump", &mut |f| {
+        if let super::Frame::Dump { line } = f {
+            assert!(line.ends_with('\n') && line.matches('\n').count() == 1);
+            seen += 1;
+            if seen == 1 {
+                return Err(super::error::StoreError::Output("stop".into()));
+            }
+        }
+        Ok(())
+    });
+    assert!(err.is_err());
+    assert_eq!(seen, 1, "1 件目の後で生成が止まる");
+}
+
+#[test]
+fn export_sends_one_file_per_frame_and_scans_by_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = super::Store::open(dir.path().join("e.redb")).unwrap();
+    store.put_repo("r", &Default::default()).unwrap();
+    for s in ["a", "b", "c"] {
+        store
+            .put_session(
+                "r",
+                s,
+                &super::model::SessionRecord {
+                    branch: s.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let mut files = 0;
+    let _ = super::maintenance::run(&store.db, "export", &mut |f| {
+        if matches!(f, super::Frame::File { .. }) {
+            files += 1;
+            if files == 1 {
+                return Err(super::error::StoreError::Output("stop".into()));
+            }
+        }
+        Ok(())
+    });
+    assert_eq!(files, 1, "1 ファイル目の後で止まる");
+}
+
+#[test]
+fn export_range_scans_stay_linear_in_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = super::Store::open(dir.path().join("l.redb")).unwrap();
+    store.put_repo("r", &Default::default()).unwrap();
+    store.put_session("r", "s", &Default::default()).unwrap();
+    let tx = store.db.begin_write().unwrap();
+    {
+        let mut t = tx.open_table(super::KV_TABLE).unwrap();
+        for seq in 1..=100u64 {
+            t.insert(
+                super::keys::msg_key("s", seq).unwrap().as_slice(),
+                br#"{"kind":"shell"}"#.as_slice(),
+            )
+            .unwrap();
+        }
+    }
+    tx.commit().unwrap();
+    super::maintenance::SCANS.with(|c| c.set(0));
+    m_export(&store.db).unwrap();
+    let scans = super::maintenance::SCANS.with(|c| c.get());
+    // sess 1 + msg 1 + (part + shout) × 100 メッセージ
+    assert_eq!(scans, 1 + 1 + 2 * 100);
+}

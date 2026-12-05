@@ -52,6 +52,12 @@ pub enum StoreError {
     #[error("連番が上限に達しました")]
     SeqOverflow,
 
+    #[error("不明なコマンドです: {0}")]
+    UnknownCommand(String),
+
+    #[error("出力の送り先で失敗しました: {0}")]
+    Output(String),
+
     #[error("ストアタスクが停止しています")]
     Closed,
 

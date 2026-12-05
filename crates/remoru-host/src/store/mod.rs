@@ -10,6 +10,7 @@ pub mod error;
 pub mod handle;
 mod keys;
 mod maintenance;
+pub use maintenance::{Frame, Sink};
 pub mod model;
 #[cfg(test)]
 mod tests;
@@ -1754,7 +1755,8 @@ fn finalize_rev_message_page(mut rev_messages: Vec<MessageRecord>, limit: usize)
     }
 }
 
-pub fn maintenance_direct(path: &Path, command: &str) -> Result<serde_json::Value> {
+/// ホストが動いていないとき、DB を直接開いてフレームを逐次 `sink` に流す。
+pub fn maintenance_direct(path: &Path, command: &str, sink: Sink) -> Result<()> {
     let db = Database::open(path)?;
-    maintenance::handle(&db, command)
+    maintenance::run(&db, command, sink)
 }
