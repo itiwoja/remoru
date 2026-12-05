@@ -270,3 +270,38 @@ fn pending_notification_selection_does_not_carry_over_to_another_host() {
     }));
     assert!(app.main.sidebar.selected.is_none());
 }
+
+#[test]
+fn same_name_different_port_keeps_current_host_in_sync_with_saved_name() {
+    use remoru_client::conn::ConnCommand;
+    let mut cfg = Config::default();
+    cfg.remember_host(HostEntry {
+        name: "dev".into(),
+        address: "dev:4649".into(),
+        token: "t1".into(),
+    });
+    let mut app = AppModel::new(cfg, Language::En);
+    // 追加モーダルから同じ名前（dev）の別ポートへ接続
+    app.open_host_modal();
+    app.on_connect_clicked("dev:4650", "t2").unwrap();
+    welcome_for(&mut app, false);
+    let saved = app.config.ui.last_host.clone().unwrap();
+    assert_eq!(saved, "dev:4650");
+    assert_eq!(app.current_host_name(), Some(saved.as_str()));
+    assert_eq!(app.connected_host_name.as_deref(), Some(saved.as_str()));
+    // 通知の接続元も保存された名前
+    app.main.window_active = false;
+    assert_eq!(app.take_notifications().len(), 0);
+    // 元の dev:4649 へ切り替えられる（同じホスト扱いにならない）
+    let Some(ConnCommand::Connect { address, .. }) = app.switch_host("dev") else {
+        panic!("dev:4649 へ切り替わるはず");
+    };
+    assert_eq!(address, "dev:4649");
+    welcome_for(&mut app, false);
+    // dev:4650 の通知を押すと dev:4650 へ切り替わる
+    let (_, command) = app.open_notification_thread(Some("dev:4650"), "s", 0);
+    let Some(ConnCommand::Connect { address, .. }) = command else {
+        panic!("dev:4650 へ切り替わるはず");
+    };
+    assert_eq!(address, "dev:4650");
+}

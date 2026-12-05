@@ -524,13 +524,15 @@ impl AppModel {
                             .find(|h| h.address == addr && !h.name.is_empty())
                             .map(|h| h.name.clone())
                             .unwrap_or_else(|| host_name(&addr));
-                        self.connected_host_name = Some(name.clone());
-                        self.current_host = Some(name.clone());
                         self.config.remember_host(HostEntry {
-                            name,
+                            name: name.clone(),
                             address: addr,
                             token: tok,
                         });
+                        // 名前の衝突で保存名が変わることがある。確定した名前に合わせる
+                        let saved = self.config.ui.last_host.clone().unwrap_or(name);
+                        self.connected_host_name = Some(saved.clone());
+                        self.current_host = Some(saved);
                         effects.push(Effect::SaveConfig);
                     }
                 }
