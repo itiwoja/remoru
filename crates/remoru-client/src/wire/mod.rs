@@ -24,3 +24,14 @@ pub struct Ctx {
     pub cmd_tx: UnboundedSender<ConnCommand>,
     pub config_path: Option<PathBuf>,
 }
+
+/// 設定を `config.toml` に保存する（一時ファイル＋rename は `config::save`）。
+pub fn save_config(ctx: &Ctx, config: &crate::config::Config) {
+    let Some(path) = &ctx.config_path else {
+        tracing::warn!("設定ファイルの保存先が未確定のため保存を省略しました");
+        return;
+    };
+    if let Err(err) = crate::config::save(path, config) {
+        tracing::warn!(error = %err, "設定ファイルの保存に失敗しました");
+    }
+}

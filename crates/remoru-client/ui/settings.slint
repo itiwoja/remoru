@@ -1,0 +1,143 @@
+// SCR-014 設定。一般タブ（言語・文字サイズ・テーマ・送信キー）と、AI サインインを開く拡張タブ。
+// 見た目は ui/mock/client.html の「設定」（左にタブ・右に中身）。変更はすぐ反映する（Rust 側が即時に保存）。
+import { Theme } from "theme.slint";
+import { Tr } from "strings.slint";
+import { AppButton } from "widgets.slint";
+import { AiSigninState } from "ai-signin.slint";
+
+export global SettingsState {
+    in-out property <bool> visible: false;
+    // 0 = 一般, 1 = 拡張
+    in-out property <int> tab: 0;
+    in property <string> language: "ja";
+    // "light" / "dark" / "system"
+    in property <string> theme: "system";
+    // "small" / "normal" / "large"
+    in property <string> font-size: "normal";
+    // "enter" / "ctrl-enter" / "shift-enter"
+    in property <string> send-key: "enter";
+    callback set-language(string);
+    callback set-theme(string);
+    callback set-font-size(string);
+    callback set-send-key(string);
+}
+
+component TabButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    height: 34px;
+    border-radius: 8px;
+    background: root.active ? Theme.accent-soft : ta.has-hover ? Theme.panel-2 : transparent;
+    if root.active : Rectangle { x: 0px; width: 2px; height: parent.height; background: Theme.accent; }
+    Text { x: 12px; text: root.label; font-size: 13px; color: root.active ? Theme.accent-hover : Theme.text-2; vertical-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Group inherits VerticalLayout {
+    in property <string> title;
+    in property <string> desc;
+    spacing: 6px;
+    Text { text: root.title; font-size: 13.5px; font-weight: 600; color: Theme.text; }
+    Text { text: root.desc; font-size: 12px; color: Theme.text-3; wrap: word-wrap; }
+}
+
+component Choice inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    height: 32px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.border;
+    background: root.active ? Theme.accent-soft : ta.has-hover ? Theme.panel-2 : Theme.panel;
+    accessible-role: radio-button;
+    accessible-label: root.label;
+    accessible-checked: root.active;
+    Text { text: root.label; font-size: 13px; color: root.active ? Theme.accent-hover : Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component SettingsPanel inherits Rectangle {
+    background: #00000080;
+    TouchArea { clicked => { SettingsState.visible = false; } }
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => { if event.text == Key.Escape { SettingsState.visible = false; return accept; } return reject; }
+        Rectangle {
+            width: min(parent.width - 32px, 680px);
+            height: min(parent.height - 32px, 540px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.panel;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.border;
+            clip: true;
+            TouchArea { }
+            VerticalLayout {
+                Rectangle {
+                    height: 48px;
+                    Text { x: 18px; text: Tr.s.settings-title; font-size: 15px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                    AppButton { x: parent.width - 50px; y: 8px; width: 32px; label: "×"; clicked => { SettingsState.visible = false; } }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                }
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    Rectangle {
+                        width: 168px;
+                        background: Theme.sidebar;
+                        VerticalLayout {
+                            padding: 10px; spacing: 2px; alignment: start;
+                            TabButton { label: Tr.s.settings-tab-general; active: SettingsState.tab == 0; clicked => { SettingsState.tab = 0; } }
+                            TabButton { label: Tr.s.settings-tab-extensions; active: SettingsState.tab == 1; clicked => { SettingsState.tab = 1; } }
+                        }
+                        Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+                    }
+                    Flickable {
+                        horizontal-stretch: 1;
+                        content-height: pane.preferred-height;
+                        pane := VerticalLayout {
+                            padding: 18px; spacing: 18px; alignment: start;
+                            if SettingsState.tab == 0 : Group {
+                                title: Tr.s.settings-language; desc: Tr.s.settings-language-desc;
+                                HorizontalLayout { spacing: 6px;
+                                    Choice { label: Tr.s.settings-language-ja; active: SettingsState.language == "ja"; clicked => { SettingsState.set-language("ja"); } }
+                                    Choice { label: Tr.s.settings-language-en; active: SettingsState.language == "en"; clicked => { SettingsState.set-language("en"); } }
+                                }
+                            }
+                            if SettingsState.tab == 0 : Group {
+                                title: Tr.s.settings-font-size; desc: Tr.s.settings-font-size-desc;
+                                HorizontalLayout { spacing: 6px;
+                                    Choice { label: Tr.s.settings-font-size-small; active: SettingsState.font-size == "small"; clicked => { SettingsState.set-font-size("small"); } }
+                                    Choice { label: Tr.s.settings-font-size-medium; active: SettingsState.font-size == "normal"; clicked => { SettingsState.set-font-size("normal"); } }
+                                    Choice { label: Tr.s.settings-font-size-large; active: SettingsState.font-size == "large"; clicked => { SettingsState.set-font-size("large"); } }
+                                }
+                            }
+                            if SettingsState.tab == 0 : Group {
+                                title: Tr.s.settings-theme; desc: Tr.s.settings-theme-desc;
+                                HorizontalLayout { spacing: 6px;
+                                    Choice { label: Tr.s.settings-theme-light; active: SettingsState.theme == "light"; clicked => { SettingsState.set-theme("light"); } }
+                                    Choice { label: Tr.s.settings-theme-dark; active: SettingsState.theme == "dark"; clicked => { SettingsState.set-theme("dark"); } }
+                                    Choice { label: Tr.s.settings-theme-system; active: SettingsState.theme == "system"; clicked => { SettingsState.set-theme("system"); } }
+                                }
+                            }
+                            if SettingsState.tab == 0 : Group {
+                                title: Tr.s.settings-send-key; desc: Tr.s.settings-send-key-desc;
+                                VerticalLayout { spacing: 6px;
+                                    Choice { label: Tr.s.settings-send-enter; active: SettingsState.send-key == "enter"; clicked => { SettingsState.set-send-key("enter"); } }
+                                    Choice { label: Tr.s.settings-send-ctrl-enter; active: SettingsState.send-key == "ctrl-enter"; clicked => { SettingsState.set-send-key("ctrl-enter"); } }
+                                    Choice { label: Tr.s.settings-send-shift-enter; active: SettingsState.send-key == "shift-enter"; clicked => { SettingsState.set-send-key("shift-enter"); } }
+                                }
+                            }
+                            if SettingsState.tab == 1 : Group {
+                                title: Tr.s.settings-ai-signin; desc: Tr.s.settings-ai-signin-desc;
+                                AppButton { label: Tr.s.settings-open-ai-signin; clicked => { AiSigninState.visible = true; AiSigninState.refresh(); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

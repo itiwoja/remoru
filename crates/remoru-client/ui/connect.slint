@@ -190,9 +190,12 @@ export component ConnectScreen inherits Rectangle {
     in property <bool> connecting: false;
     in property <string> status-text;
     in property <bool> status-is-error: false;
+    // 2 台目以降の登録をモーダルで出すとき true（右上に閉じるボタン）
+    in property <bool> modal: false;
 
     callback connect-clicked(string, string);
     callback set-language(string);
+    callback close();
 
     public function focus-address() {
         address-field.focus-input();
@@ -225,6 +228,8 @@ export component ConnectScreen inherits Rectangle {
                 drop-shadow-blur: 20px;
                 drop-shadow-offset-y: 6px;
                 drop-shadow-color: Theme.shadow;
+                // カード内のクリックを背面（モーダルの背景）へ通さない
+                TouchArea { }
 
                 VerticalLayout {
                     padding: 24px;
@@ -242,6 +247,14 @@ export component ConnectScreen inherits Rectangle {
                             font-weight: 600;
                             color: Theme.text;
                             vertical-alignment: center;
+                        }
+
+                        if root.modal : Rectangle {
+                            width: 28px;
+                            accessible-role: button;
+                            accessible-label: Tr.s.common-close;
+                            Text { text: "×"; font-size: 18px; color: Theme.text-2; horizontal-alignment: center; vertical-alignment: center; }
+                            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.close(); } }
                         }
 
                         Rectangle {

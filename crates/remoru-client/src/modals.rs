@@ -47,6 +47,10 @@ pub enum ModalKind {
     DeleteTree {
         session_id: String,
     },
+    /// 登録済みの接続先の削除確認（`config.toml` から消す。ホスト側は変えない）
+    DeleteHost {
+        name: String,
+    },
     /// SCR-007（決 9：#21 では単独のモーダルで出す）
     AiSignin,
 }

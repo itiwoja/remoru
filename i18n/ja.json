@@ -201,5 +201,11 @@
   "chat.copyMessage": "発言をコピー",
   "sidebar.noRepos": "リポジトリがありません",
   "chat.disconnectedDraft": "接続が切れています。下書きは残ります",
-  "chat.command": "コマンドを実行"
+  "chat.command": "コマンドを実行",
+  "hosts.title": "接続先",
+  "hosts.add": "接続先を追加",
+  "hosts.current": "今の接続先",
+  "hosts.remove": "この接続先を削除",
+  "hosts.deleteTitle": "接続先を削除",
+  "hosts.deleteWarning": "{name} の接続情報（トークンを含む）をこの端末から削除します。ホスト側のデータは消えません。"
 }

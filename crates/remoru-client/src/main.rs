@@ -14,7 +14,8 @@ use remoru_client::config::{self, Language};
 use remoru_client::conn::task::ConnOptions;
 use remoru_client::conn::{self, ConnCommand, ConnEnvelope};
 use remoru_client::{i18n, strings, theme, ui, wire};
-use slint::ComponentHandle;
+use slint::winit_030::WinitWindowAccessor;
+use slint::{ComponentHandle, ModelRc, VecModel};
 
 fn main() -> Result<(), slint::PlatformError> {
     init_tracing();
@@ -106,8 +107,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     let cfg_path = cfg_path_for_net.clone();
                     let cmd_tx_net = cmd_tx_for_net.clone();
                     if let Err(err) = slint::invoke_from_event_loop(move || {
-                        let (effects, config_snapshot) = {
+                        let (effects, config_snapshot, notes, language) = {
                             let mut guard = lock_model(&model);
+                            if let Some(win) = weak.upgrade() {
+                                guard.main.window_active = !window_inactive(&win);
+                            }
                             let effects = guard.on_envelope(&event);
                             if let Some(win) = weak.upgrade() {
                                 sync_ui(&win, &guard, false);
@@ -117,10 +121,20 @@ fn main() -> Result<(), slint::PlatformError> {
                             } else {
                                 Some(guard.config.clone())
                             };
-                            (effects, snapshot)
+                            let notes = guard.take_notifications();
+                            (effects, snapshot, notes, guard.language)
                         };
                         if let Some(cfg) = config_snapshot {
                             run_effects(&effects, &cfg, cfg_path.as_deref(), &cmd_tx_net);
+                        }
+                        if !notes.is_empty() {
+                            let shared = Shared {
+                                model,
+                                cmd_tx: cmd_tx_net,
+                                cfg_path,
+                                weak,
+                            };
+                            show_notifications(&shared, language, notes);
                         }
                     }) {
                         tracing::debug!(
@@ -179,35 +193,113 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // コールバック：言語切替（ja / en）
+    let shared = Shared {
+        model: Arc::clone(&model),
+        cmd_tx: cmd_tx.clone(),
+        cfg_path: config_path.clone(),
+        weak: window.as_weak(),
+    };
+
+    // コールバック：言語切替（ja / en）。SCR-002 の切替と設定（SCR-014）の両方から呼ぶ
     {
-        let weak = window.as_weak();
-        let model = Arc::clone(&model);
-        let cfg_path = config_path.clone();
-        let cmd_tx_lang = cmd_tx.clone();
-        window.on_set_language(move |code| {
-            let lang = match code.as_str() {
-                "ja" => Language::Ja,
-                "en" => Language::En,
+        let from_connect = shared.clone();
+        window.on_set_language(move |code| from_connect.set_language(code.as_str()));
+        let from_settings = shared.clone();
+        window
+            .global::<ui::SettingsState>()
+            .on_set_language(move |code| from_settings.set_language(code.as_str()));
+    }
+
+    // 設定（SCR-014）：変更はすぐ反映し、config.toml の [ui] に保存する
+    {
+        let state = window.global::<ui::SettingsState>();
+        let shared_theme = shared.clone();
+        state.on_set_theme(move |value| {
+            let pref = match value.as_str() {
+                "light" => config::ThemePref::Light,
+                "dark" => config::ThemePref::Dark,
+                "system" => config::ThemePref::System,
                 _ => return,
             };
-            let (effects, config_snapshot) = {
-                let mut guard = lock_model(&model);
-                let effects = guard.set_language(lang);
-                if let Some(win) = weak.upgrade() {
-                    win.global::<ui::Tr>().set_s(strings::strings_for(lang));
-                    sync_ui(&win, &guard, false);
-                }
-                let snapshot = if effects.is_empty() {
-                    None
-                } else {
-                    Some(guard.config.clone())
-                };
-                (effects, snapshot)
+            shared_theme.update(move |m| (m.set_theme(pref), None));
+        });
+        let shared_font = shared.clone();
+        state.on_set_font_size(move |value| {
+            let size = match value.as_str() {
+                "small" => config::FontSize::Small,
+                "normal" => config::FontSize::Normal,
+                "large" => config::FontSize::Large,
+                _ => return,
             };
-            if let Some(cfg) = config_snapshot {
-                run_effects(&effects, &cfg, cfg_path.as_deref(), &cmd_tx_lang);
+            shared_font.update(move |m| (m.set_font_size(size), None));
+        });
+        let shared_key = shared.clone();
+        state.on_set_send_key(move |value| {
+            let key = match value.as_str() {
+                "enter" => config::SendKey::Enter,
+                "ctrl-enter" => config::SendKey::CtrlEnter,
+                "shift-enter" => config::SendKey::ShiftEnter,
+                _ => return,
+            };
+            shared_key.update(move |m| (m.set_send_key(key), None));
+        });
+    }
+
+    // 接続先の切り替え・追加・削除（SCR-003）と、追加モーダルの閉じる操作
+    {
+        let state = window.global::<ui::HostsState>();
+        let shared_select = shared.clone();
+        state.on_select(move |index| {
+            if let Some(win) = shared_select.weak.upgrade() {
+                win.global::<ui::HostsState>().set_open(false);
             }
+            shared_select.update(move |m| {
+                let name = usize::try_from(index)
+                    .ok()
+                    .and_then(|i| m.config.hosts.get(i))
+                    .map(|h| h.name.clone());
+                let command = name.and_then(|n| m.switch_host(&n));
+                (Vec::new(), command)
+            });
+        });
+        let shared_remove = shared.clone();
+        state.on_remove(move |index| {
+            if let Some(win) = shared_remove.weak.upgrade() {
+                win.global::<ui::HostsState>().set_open(false);
+            }
+            shared_remove.update(move |m| {
+                let name = usize::try_from(index)
+                    .ok()
+                    .and_then(|i| m.config.hosts.get(i))
+                    .map(|h| h.name.clone());
+                if let Some(name) = name
+                    && m.current_host_name() != Some(name.as_str())
+                    && m.config.ui.last_host.as_deref() != Some(name.as_str())
+                {
+                    m.main.modals.show(
+                        remoru_client::modals::ModalKind::DeleteHost { name },
+                        "hosts",
+                    );
+                }
+                (Vec::new(), None)
+            });
+        });
+        let shared_add = shared.clone();
+        state.on_add(move || {
+            if let Some(win) = shared_add.weak.upgrade() {
+                win.global::<ui::HostsState>().set_open(false);
+            }
+            shared_add.update(|m| {
+                m.open_host_modal();
+                (Vec::new(), None)
+            });
+        });
+        let shared_close = shared.clone();
+        window.on_host_modal_close(move || {
+            shared_close.update(|m| {
+                m.host_modal = false;
+                (Vec::new(), None)
+            });
         });
     }
 
@@ -242,6 +334,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     let mut guard = lock_model(&model);
                     let effects = guard.tick(now_ms);
                     if let Some(win) = weak.upgrade() {
+                        // system テーマは OS の設定変更に追従する（sync_ui が毎秒 OS の判定を読み直す）
                         sync_ui(&win, &guard, false);
                     }
                     let snapshot = (!effects.is_empty()).then(|| guard.config.clone());
@@ -342,6 +435,149 @@ fn sync_ui(window: &ui::AppWindow, model: &AppModel, sync_inputs: bool) {
     }
     window.set_connected_host(model.connected_host_name.clone().unwrap_or_default().into());
     window.set_host_version(model.host_version.clone().unwrap_or_default().into());
+    window.set_host_modal_open(model.host_modal);
+
+    if !demo_mode() {
+        let theme_global = window.global::<ui::Theme>();
+        theme_global.set_dark(model.is_dark(Some(window.get_os_dark())));
+        theme_global.set_font_size(theme::font_px(model.config.ui.font_size));
+    }
+
+    let settings = window.global::<ui::SettingsState>();
+    settings.set_language(lang_code(model.language).into());
+    settings.set_theme(
+        match model.config.ui.theme {
+            config::ThemePref::Light => "light",
+            config::ThemePref::Dark => "dark",
+            config::ThemePref::System => "system",
+        }
+        .into(),
+    );
+    settings.set_font_size(
+        match model.config.ui.font_size {
+            config::FontSize::Small => "small",
+            config::FontSize::Normal => "normal",
+            config::FontSize::Large => "large",
+        }
+        .into(),
+    );
+    settings.set_send_key(
+        match model.config.ui.send_key {
+            config::SendKey::Enter => "enter",
+            config::SendKey::CtrlEnter => "ctrl-enter",
+            config::SendKey::ShiftEnter => "shift-enter",
+        }
+        .into(),
+    );
+
+    let hosts = window.global::<ui::HostsState>();
+    let current = model.current_host_name();
+    hosts.set_current_name(current.unwrap_or_default().into());
+    hosts.set_items(ModelRc::new(VecModel::from(
+        model
+            .config
+            .hosts
+            .iter()
+            .map(|host| ui::HostRowView {
+                name: host.name.clone().into(),
+                address: host.address.clone().into(),
+                current: current == Some(host.name.as_str()),
+            })
+            .collect::<Vec<_>>(),
+    )));
+}
+
+/// デバッグビルドの `REMORU_DEMO=1`（見た目の確認用）。テーマと文字サイズを固定する。
+fn demo_mode() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("REMORU_DEMO").is_some_and(|v| v == "1")
+}
+
+/// 共有物をまとめた束。コールバック・通知のクリック（別スレッド経由）から使う。
+#[derive(Clone)]
+struct Shared {
+    model: Arc<Mutex<AppModel>>,
+    cmd_tx: tokio::sync::mpsc::UnboundedSender<ConnCommand>,
+    cfg_path: Option<std::path::PathBuf>,
+    weak: slint::Weak<ui::AppWindow>,
+}
+
+impl Shared {
+    /// モデルを変え、画面へ反映し、副作用（保存・送信）と接続コマンドを実行する。
+    fn update(&self, f: impl FnOnce(&mut AppModel) -> (Vec<Effect>, Option<ConnCommand>)) {
+        let (effects, command, snapshot) = {
+            let mut guard = lock_model(&self.model);
+            let (effects, command) = f(&mut guard);
+            let form_dirty = guard.take_form_dirty();
+            if let Some(win) = self.weak.upgrade() {
+                sync_ui(&win, &guard, form_dirty);
+            }
+            let snapshot = (!effects.is_empty()).then(|| guard.config.clone());
+            (effects, command, snapshot)
+        };
+        if let Some(cfg) = snapshot {
+            run_effects(&effects, &cfg, self.cfg_path.as_deref(), &self.cmd_tx);
+        }
+        if let Some(command) = command
+            && self.cmd_tx.send(command).is_err()
+        {
+            tracing::warn!("接続タスクへのコマンド送信に失敗しました");
+        }
+    }
+
+    fn set_language(&self, code: &str) {
+        let lang = match code {
+            "ja" => Language::Ja,
+            "en" => Language::En,
+            _ => return,
+        };
+        self.update(|m| (m.set_language(lang), None));
+        if let Some(win) = self.weak.upgrade() {
+            win.global::<ui::Tr>().set_s(strings::strings_for(lang));
+        }
+    }
+
+    /// 通知のクリック：ウィンドウを前に出して、そのスレッドを選ぶ。
+    fn open_thread(&self, note: &remoru_client::notification::PendingNotification) {
+        if let Some(win) = self.weak.upgrade() {
+            bring_to_front(&win);
+        }
+        self.update(|m| m.open_notification(note, wire::sidebar::now_ms()));
+    }
+}
+
+/// ウィンドウが前面で操作できる状態でないか（フォーカスが無い・最小化）。取れなければ「前面」とみなす。
+fn window_inactive(win: &ui::AppWindow) -> bool {
+    win.window()
+        .with_winit_window(|w| !w.has_focus() || w.is_minimized().unwrap_or(false))
+        .unwrap_or(false)
+}
+
+fn bring_to_front(win: &ui::AppWindow) {
+    if let Err(err) = win.show() {
+        tracing::warn!(error = %err, "ウィンドウを表示できませんでした");
+    }
+    win.window().set_minimized(false);
+    win.window().with_winit_window(|w| {
+        w.set_minimized(false);
+        w.focus_window();
+    });
+}
+
+/// 待ち行列の通知を OS 通知として出す。クリックされたらそのスレッドを開く。
+fn show_notifications(
+    shared: &Shared,
+    language: Language,
+    notes: Vec<remoru_client::notification::PendingNotification>,
+) {
+    for note in notes {
+        let title = i18n::text(language, "chat.notificationTitle");
+        let body =
+            i18n::text(language, "chat.notificationBody").replace("{thread}", &note.thread_label);
+        let shared = shared.clone();
+        remoru_client::os_notify::show(&title, &body, move || {
+            let _ = slint::invoke_from_event_loop(move || shared.open_thread(&note));
+        });
+    }
 }
 
 fn run_effects(

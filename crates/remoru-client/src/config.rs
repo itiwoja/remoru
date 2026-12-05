@@ -307,6 +307,19 @@ impl Config {
         self.hosts.iter().find(|entry| entry.name == name)
     }
 
+    /// 保存済みの接続先を削除する。
+    pub fn remove_host(&mut self, name: &str) -> bool {
+        let before = self.hosts.len();
+        self.hosts.retain(|host| host.name != name);
+        if self.hosts.len() == before {
+            return false;
+        }
+        if self.ui.last_host.as_deref() == Some(name) {
+            self.ui.last_host = None;
+        }
+        true
+    }
+
     /// 接続に成功した先を記録する。同じ address があれば name・token を上書きし、無ければ足す。
     /// 別の address の既存エントリと name が衝突する場合は `address`（それでも衝突すれば `address (2)` 以降の連番）
     /// にして一意性を保ち、`ui.last_host` を確定した名前にする。
