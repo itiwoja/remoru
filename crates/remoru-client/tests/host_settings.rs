@@ -333,3 +333,53 @@ fn notification_click_during_or_after_a_failed_add_connect_reconnects_to_its_hos
     ));
     assert_eq!(app.config.ui.last_host.as_deref(), Some("a"));
 }
+
+/// #63：削除した接続先の名前が別の接続先に使い回されても、古い通知はそこへ当てはめない。
+#[test]
+fn notification_of_a_removed_host_is_not_applied_to_a_new_host_with_the_same_name() {
+    use remoru_client::notification::PendingNotification;
+    let mut cfg = Config::default();
+    cfg.remember_host(host("dev"));
+    cfg.remember_host(host("other"));
+    let mut app = AppModel::new(cfg, Language::En);
+    // dev:4649 の通知（接続元のアドレス付き）
+    let note = PendingNotification {
+        session_id: "s".into(),
+        run_id: "r".into(),
+        thread_label: "t".into(),
+        host: Some("dev".into()),
+        host_address: Some("dev:4649".into()),
+    };
+    // dev を消して、同じ名前で別のポートを登録する
+    assert!(!app.remove_host("dev").is_empty());
+    app.config.remember_host(HostEntry {
+        name: "dev".into(),
+        address: "dev:4650".into(),
+        token: "t2".into(),
+    });
+    let (effects, command) = app.open_notification(&note, 0);
+    assert!(command.is_none(), "別の接続先へつながない");
+    assert!(effects.is_empty());
+    // 同じアドレスの登録が残っていれば、従来どおり切り替える
+    app.config.remember_host(HostEntry {
+        name: "dev".into(),
+        address: "dev:4649".into(),
+        token: "t3".into(),
+    });
+    let renamed = app
+        .config
+        .hosts
+        .iter()
+        .find(|h| h.address == "dev:4649")
+        .map(|h| h.name.clone())
+        .unwrap();
+    let note = PendingNotification {
+        host: Some(renamed),
+        ..note
+    };
+    let (_, command) = app.open_notification(&note, 0);
+    assert!(matches!(
+        command,
+        Some(remoru_client::conn::ConnCommand::Connect { ref address, .. }) if address == "dev:4649"
+    ));
+}

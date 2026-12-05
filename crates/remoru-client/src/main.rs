@@ -537,11 +537,11 @@ impl Shared {
     }
 
     /// 通知のクリック：ウィンドウを前に出して、そのスレッドを選ぶ。
-    fn open_thread(&self, host: Option<&str>, session_id: &str) {
+    fn open_thread(&self, note: &remoru_client::notification::PendingNotification) {
         if let Some(win) = self.weak.upgrade() {
             bring_to_front(&win);
         }
-        self.update(|m| m.open_notification_thread(host, session_id, wire::sidebar::now_ms()));
+        self.update(|m| m.open_notification(note, wire::sidebar::now_ms()));
     }
 }
 
@@ -574,11 +574,8 @@ fn show_notifications(
         let body =
             i18n::text(language, "chat.notificationBody").replace("{thread}", &note.thread_label);
         let shared = shared.clone();
-        let (session_id, host) = (note.session_id, note.host);
         remoru_client::os_notify::show(&title, &body, move || {
-            let _ = slint::invoke_from_event_loop(move || {
-                shared.open_thread(host.as_deref(), &session_id)
-            });
+            let _ = slint::invoke_from_event_loop(move || shared.open_thread(&note));
         });
     }
 }

@@ -26,6 +26,8 @@ pub struct PendingNotification {
     pub thread_label: String,
     /// 通知を出した時点でつないでいたホスト（`hosts.name`。`AppModel::take_notifications` が付ける）
     pub host: Option<String>,
+    /// そのホストのアドレス。名前が使い回されたときに取り違えないよう、押したときに照合する（#63）
+    pub host_address: Option<String>,
 }
 
 /// `runId` ごとに 1 件だけ通知するための記録と、まだ送っていない通知の待ち行列。
@@ -57,6 +59,7 @@ impl Notifier {
             run_id: run_id.to_owned(),
             thread_label,
             host: None,
+            host_address: None,
         });
     }
 

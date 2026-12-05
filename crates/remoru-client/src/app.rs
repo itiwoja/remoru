@@ -275,11 +275,38 @@ impl AppModel {
     /// 送る必要のある OS 通知を、接続元ホストの名前を付けて取り出す。
     pub fn take_notifications(&mut self) -> Vec<PendingNotification> {
         let host = self.current_host.clone();
+        let address = host.as_deref().and_then(|name| self.host_address(name));
         let mut list = self.main.take_notifications();
         for note in &mut list {
             note.host = host.clone();
+            note.host_address = address.clone();
         }
         list
+    }
+
+    /// 登録済みの接続先 `name` のアドレス。
+    fn host_address(&self, name: &str) -> Option<String> {
+        self.config
+            .hosts
+            .iter()
+            .find(|host| host.name == name)
+            .map(|host| host.address.clone())
+    }
+
+    /// 通知のクリックの入口。通知の接続元が今も同じアドレスで登録されているときだけ、
+    /// [`Self::open_notification_thread`] に進む。削除・付け替えで名前が別の接続先に
+    /// 使い回されていたら何もしない（#63）。
+    pub fn open_notification(
+        &mut self,
+        note: &PendingNotification,
+        now_ms: u64,
+    ) -> (Vec<Effect>, Option<ConnCommand>) {
+        if let (Some(name), Some(address)) = (note.host.as_deref(), note.host_address.as_deref())
+            && self.host_address(name).as_deref() != Some(address)
+        {
+            return (Vec::new(), None);
+        }
+        self.open_notification_thread(note.host.as_deref(), &note.session_id, now_ms)
     }
 
     /// 通知のクリックの決まり（ここ 1 か所）。
