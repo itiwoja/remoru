@@ -125,6 +125,8 @@ pub struct AppModel {
     /// （ホスト名, スレッド, 接続の世代）。一致する接続でだけ適用する
     pending_select: Option<(String, String, u64)>,
     pending_select_expanded: bool,
+    /// `Connect` を出してから Welcome・拒否・停止を受けるまで true
+    connect_in_flight: bool,
     /// address・token を画面の入力欄へ反映し直す必要があるか
     form_dirty: bool,
     /// 設定（SCR-014）を開いているか
@@ -171,6 +173,7 @@ impl AppModel {
             current_host: config.ui.last_host.clone(),
             pending_select: None,
             pending_select_expanded: false,
+            connect_in_flight: false,
             form_dirty: false,
             host_modal: false,
             settings_open: false,
@@ -275,34 +278,56 @@ impl AppModel {
         list
     }
 
-    /// 通知のクリック。別のホストの通知なら、そのホストへ切り替え、一覧が読めたあとに選ぶ。
+    /// 通知のクリックの決まり（ここ 1 か所）。
+    /// 1. 選択待ちを (ホスト, スレッド, 接続の世代) で上書きする（最後に押したものが勝つ）
+    /// 2. 今の接続先がそのホストで接続が生きていて、スレッドが一覧にあれば、すぐ選んで選択待ちを消す
+    /// 3. 今の接続先がそのホストで接続中（一覧の読み込み中を含む）なら、選択待ちのまま待つ
+    /// 4. それ以外は `switch_host` し、選択待ちの世代を新しい接続のものにする
+    ///
+    /// 一覧が届いたあとの適用は [`Self::try_pending_select`]。
     pub fn open_notification_thread(
         &mut self,
         host: Option<&str>,
         session_id: &str,
         now_ms: u64,
     ) -> (Vec<Effect>, Option<ConnCommand>) {
-        if let Some(host) = host
-            && self.current_host.as_deref() != Some(host)
-        {
-            return match self.switch_host(host) {
-                Some(command) => {
-                    self.pending_select =
-                        Some((host.to_owned(), session_id.to_owned(), self.generation));
-                    self.pending_select_expanded = false;
-                    (Vec::new(), Some(command))
-                }
-                None => (Vec::new(), None),
-            };
+        let Some(host) = host else {
+            return (
+                self.main
+                    .select_session(session_id, &mut self.config, now_ms),
+                None,
+            );
+        };
+        self.pending_select = Some((host.to_owned(), session_id.to_owned(), self.generation));
+        self.pending_select_expanded = false;
+        if self.current_host.as_deref() == Some(host) && self.target_is_live() {
+            return (self.try_pending_select(), None);
         }
-        (
-            self.main
-                .select_session(session_id, &mut self.config, now_ms),
-            None,
-        )
+        match self.switch_host(host) {
+            Some(command) => {
+                self.pending_select =
+                    Some((host.to_owned(), session_id.to_owned(), self.generation));
+                self.pending_select_expanded = false;
+                (Vec::new(), Some(command))
+            }
+            None => {
+                self.pending_select = None;
+                (Vec::new(), None)
+            }
+        }
     }
 
-    /// 切り替え先の一覧が読めたら、待っていたスレッドを選ぶ。
+    /// 今の接続先への接続が生きている、または接続しようとしているか。
+    fn target_is_live(&self) -> bool {
+        self.connect_in_flight
+            || matches!(
+                self.conn.phase,
+                ConnPhase::Connected | ConnPhase::Connecting | ConnPhase::Disconnected
+            )
+    }
+
+    /// 一覧が届いたら、ホストと世代が一致する選択待ちだけを適用する。
+    /// 一覧に無ければ（ワークツリー未読み込みなら読んでから）判断して消す。
     fn try_pending_select(&mut self) -> Vec<Effect> {
         let Some((host, session, generation)) = self.pending_select.clone() else {
             return Vec::new();
@@ -311,7 +336,7 @@ impl AppModel {
             self.pending_select = None;
             return Vec::new();
         }
-        if !self.conn.can_send() {
+        if !self.conn.can_send() || self.main.sidebar.repos.is_empty() {
             return Vec::new();
         }
         if self.main.has_session(&session) {
@@ -320,7 +345,7 @@ impl AppModel {
                 .main
                 .select_session(&session, &mut self.config, self.now_ms);
         }
-        if !self.pending_select_expanded && !self.main.sidebar.repos.is_empty() {
+        if !self.pending_select_expanded {
             self.pending_select_expanded = true;
             let ids: Vec<String> = self
                 .main
@@ -330,6 +355,16 @@ impl AppModel {
                 .map(|r| r.repo_id.clone())
                 .collect();
             return self.main.expand_repos(&ids, &mut self.config, self.now_ms);
+        }
+        // 読み込み済みなのに無ければ、そのスレッドは無い
+        if self
+            .main
+            .sidebar
+            .repos
+            .iter()
+            .all(|r| self.main.sidebar.trees.contains_key(&r.repo_id))
+        {
+            self.pending_select = None;
         }
         Vec::new()
     }
@@ -379,6 +414,7 @@ impl AppModel {
         self.main
             .on_connection_lost(LocalFailure::TargetChanged, &mut self.config, self.now_ms);
         self.generation = self.generation.saturating_add(1);
+        self.connect_in_flight = true;
         ConnCommand::Connect {
             address,
             token,
@@ -496,6 +532,15 @@ impl AppModel {
         self.conn.apply(event);
         let mut effects = Vec::new();
 
+        if matches!(
+            event,
+            ConnEvent::Welcome { .. } | ConnEvent::Denied(_) | ConnEvent::Stopped
+        ) {
+            self.connect_in_flight = false;
+        }
+        if matches!(event, ConnEvent::Denied(_) | ConnEvent::Stopped) {
+            self.pending_select = None;
+        }
         match event {
             ConnEvent::Connecting { reconnect } => {
                 if !*reconnect {

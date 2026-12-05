@@ -1,0 +1,168 @@
+//! 通知クリックの決まり（`AppModel::open_notification_thread`）を、状態の組み合わせで確かめる。
+use remoru_client::app::AppModel;
+use remoru_client::config::{Config, HostEntry, Language};
+use remoru_client::conn::{ConnCommand, ConnEvent};
+use remoru_protocol::conn::ConnWelcome;
+use remoru_protocol::repo::{RepoInfo, RepoStatus, WorktreeInfo};
+use remoru_protocol::{Envelope, ErrorCode, HarnessKind, PROTOCOL_VERSION};
+
+fn app() -> AppModel {
+    let mut cfg = Config::default();
+    for n in ["a", "b"] {
+        cfg.remember_host(HostEntry {
+            name: n.into(),
+            address: format!("{n}:4649"),
+            token: "t".into(),
+        });
+    }
+    AppModel::new(cfg, Language::En)
+}
+
+fn welcome(app: &mut AppModel) {
+    app.on_event(&ConnEvent::Welcome {
+        welcome: ConnWelcome {
+            host_version: "0.1.0".into(),
+            current_seq: 0,
+            capabilities: vec![],
+            active_runs: vec![],
+        },
+        reconnect: false,
+    });
+}
+
+/// 一覧が届いた状態にする（sessions はすべて 1 つのリポジトリの下）。
+fn load_list(app: &mut AppModel, sessions: &[&str]) {
+    app.main.sidebar.repos = vec![RepoInfo {
+        repo_id: "repo".into(),
+        name: "p".into(),
+        default_branch: "main".into(),
+        harness: HarnessKind::Pi,
+        status: RepoStatus::Ready,
+    }];
+    app.main.sidebar.trees.insert(
+        "repo".into(),
+        sessions
+            .iter()
+            .map(|s| WorktreeInfo {
+                session_id: Some((*s).into()),
+                branch: (*s).into(),
+                is_main: false,
+            })
+            .collect(),
+    );
+}
+
+fn tick_event(app: &mut AppModel) {
+    app.on_event(&ConnEvent::Message(Envelope {
+        v: PROTOCOL_VERSION,
+        id: "h".into(),
+        kind: "unknown".into(),
+        r#ref: None,
+        seq: None,
+        data: serde_json::Value::Null,
+        error: None,
+    }));
+}
+
+fn selected(app: &AppModel) -> Option<String> {
+    app.main
+        .sidebar
+        .selected
+        .as_ref()
+        .map(|s| s.session_id.clone())
+}
+
+fn connect_command(c: &Option<ConnCommand>) -> Option<&str> {
+    match c {
+        Some(ConnCommand::Connect { address, .. }) => Some(address.as_str()),
+        _ => None,
+    }
+}
+
+#[test]
+fn connected_and_listed_selects_immediately() {
+    let mut app = app();
+    app.switch_host("a").unwrap();
+    welcome(&mut app);
+    load_list(&mut app, &["s1"]);
+    let (_, cmd) = app.open_notification_thread(Some("a"), "s1", 0);
+    assert!(cmd.is_none());
+    assert_eq!(selected(&app).as_deref(), Some("s1"));
+}
+
+#[test]
+fn connected_but_not_listed_waits_then_applies_when_the_list_arrives() {
+    let mut app = app();
+    app.switch_host("a").unwrap();
+    welcome(&mut app);
+    let (_, cmd) = app.open_notification_thread(Some("a"), "s1", 0);
+    assert!(cmd.is_none());
+    assert_eq!(selected(&app), None);
+    load_list(&mut app, &["s1"]);
+    tick_event(&mut app);
+    assert_eq!(selected(&app).as_deref(), Some("s1"));
+}
+
+#[test]
+fn clicking_while_connecting_to_the_same_host_waits_and_the_last_click_wins() {
+    let mut app = app();
+    // 普通の切替で A へ接続中（Welcome 前）
+    app.switch_host("a").unwrap();
+    let (_, c1) = app.open_notification_thread(Some("a"), "s1", 0);
+    let (_, c2) = app.open_notification_thread(Some("a"), "s2", 0);
+    assert!(c1.is_none() && c2.is_none(), "接続中は張り直さない");
+    welcome(&mut app);
+    load_list(&mut app, &["s1", "s2"]);
+    tick_event(&mut app);
+    assert_eq!(selected(&app).as_deref(), Some("s2"));
+}
+
+#[test]
+fn other_host_switches_and_applies_after_the_new_connection_lists() {
+    let mut app = app();
+    app.switch_host("a").unwrap();
+    welcome(&mut app);
+    let (_, cmd) = app.open_notification_thread(Some("b"), "s1", 0);
+    assert_eq!(connect_command(&cmd), Some("b:4649"));
+    welcome(&mut app);
+    load_list(&mut app, &["s1"]);
+    tick_event(&mut app);
+    assert_eq!(selected(&app).as_deref(), Some("s1"));
+}
+
+#[test]
+fn after_auth_failure_on_the_current_host_it_reconnects() {
+    let mut app = app();
+    app.switch_host("a").unwrap();
+    app.on_event(&ConnEvent::Denied(ErrorCode::AuthFailed));
+    let (_, cmd) = app.open_notification_thread(Some("a"), "s1", 0);
+    assert_eq!(connect_command(&cmd), Some("a:4649"));
+}
+
+#[test]
+fn a_click_during_a_switch_to_another_host_reconnects_to_the_clicked_host() {
+    let mut app = app();
+    app.switch_host("a").unwrap();
+    welcome(&mut app);
+    app.switch_host("b").unwrap(); // B へ接続中
+    let (_, cmd) = app.open_notification_thread(Some("a"), "s1", 0);
+    assert_eq!(connect_command(&cmd), Some("a:4649"));
+    welcome(&mut app);
+    load_list(&mut app, &["s1"]);
+    tick_event(&mut app);
+    assert_eq!(selected(&app).as_deref(), Some("s1"));
+}
+
+#[test]
+fn a_session_missing_from_the_loaded_list_is_dropped_and_not_applied_later() {
+    let mut app = app();
+    app.switch_host("a").unwrap();
+    welcome(&mut app);
+    load_list(&mut app, &["other"]);
+    app.open_notification_thread(Some("a"), "gone", 0);
+    tick_event(&mut app); // 読み込み要求
+    tick_event(&mut app); // 読み込み済みで無い → 破棄
+    load_list(&mut app, &["other", "gone"]);
+    tick_event(&mut app);
+    assert_eq!(selected(&app), None);
+}
