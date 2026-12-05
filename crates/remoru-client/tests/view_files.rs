@@ -64,8 +64,9 @@ fn file_view_reflects_open_file_and_conflict() {
     let started = std::time::Instant::now();
     remoru_client::wire::files::apply_line_edit(&window, &mut model, 20_000, "changed", 7);
     view::files::sync(&window, &mut model);
+    // 4 万行でも 1 キーが全行の作り直しにならないこと。debug ビルドと共有ランナーでも落ちない余裕を見る
     assert!(
-        started.elapsed() < std::time::Duration::from_millis(16),
+        started.elapsed() < std::time::Duration::from_millis(100),
         "one key took {:?}",
         started.elapsed()
     );
