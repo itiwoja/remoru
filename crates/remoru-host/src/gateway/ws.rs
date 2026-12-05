@@ -789,14 +789,8 @@ async fn handle_resync(
             continue;
         };
         for entry in &entries {
-            match send_envelope_interruptible(
-                ws_tx,
-                entry.envelope.as_ref(),
-                send_timeout,
-                supersede_rx,
-            )
-            .await
-            {
+            let envelope = chunk_with_index(Arc::clone(&entry.envelope), entry.index);
+            match send_envelope_interruptible(ws_tx, &envelope, send_timeout, supersede_rx).await {
                 SendOutcome::Sent => {}
                 other => return other,
             }
@@ -855,9 +849,21 @@ fn classify_outbound(
                 return None;
             }
             delivered_chunk_index.insert(delivery.run_id, delivery.index);
-            Some(Arc::unwrap_or_clone(delivery.envelope))
+            Some(chunk_with_index(delivery.envelope, delivery.index))
         }
     }
+}
+
+/// JavaScript で正確に表せる番号だけを付ける。範囲外では旧形式として扱う。
+fn chunk_with_index(envelope: Arc<Envelope>, index: u64) -> Envelope {
+    let mut envelope = Arc::unwrap_or_clone(envelope);
+    if let Some(data) = envelope.data.as_object_mut() {
+        data.remove("chunkIndex");
+        if index <= 9_007_199_254_740_991 {
+            data.insert("chunkIndex".to_string(), index.into());
+        }
+    }
+    envelope
 }
 
 /// `chat.done` / `shell.exit` の data から `runId` を取り出す（ほかの kind は `None`）。
@@ -1106,5 +1112,144 @@ async fn close_socket(ws_tx: &mut SplitSink<WebSocket, Message>, send_timeout: D
         .is_ok()
     {
         let _ = tokio::time::timeout(send_timeout, ws_tx.close()).await;
+    }
+}
+
+#[cfg(test)]
+mod chunk_index_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn wire_live_and_resync_keep_same_chunk_indexes() {
+        use crate::gateway::{
+            DefaultHostInfo, config::GatewayConfig, token::load_or_create_token, web::TestAssets,
+        };
+        use crate::store::handle::StoreHandle;
+        use tokio_tungstenite::tungstenite::Message as ClientMessage;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = StoreHandle::open(&dir.path().join("db.redb"))
+            .await
+            .unwrap();
+        let token = load_or_create_token(dir.path()).unwrap();
+        let (state, _inbound) = GatewayState::new(
+            store,
+            token.clone(),
+            GatewayConfig::default(),
+            Arc::new(DefaultHostInfo),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/remoru", listener.local_addr().unwrap());
+        let router = crate::gateway::router(state.clone(), Arc::new(TestAssets));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let connect = || async {
+            let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+            let hello = Envelope {
+                v: PROTOCOL_VERSION,
+                id: "hello".into(),
+                kind: "conn.hello".into(),
+                r#ref: None,
+                seq: None,
+                data: serde_json::json!({"token":token.as_str(), "clientVersion":"test", "clientOs":"linux", "userAgent":null}),
+                error: None,
+            };
+            ws.send(ClientMessage::Text(
+                serde_json::to_string(&hello).unwrap().into(),
+            ))
+            .await
+            .unwrap();
+            ws
+        };
+        async fn receive(
+            ws: &mut tokio_tungstenite::WebSocketStream<
+                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            >,
+        ) -> Envelope {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if let Some(Ok(ClientMessage::Text(text))) = ws.next().await {
+                        break serde_json::from_str(&text).unwrap();
+                    }
+                }
+            })
+            .await
+            .unwrap()
+        }
+        let mut ws = connect().await;
+        assert_eq!(receive(&mut ws).await.kind, "conn.welcome");
+        assert_eq!(receive(&mut ws).await.kind, "host.status");
+        let chunk = |kind: &str, run: &str| Envelope {
+            v: PROTOCOL_VERSION,
+            id: "chunk".into(),
+            kind: kind.into(),
+            r#ref: None,
+            seq: None,
+            data: serde_json::json!({"runId":run}),
+            error: None,
+        };
+        for (kind, run, index) in [
+            ("chat.chunk", "a", 0),
+            ("chat.chunk", "a", 1),
+            ("shell.chunk", "b", 0),
+        ] {
+            assert!(state.send_chunk(run, chunk(kind, run)).await);
+            let live = receive(&mut ws).await;
+            assert_eq!(live.data["chunkIndex"], index);
+        }
+        drop(ws);
+        let mut ws = connect().await;
+        assert_eq!(receive(&mut ws).await.kind, "conn.welcome");
+        assert_eq!(receive(&mut ws).await.kind, "host.status");
+        let resync = Envelope {
+            v: PROTOCOL_VERSION,
+            id: "resync".into(),
+            kind: "conn.resync".into(),
+            r#ref: None,
+            seq: None,
+            data: serde_json::json!({"lastSeq":0}),
+            error: None,
+        };
+        ws.send(ClientMessage::Text(
+            serde_json::to_string(&resync).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(receive(&mut ws).await.kind, "conn.resync");
+        for (run, index) in [("a", 0), ("a", 1), ("b", 0)] {
+            let replay = receive(&mut ws).await;
+            assert_eq!(replay.data["runId"], run);
+            assert_eq!(replay.data["chunkIndex"], index);
+        }
+        assert!(state.send_chunk("a", chunk("chat.chunk", "a")).await);
+        assert_eq!(receive(&mut ws).await.data["chunkIndex"], 2);
+        server.abort();
+    }
+
+    #[test]
+    fn live_and_replay_share_safe_index_without_mutating_buffer() {
+        for kind in ["chat.chunk", "shell.chunk"] {
+            let original = Arc::new(Envelope {
+                v: PROTOCOL_VERSION,
+                id: "h-1".into(),
+                kind: kind.into(),
+                r#ref: None,
+                seq: None,
+                data: serde_json::json!({"runId": "r", "chunkIndex": 999}),
+                error: None,
+            });
+            for index in [0, 1, 9_007_199_254_740_991] {
+                let live = chunk_with_index(Arc::clone(&original), index);
+                let replay = chunk_with_index(Arc::clone(&original), index);
+                assert_eq!(live.data["chunkIndex"], index);
+                assert_eq!(live.data, replay.data);
+            }
+            assert!(
+                chunk_with_index(Arc::clone(&original), 9_007_199_254_740_992)
+                    .data
+                    .get("chunkIndex")
+                    .is_none()
+            );
+            assert_eq!(original.data["chunkIndex"], 999);
+        }
     }
 }
