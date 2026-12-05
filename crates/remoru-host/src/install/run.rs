@@ -15,6 +15,14 @@ use super::system::{CmdOutput, System};
 use super::unit::{UNIT_NAME, UNIT_PATH, has_control_chars, unit_text};
 use super::user_step::UserStepOutput;
 
+/// UTF-8 であることを確かめ済みのパスを文字列にする（確かめる前に呼ぶと空になる）。
+fn path_str(path: &Path) -> String {
+    path.to_str().unwrap_or_default().to_string()
+}
+
+/// ログインシェルの PATH も今の PATH も使えないときの PATH。
+const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
 #[derive(Debug, Clone, Default)]
 pub struct InstallOptions {
     pub port: Option<u16>,
@@ -71,9 +79,9 @@ fn run_user_step(
         "host".to_string(),
         "install-user-step".to_string(),
         "--data-dir".to_string(),
-        paths.data_dir.to_string_lossy().into_owned(),
+        path_str(&paths.data_dir),
         "--repos-root".to_string(),
-        paths.repos_root.to_string_lossy().into_owned(),
+        path_str(&paths.repos_root),
     ];
     if service_running {
         args.push("--service-running".to_string());
@@ -145,20 +153,25 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
         ("--repos-root", paths.repos_root.as_path()),
     ])
     .map_err(InstallError::Env)?;
-    // unit に埋め込む値に改行などがあると設定を注入できるので、副作用の前に弾く
-    for (label, value) in [
-        ("--data-dir", paths.data_dir.to_string_lossy()),
-        ("--repos-root", paths.repos_root.to_string_lossy()),
-    ] {
-        if has_control_chars(&value) {
-            return Err(other(format!("{label} に改行などの制御文字は使えません")));
-        }
-    }
+    // UTF-8 でないパスは、実行者側へ渡す値と unit に書く値が食い違うので受け付けない。
+    // unit に埋め込む値に改行などがあると設定を注入できるので、あわせて副作用の前に弾く
     let exe = sys
         .current_exe()
         .map_err(|e| other(format!("実行ファイルのパスを取れません: {e}")))?;
-    if has_control_chars(&exe.to_string_lossy()) {
-        return Err(other("実行ファイルのパスに改行などの制御文字があります"));
+    for (label, path) in [
+        ("--data-dir", paths.data_dir.as_path()),
+        ("--repos-root", paths.repos_root.as_path()),
+        ("実行ファイルのパス", exe.as_path()),
+    ] {
+        let Some(value) = path.to_str() else {
+            return Err(other(format!(
+                "{label} は UTF-8 の文字だけで指定してください: {}",
+                path.display()
+            )));
+        };
+        if has_control_chars(value) {
+            return Err(other(format!("{label} に改行などの制御文字は使えません")));
+        }
     }
     let port = opts.port.unwrap_or(DEFAULT_PORT);
     if port == 0 {
@@ -188,14 +201,15 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
     let login_path = match login_path {
         Some(path) => path,
         None => {
-            let fallback = sys
-                .env_var("PATH")
-                .unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".to_string());
+            // 今の PATH も unit に書く値なので検査する（制御文字があれば安全な既定値にする）
+            let current = sys.env_var("PATH").filter(|p| !has_control_chars(p));
+            let used_default = current.is_none();
             out.push(format!(
-                "警告: {} のログインシェルの PATH を取れなかったので、今の PATH を unit に書きます。pi などが見つからないときは unit の Environment=PATH= を直してください",
-                user.name
+                "警告: {} のログインシェルの PATH を取れなかったので、{} を unit に書きます。pi などが見つからないときは unit の Environment=PATH= を直してください",
+                user.name,
+                if used_default { "既定の PATH（今の PATH に使えない文字があったため）" } else { "今の PATH" }
             ));
-            fallback
+            current.unwrap_or_else(|| DEFAULT_PATH.to_string())
         }
     };
     out.extend(tool_notices(&login_path, &|p| sys.path_exists(p)));
@@ -223,13 +237,12 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
     // 4. unit を書き、systemd に読ませる
     let unit = unit_text(
         &user.name,
-        &exe.to_string_lossy(),
+        &path_str(&exe),
         &login_path,
         opts.port,
-        opts.data_dir
-            .as_deref()
-            .map(|p| p.to_str().unwrap_or_default()),
-    );
+        opts.data_dir.as_deref().map(path_str).as_deref(),
+    )
+    .map_err(other)?;
     let previous_unit = sys.read_file(Path::new(UNIT_PATH)).ok();
     let unit_changed = previous_unit.as_deref().is_some_and(|prev| prev != unit);
     if previous_unit.as_deref() != Some(unit.as_str()) {
@@ -1032,6 +1045,50 @@ mod tests {
         });
         let e = err(&fake, &opts()).await;
         assert!(matches!(e, InstallError::Env(EnvProblem::Wsl2NoSystemd)));
+        assert!(fake.nothing_changed());
+    }
+
+    #[tokio::test]
+    async fn environment_path_with_newline_is_replaced_by_safe_default() {
+        // ログインシェルの PATH が取れず、install の環境の PATH に unit の行を足す内容がある
+        let fake = FakeSystem::linux();
+        fake.set_rule("sudo -u alice -i printenv PATH", Rule::Fail("no".into()));
+        fake.with(|s| {
+            s.env.insert("PATH".into(), "/usr/bin\nUser=root\n#".into());
+        });
+        let out = ok(&fake, &opts()).await;
+        let unit = fake.file("/etc/systemd/system/remoru.service").unwrap();
+        assert!(!unit.contains("User=root"));
+        assert!(unit.contains(
+            "Environment=\"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\""
+        ));
+        assert!(out.contains("警告"));
+    }
+
+    #[tokio::test]
+    async fn non_utf8_paths_are_rejected_before_any_change() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = PathBuf::from(std::ffi::OsString::from_vec(b"/home/alice/d\xff".to_vec()));
+        for o in [
+            InstallOptions {
+                data_dir: Some(bad.clone()),
+                ..opts()
+            },
+            InstallOptions {
+                repos_root: Some(bad.clone()),
+                ..opts()
+            },
+        ] {
+            let fake = FakeSystem::linux();
+            let e = err(&fake, &o).await;
+            assert!(matches!(e, InstallError::Other(_)));
+            assert!(e.to_string().contains("UTF-8"), "{e}");
+            assert!(fake.nothing_changed());
+        }
+        let fake = FakeSystem::linux();
+        fake.with(|s| s.exe = PathBuf::from(std::ffi::OsString::from_vec(b"/opt/r\xffx".to_vec())));
+        let e = err(&fake, &opts()).await;
+        assert!(e.to_string().contains("UTF-8"));
         assert!(fake.nothing_changed());
     }
 

@@ -38,12 +38,12 @@ fn recorded_repos_root(data_dir: &Path) -> Option<String> {
         .map(|r| r.repos_root)
 }
 
-fn write_record(data_dir: &Path, repos_root: &Path) -> std::io::Result<()> {
+fn write_record(data_dir: &Path, repos_root: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
 
     let record = InstallRecord {
-        repos_root: repos_root.to_string_lossy().into_owned(),
+        repos_root: repos_root.to_string(),
     };
     let tmp = data_dir.join(format!(".{RECORD_FILE}.tmp"));
     let _ = std::fs::remove_file(&tmp);
@@ -115,6 +115,10 @@ pub async fn run(
     use std::os::unix::fs::PermissionsExt;
 
     let fail = |path: &Path, e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    // DB や記録に書く文字列が元のパスと食い違わないよう、UTF-8 でないパスは何もせず拒否する
+    let (Some(_), Some(repos_str)) = (data_dir.to_str(), repos_root.to_str()) else {
+        return Err("--data-dir と --repos-root は UTF-8 の文字だけで指定してください".to_string());
+    };
 
     // 何かを作る・変える前に確かめる。リンクを解決した実体で見る（~/windows → /mnt/c や
     // repos → data のリンクで、/mnt の禁止や重なりの検査をすり抜けさせない）
@@ -142,7 +146,7 @@ pub async fn run(
         ));
     }
     // 稼働中のサービスは DB を開いているので repos_root を変えられない。前回の導入の記録と同じなら通す
-    if service_running && recorded_repos_root(data_dir).as_deref() != repos_root.to_str() {
+    if service_running && recorded_repos_root(data_dir).as_deref() != Some(repos_str) {
         return Err(
             "サービスが稼働中のため --repos-root を変えられません（DB を serve が開いています）。`sudo systemctl stop remoru` してからやり直してください".to_string(),
         );
@@ -166,7 +170,7 @@ pub async fn run(
     let config_saved = match StoreHandle::open(&db).await {
         Ok(store) => {
             let mut config = store.load_host_config().await.map_err(|e| e.to_string())?;
-            config.repos_root = Some(repos_root.to_string_lossy().into_owned());
+            config.repos_root = Some(repos_str.to_string());
             config.install_done = true;
             store
                 .save_host_config(config)
@@ -181,7 +185,7 @@ pub async fn run(
     std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o600))
         .map_err(|e| fail(&db, &e))?;
     if config_saved {
-        write_record(data_dir, repos_root).map_err(|e| fail(&data_dir.join(RECORD_FILE), &e))?;
+        write_record(data_dir, repos_str).map_err(|e| fail(&data_dir.join(RECORD_FILE), &e))?;
     }
     Ok(UserStepOutput {
         token,
@@ -371,6 +375,20 @@ mod tests {
         let e = run(&data, &repos, true).await.unwrap_err();
         assert!(e.contains("systemctl stop remoru"));
         assert!(!repos.exists());
+    }
+
+    #[tokio::test]
+    async fn non_utf8_paths_are_rejected_before_any_change() {
+        use std::os::unix::ffi::OsStringExt;
+        let tmp = TempDir::new().unwrap();
+        let mut raw = tmp.path().join("bad").into_os_string().into_vec();
+        raw.push(0xff);
+        let bad = std::path::PathBuf::from(std::ffi::OsString::from_vec(raw));
+        let good = tmp.path().join("good");
+        assert!(run(&good, &bad, false).await.is_err());
+        assert!(!good.exists());
+        assert!(run(&bad, &good, false).await.is_err());
+        assert!(!good.exists());
     }
 
     #[test]

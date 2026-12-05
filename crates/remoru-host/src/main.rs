@@ -56,7 +56,7 @@ enum HostCmd {
         /// リポジトリの保存先（既定 ~/remoru/repos）
         #[arg(long)]
         repos_root: Option<std::path::PathBuf>,
-        /// unit を書くだけで、サービスの起動と tailscale serve をしない
+        /// tailscale serve だけを省く（サービスは起動する）。公開するコマンドを表示する
         #[arg(long)]
         no_serve: bool,
         /// WSL2 の Windows タスク（Remoru Host (WSL)）を登録しない
@@ -465,6 +465,22 @@ mod cli_tests {
         let host = cmd.find_subcommand_mut("host").unwrap();
         let step = host.find_subcommand("install-user-step").unwrap();
         assert!(step.is_hide_set(), "ヘルプに出さない");
+    }
+
+    #[test]
+    fn no_serve_help_says_only_tailscale_serve_is_skipped() {
+        use clap::CommandFactory;
+        let mut cmd = Cli::command();
+        let host = cmd.find_subcommand_mut("host").unwrap();
+        let install = host.find_subcommand("install").unwrap();
+        let arg = install
+            .get_arguments()
+            .find(|a| a.get_id() == "no_serve")
+            .unwrap();
+        let help = arg.get_help().unwrap().to_string();
+        assert!(help.contains("tailscale serve"));
+        assert!(help.contains("サービスは起動する"), "{help}");
+        assert!(!help.contains("サービスの起動と"), "{help}");
     }
 
     #[test]
