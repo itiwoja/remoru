@@ -110,6 +110,7 @@
   "shell.aborted": "Aborted",
   "shell.truncated": "Output exceeded 10 MB; earlier output was discarded",
   "hist.loadMore": "Load older messages",
+  "hist.loadFailed": "Could not load history",
   "hist.loading": "Loading…",
   "hist.reloading": "Reloading history…",
   "hist.noMore": "No older messages",
@@ -190,5 +191,10 @@
   "error.sessionExists": "A session for this branch already exists",
   "error.seqTooOld": "History is too old; reloading",
   "error.internal": "An internal error occurred on the host",
-  "error.unknown": "Something went wrong"
+  "error.unknown": "Something went wrong",
+  "shell.copyAll": "Copy all output",
+  "chat.copyMessage": "Copy message",
+  "sidebar.noRepos": "No repositories",
+  "chat.disconnectedDraft": "Disconnected. Your draft is kept",
+  "chat.command": "Run command"
 }

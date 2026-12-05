@@ -1,0 +1,18 @@
+import { Theme } from "theme.slint";
+import { Tr } from "strings.slint";
+import { ImeInput, AppButton } from "widgets.slint";
+export global RepoAddState { in property <bool> visible: false; }
+export component RepoAddForm inherits VerticalLayout {
+    in-out property <string> url;
+    in property <string> derived-name;
+    in-out property <int> harness;
+    Text { text: Tr.s.repo-url; color: Theme.text; }
+    ImeInput { height: 32px; text <=> root.url; }
+    if root.derived-name != "" : Text { text: root.derived-name; color: Theme.text-2; }
+    Text { text: Tr.s.repo-harness; color: Theme.text; }
+    HorizontalLayout {
+        AppButton { label: "Pi"; primary: root.harness == 0; clicked => { root.harness = 0; } }
+        AppButton { label: "OpenCode"; primary: root.harness == 1; clicked => { root.harness = 1; } }
+        AppButton { label: "Claude Code"; primary: root.harness == 2; clicked => { root.harness = 2; } }
+    }
+}

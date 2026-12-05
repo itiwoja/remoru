@@ -110,6 +110,7 @@
   "shell.aborted": "中断しました",
   "shell.truncated": "出力が 10MB を超えたため、冒頭を捨てました",
   "hist.loadMore": "過去のメッセージを読み込む",
+  "hist.loadFailed": "履歴を読み込めませんでした",
   "hist.loading": "読み込み中…",
   "hist.reloading": "履歴を読み直しています…",
   "hist.noMore": "これより前のメッセージはありません",
@@ -190,5 +191,10 @@
   "error.sessionExists": "同じブランチのセッションがすでにあります",
   "error.seqTooOld": "履歴が古すぎるため取り直します",
   "error.internal": "ホストで内部エラーが起きました",
-  "error.unknown": "エラーが起きました"
+  "error.unknown": "エラーが起きました",
+  "shell.copyAll": "出力をすべてコピー",
+  "chat.copyMessage": "発言をコピー",
+  "sidebar.noRepos": "リポジトリがありません",
+  "chat.disconnectedDraft": "接続が切れています。下書きは残ります",
+  "chat.command": "コマンドを実行"
 }

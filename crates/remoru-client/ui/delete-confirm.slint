@@ -1,0 +1,6 @@
+import { Theme } from "theme.slint";
+export global DeleteConfirmState { in property <bool> visible: false; }
+export component DeleteConfirmText inherits Text {
+    color: Theme.text;
+    wrap: word-wrap;
+}

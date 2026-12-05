@@ -1,0 +1,65 @@
+import { Theme } from "theme.slint";
+import { Tr } from "strings.slint";
+import { AppButton } from "widgets.slint";
+import { ModelMenu } from "model-menu.slint";
+
+export global ComposerState {
+    in property <bool> visible: false;
+    in-out property <string> draft;
+    in property <bool> shell-mode;
+    in property <bool> fresh;
+    in property <bool> signin-required;
+    in property <string> signin-error;
+    in property <string> button-label;
+    in property <bool> enabled;
+    callback draft-changed(string);
+    callback action();
+    callback key-action(bool, bool, bool, string) -> bool;
+    callback signin();
+}
+export component ComposerPanel inherits Rectangle {
+    height: 124px + (ComposerState.signin-required ? 28px : 0px) + (ComposerState.fresh ? 22px : 0px);
+    background: transparent;
+    VerticalLayout {
+        padding-left: 24px; padding-right: 24px; padding-bottom: 20px; spacing: 4px;
+        if ComposerState.fresh : Text { text: Tr.s.chat-harness-fresh; color: Theme.text-2; }
+        if ComposerState.signin-required : HorizontalLayout {
+            Text { text: ComposerState.signin-error == "" ? Tr.s.chat-signin-required : ComposerState.signin-error + " (" + Tr.s.chat-signin-required + ")"; color: Theme.text-2; }
+            AppButton { label: Tr.s.chat-signin-open; clicked => { ComposerState.signin(); } }
+        }
+        Rectangle {
+            border-radius: 16px; drop-shadow-blur: 12px; drop-shadow-color: Theme.shadow; drop-shadow-offset-y: 3px; border-width: 1px; border-color: Theme.border; background: Theme.panel;
+            VerticalLayout {
+                padding: 12px; spacing: 6px;
+                Rectangle {
+                    height: 44px;
+                    if input.text == "" && input.preedit-text == "" : Text {
+                        x: 0px; y: 0px; width: parent.width; horizontal-alignment: left; text: Tr.s.chat-placeholder; color: Theme.text-3; font-size: Theme.font-size;
+                    }
+                    input := TextInput {
+                        text <=> ComposerState.draft;
+                        single-line: false; wrap: word-wrap;
+                        color: Theme.text; font-size: Theme.font-size;
+                        selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
+                        selection-foreground-color: Theme.text;
+                        edited => { ComposerState.draft-changed(self.text); }
+                        key-pressed(event) => {
+                            if event.text == Key.Return && ComposerState.key-action(event.modifiers.control || event.modifiers.meta, event.modifiers.shift, event.modifiers.alt, self.preedit-text) {
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle { width: 26px; height: 32px; Image { x: 10px; y: 8px; width: 16px; height: 16px; source: @image-url("icons/clip.svg"); colorize: Theme.text-2; } }
+                    if ComposerState.shell-mode : Text { text: "$ shell"; color: Theme.text; font-family: Theme.mono; }
+                    Rectangle { horizontal-stretch: 1; }
+                    ModelMenu { }
+                    Rectangle { width: 32px; height: 32px; border-radius: 16px; background: ComposerState.enabled && (ComposerState.draft != "" || ComposerState.button-label != Tr.s.chat-send) ? Theme.accent : Theme.accent-line; Image { x: 8px; y: 8px; width: 16px; height: 16px; source: ComposerState.button-label == Tr.s.chat-send ? @image-url("icons/send.svg") : @image-url("icons/stop.svg"); colorize: Theme.accent-text; } TouchArea { clicked => { if ComposerState.enabled { ComposerState.action(); } } } }
+                }
+            }
+        }
+    }
+}

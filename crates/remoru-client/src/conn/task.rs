@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-use super::{ConnCommand, ConnEnvelope, ConnEvent};
+use super::{ConnCommand, ConnEnvelope, ConnEvent, IdGen};
 
 type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -116,10 +116,11 @@ pub fn backoff_delay(options: &ConnOptions, attempt: u32) -> Duration {
 /// 接続タスクを起動する。`commands` が閉じたら接続を閉じて終わる。
 pub fn spawn(
     options: ConnOptions,
+    ids: IdGen,
     commands: mpsc::UnboundedReceiver<ConnCommand>,
     events: mpsc::UnboundedSender<ConnEnvelope>,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(run(options, commands, events))
+    tokio::spawn(run(options, ids, commands, events))
 }
 
 #[derive(Clone)]
@@ -204,13 +205,14 @@ struct ConnRunner {
     target: Option<Target>,
     has_connected_once: bool,
     last_seq: u64,
-    msg_seq: u64,
+    ids: IdGen,
     backoff_attempt: u32,
 }
 
 impl ConnRunner {
     fn new(
         options: ConnOptions,
+        ids: IdGen,
         commands: mpsc::UnboundedReceiver<ConnCommand>,
         events: mpsc::UnboundedSender<ConnEnvelope>,
     ) -> Self {
@@ -223,7 +225,7 @@ impl ConnRunner {
             target: None,
             has_connected_once: false,
             last_seq: 0,
-            msg_seq: 0,
+            ids,
             backoff_attempt: 0,
         }
     }
@@ -251,15 +253,15 @@ impl ConnRunner {
         }
     }
 
-    fn next_id(&mut self) -> String {
-        self.msg_seq = self.msg_seq.saturating_add(1);
-        format!("c-{:06}", self.msg_seq)
+    fn build_envelope(&mut self, kind: String, data: serde_json::Value) -> Envelope {
+        let id = self.ids.next();
+        Self::envelope_with_id(id, kind, data)
     }
 
-    fn build_envelope(&mut self, kind: String, data: serde_json::Value) -> Envelope {
+    fn envelope_with_id(id: String, kind: String, data: serde_json::Value) -> Envelope {
         Envelope {
             v: PROTOCOL_VERSION,
-            id: self.next_id(),
+            id,
             kind,
             r#ref: None,
             seq: None,
@@ -582,12 +584,12 @@ impl ConnRunner {
                             close_ws(ws).await;
                             return self.stop();
                         }
-                        Some(ConnCommand::Send { kind, data }) => {
+                        Some(ConnCommand::Send { id, kind, data }) => {
                             if !welcomed {
                                 tracing::debug!(kind = %kind, "conn.welcome 受信前のため送信を破棄しました");
                                 continue;
                             }
-                            let env = self.build_envelope(kind, data);
+                            let env = Self::envelope_with_id(id, kind, data);
                             let deadline = self.post_welcome_deadline(idle_deadline, resync_deadline);
                             let outcome = self.write_envelope(ws, &env, deadline).await;
                             if let Some(next) = self.finish_write(ws, outcome, "send").await {
@@ -837,10 +839,11 @@ async fn close_ws(ws: &mut WsStream) {
 
 async fn run(
     options: ConnOptions,
+    ids: IdGen,
     commands: mpsc::UnboundedReceiver<ConnCommand>,
     events: mpsc::UnboundedSender<ConnEnvelope>,
 ) {
-    ConnRunner::new(options, commands, events).run().await;
+    ConnRunner::new(options, ids, commands, events).run().await;
 }
 
 #[cfg(test)]

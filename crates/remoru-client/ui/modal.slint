@@ -1,0 +1,55 @@
+import { Theme } from "theme.slint";
+import { Tr } from "strings.slint";
+import { AppButton } from "widgets.slint";
+import { RepoAddForm } from "repo-add.slint";
+import { TreeCreateForm } from "tree-create.slint";
+import { DeleteConfirmText } from "delete-confirm.slint";
+export global ModalState {
+    in property <bool> visible: false;
+    in property <int> kind;
+    in property <string> title;
+    in property <string> detail;
+    in property <string> error;
+    in property <string> progress;
+    in property <bool> existing;
+    in property <bool> retry;
+    in property <bool> pending;
+    in property <string> derived-name;
+    in-out property <string> url;
+    in-out property <string> branch;
+    in-out property <string> base;
+    in-out property <int> harness;
+    callback close();
+    callback submit();
+    callback open-existing();
+}
+export component ModalOverlay inherits Rectangle {
+    background: #00000080;
+    TouchArea { clicked => { ModalState.close(); } }
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => { if event.text == Key.Escape { ModalState.close(); return accept; } return reject; }
+    Rectangle {
+        width: min(parent.width - 32px, 480px); height: min(parent.height - 32px, 370px);
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        background: Theme.panel; border-radius: Theme.radius; border-width: 1px; border-color: Theme.border;
+        TouchArea { }
+        VerticalLayout {
+            padding: 18px; spacing: 10px;
+            HorizontalLayout { Text { text: ModalState.title; color: Theme.text; font-size: 16px; } AppButton { width: 32px; label: "×"; clicked => { ModalState.close(); } } }
+            if ModalState.kind == 1 : RepoAddForm { url <=> ModalState.url; harness <=> ModalState.harness; derived-name: ModalState.derived-name; }
+            if ModalState.kind == 2 : TreeCreateForm { branch <=> ModalState.branch; base <=> ModalState.base; }
+            DeleteConfirmText { text: ModalState.detail; }
+            Text { text: ModalState.progress; color: Theme.text-2; wrap: word-wrap; }
+            Text { text: ModalState.error; color: Theme.del; wrap: word-wrap; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                AppButton { label: Tr.s.common-cancel; clicked => { ModalState.close(); } }
+                if ModalState.existing : AppButton { label: Tr.s.tree-open-existing; clicked => { ModalState.open-existing(); } }
+                if ModalState.retry : AppButton { label: Tr.s.repo-retry; clicked => { if !ModalState.pending { ModalState.submit(); } } }
+                AppButton { primary: true; opacity: ModalState.pending ? 0.5 : 1; label: ModalState.kind == 1 ? Tr.s.repo-add : ModalState.kind == 2 ? Tr.s.tree-create : Tr.s.common-delete; clicked => { if !ModalState.pending { ModalState.submit(); } } }
+            }
+        }
+    }
+    }
+}

@@ -4171,6 +4171,7 @@ version = "0.1.0"
 dependencies = [
  "dirs 7.0.0",
  "futures-util",
+ "i-slint-backend-testing",
  "remoru-protocol",
  "serde",
  "serde_json",
@@ -4184,6 +4185,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "webbrowser",
 ]
 
 [[package]]

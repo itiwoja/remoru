@@ -2,7 +2,27 @@
 //!
 //! 接続タスクは tokio で動き、UI とは [`ConnCommand`] / [`ConnEvent`] のチャネルだけでやり取りする。
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use remoru_protocol::{Envelope, ErrorCode, conn::ConnWelcome};
+
+/// 要求 ID（`c-<連番>`）の採番器。UI と接続タスクで共有し、hello / resync も同じ連番から振る。
+/// UI が応答の `ref` と要求を対応させるため、ID は送る前に UI 側で決まる（決 1）。
+#[derive(Debug, Clone, Default)]
+pub struct IdGen(Arc<AtomicU64>);
+
+impl IdGen {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 次の ID（`c-000001`、`c-000002` …）。どのスレッドから呼んでも重ならない。
+    pub fn next(&self) -> String {
+        let n = self.0.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+        format!("c-{n:06}")
+    }
+}
 
 /// UI → 接続タスク。
 #[derive(Clone, PartialEq)]
@@ -17,8 +37,10 @@ pub enum ConnCommand {
     },
     /// `SUPERSEDED` の後に「この端末で再接続」
     ReconnectHere,
-    /// メッセージを送る。切断中は送らずに捨てる（下書きは UI が残す）
+    /// メッセージを送る。`id` は呼び出し側が [`IdGen`] から振ったもの（応答の `ref` になる）。
+    /// 切断中は送らずに捨てる（下書きは UI が残す。応答待ちは UI が Closed などで失敗にする）
     Send {
+        id: String,
         kind: String,
         data: serde_json::Value,
     },
@@ -43,10 +65,11 @@ impl std::fmt::Debug for ConnCommand {
                 .field("generation", generation)
                 .finish(),
             Self::ReconnectHere => f.write_str("ReconnectHere"),
-            Self::Send { kind, data } => f
+            Self::Send { id, kind, data } => f
                 .debug_struct("Send")
+                .field("id", id)
                 .field("kind", kind)
-                .field("data", data)
+                .field("data", &format_args!("<{} bytes>", data.to_string().len()))
                 .finish(),
             Self::Disconnect => f.write_str("Disconnect"),
             Self::Shutdown => f.write_str("Shutdown"),

@@ -1,0 +1,76 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Tr } from "strings.slint";
+import { ReadOnlyText, AppButton } from "widgets.slint";
+import { ComposerState } from "composer.slint";
+
+export struct ThreadRowView { kind: string, text: string, seq: string, path: string, added: string, removed: string, first_file: bool, total_added: string, total_removed: string }
+export global ThreadState {
+    in property <bool> visible: false;
+    in property <[ThreadRowView]> rows;
+    in property <bool> editing;
+    in-out property <length> scroll-y;
+    in-out property <length> scroll-height;
+    in-out property <length> visible-height;
+    callback load-more();
+    callback edit(string);
+    callback resend(string);
+    callback cancel-edit();
+}
+export component ThreadView inherits Rectangle {
+    background: Theme.bg;
+    if ThreadState.rows.length == 1 && ThreadState.rows[0].kind == "Empty" : Text {
+        text: Tr.s.chat-empty; color: Theme.text; font-size: 26px; font-weight: 600;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    if !(ThreadState.rows.length == 1 && ThreadState.rows[0].kind == "Empty") : ListView {
+        content-y <=> ThreadState.scroll-y;
+        content-height <=> ThreadState.scroll-height;
+        changed visible-height => { ThreadState.visible-height = self.visible-height; }
+        width: parent.width; height: parent.height;
+        for row[index] in ThreadState.rows : Rectangle {
+            property <bool> last-file: row.kind == "FileEdit" && (index + 1 == ThreadState.rows.length || ThreadState.rows[index + 1].kind != "FileEdit");
+            height: row.kind == "User" ? user-bubble.height + 58px : (row.kind == "Command" || row.kind == "ShellHead") ? content.preferred-height + 64px : row.kind == "FileEdit" ? (row.first-file ? 69px : 30px) + (self.last-file ? 9px : 0px) : content.preferred-height + 24px;
+            background: transparent;
+            user-bubble := Rectangle {
+                visible: row.kind == "User";
+                x: max(24px, parent.width - min(parent.width * 0.8, user-text.preferred-width + 30px) - 24px); y: 11px;
+                width: min(parent.width * 0.8, user-text.preferred-width + 30px); height: user-text.preferred-height + 20px;
+                background: Theme.accent-soft; border-color: Theme.accent-line; border-width: 1px; border-radius: 14px;
+                user-text := ReadOnlyText { x: 14px; y: 10px; width: parent.width - 28px; text: row.text; }
+                Rectangle { x: parent.width - 80px; y: parent.height + 5px; width: 24px; height: 24px; Image { x: 5px; y: 5px; width: 14px; height: 14px; source: @image-url("icons/copy.svg"); colorize: Theme.text-3; } TouchArea { clicked => { user-text.select-all(); user-text.copy(); } } }
+                Rectangle { x: parent.width - 54px; y: parent.height + 5px; width: 24px; height: 24px; Image { x: 5px; y: 5px; width: 14px; height: 14px; source: @image-url("icons/edit.svg"); colorize: Theme.text-3; } TouchArea { clicked => { ThreadState.edit(row.seq); } } }
+                Rectangle { x: parent.width - 28px; y: parent.height + 5px; width: 24px; height: 24px; Image { x: 5px; y: 5px; width: 14px; height: 14px; source: @image-url("icons/resend.svg"); colorize: Theme.text-3; } TouchArea { clicked => { ThreadState.resend(row.seq); } } }
+            }
+            if row.kind == "Command" || row.kind == "ShellHead" : Rectangle {
+                x: 24px; y: 4px; width: parent.width - 48px; height: tool-text.preferred-height + 64px;
+                border-radius: 10px; border-width: 1px; border-color: Theme.border; background: Theme.panel;
+                Image { x: 12px; y: 11px; width: 14px; height: 14px; source: @image-url("icons/command.svg"); colorize: Theme.text-2; }
+                Text { x: 38px; y: 8px; text: Tr.s.chat-command; color: Theme.text-2; font-size: 12.5px; }
+                Rectangle { x: 1px; y: 36px; width: parent.width - 2px; height: 1px; background: Theme.border; }
+                Rectangle { x: 1px; y: 37px; width: parent.width - 2px; height: parent.height - 38px; border-radius: 9px; background: Theme.code-bg;
+                    tool-text := ReadOnlyText { x: 12px; y: 10px; width: parent.width - 24px; text: row.text; font-family: Theme.mono; font-size: 12.5px; color: Theme.text-2; }
+                }
+            }
+            if row.kind == "FileEdit" : Rectangle {
+                x: 24px; y: row.first-file ? 4px : 0px; width: parent.width - 48px; height: row.first-file ? 65px : 30px; border-radius: 5px; border-width: 1px; border-color: Theme.border; background: Theme.panel;
+                if row.first-file : Image { x: 12px; y: 10px; width: 14px; height: 14px; source: @image-url("icons/file.svg"); colorize: Theme.text-2; }
+                if row.first-file : Text { x: 38px; y: 6px; text: Tr.s.chat-edited; color: Theme.text-2; font-size: 12.5px; }
+                if row.first-file : Text { x: parent.width - 76px; y: 6px; width: 34px; text: row.total-added; color: Theme.add; font-family: Theme.mono; font-size: 12px; }
+                if row.first-file : Text { x: parent.width - 37px; y: 6px; width: 32px; text: row.total-removed; color: Theme.del; font-family: Theme.mono; font-size: 12px; }
+                if row.first-file : Rectangle { x: 1px; y: 37px; width: parent.width - 2px; height: 1px; background: Theme.border; }
+                ReadOnlyText { x: 12px; y: row.first-file ? 41px : 7px; width: parent.width - 110px; text: row.path; font-family: Theme.mono; font-size: 12.5px; }
+                Text { x: parent.width - 76px; y: row.first-file ? 41px : 7px; width: 34px; text: row.added; color: Theme.add; font-family: Theme.mono; font-size: 12px; }
+                Text { x: parent.width - 37px; y: row.first-file ? 41px : 7px; width: 32px; text: row.removed; color: Theme.del; font-family: Theme.mono; font-size: 12px; }
+            }
+            content := ReadOnlyText {
+                x: 24px; y: 8px; width: parent.width - 48px;
+                text: row.kind == "Thinking" ? Tr.s.chat-thinking : row.kind == "Notice" ? Tr.s.chat-truncated : row.text;
+                font-family: row.kind == "ShellLine" ? Theme.mono : Theme.sans;
+                color: row.kind == "User" || row.kind == "Command" || row.kind == "ShellHead" || row.kind == "FileEdit" ? transparent : row.kind == "ShellOk" ? Theme.ok : row.kind == "ShellErr" ? Theme.del : Theme.text;
+            }
+            if row.kind == "LoadMore" : TouchArea { clicked => { ThreadState.load-more(); } }
+        }
+    }
+    if ThreadState.editing : AppButton { x: parent.width - 110px; y: 4px; width: 100px; label: Tr.s.chat-cancel; clicked => { ThreadState.cancel-edit(); } }
+}
