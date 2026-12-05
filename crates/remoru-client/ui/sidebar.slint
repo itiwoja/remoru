@@ -1,35 +1,51 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Tr } from "strings.slint";
+import { AiSigninState } from "ai-signin.slint";
 
+export struct SidebarRowView { name: string, branch: string, selected: bool, expanded: bool, tree: bool }
 export global SidebarState {
     in property <bool> visible: false;
     in property <[string]> rows;
     in property <[int]> kinds;
+    in property <[SidebarRowView]> items;
     callback action(int, int);
     callback add();
 }
 export component Sidebar inherits Rectangle {
+    in property <bool> connected;
+    callback close();
     background: Theme.sidebar;
-    VerticalLayout {
-        padding: 10px; spacing: 4px;
-        HorizontalLayout {
-            Text { text: Tr.s.sidebar-projects; color: Theme.text-2; vertical-alignment: center; }
-            Rectangle { width: 28px; height: 28px; Text { text: "+"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; } TouchArea { clicked => { SidebarState.add(); } } }
-        }
-        ListView {
-            vertical-stretch: 1;
-            for row[index] in SidebarState.rows : Rectangle {
-                height: 34px; background: transparent;
-                HorizontalLayout {
-                    spacing: 2px;
-                    Text { text: row; color: Theme.text; overflow: elide; vertical-alignment: center; }
-                    Rectangle { width: 26px; Text { text: SidebarState.kinds[index] == 0 ? "+" : ""; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; } TouchArea { clicked => { if SidebarState.kinds[index] == 0 { SidebarState.action(index, 1); } } } }
-                    Rectangle { width: 26px; Text { text: "×"; color: Theme.text-2; horizontal-alignment: center; vertical-alignment: center; } TouchArea { clicked => { SidebarState.action(index, 2); } } }
-                }
-                TouchArea { width: parent.width - 52px; clicked => { SidebarState.action(index, 0); } }
-            }
-        }
-        Text { text: Tr.s.sidebar-settings; color: Theme.text-2; }
+    Rectangle { x: 20px; y: 22px; width: 24px; height: 24px; border-radius: 6px; background: Theme.brand-bg; border-width: 1px; border-color: Theme.brand-border;
+        Text { text: "る"; font-family: Theme.brand-serif; font-size: 18px; color: Theme.brand-ink; horizontal-alignment: center; vertical-alignment: center; }
+        Rectangle { x: 17px; y: 3px; width: 3px; height: 3px; border-radius: 2px; background: Theme.brand-dot; }
     }
+    Text { x: 52px; y: 23px; text: "Remoru"; font-weight: 600; font-size: 15px; color: Theme.text; }
+    Image { x: parent.width - 40px; y: 24px; width: 16px; height: 16px; source: @image-url("icons/rail-sidebar.svg"); colorize: Theme.text-3; TouchArea { clicked => { root.close(); } } }
+    Text { x: 22px; y: 87px; text: Tr.s.sidebar-projects; font-size: 12px; color: Theme.text-3; }
+    Rectangle { x: parent.width - 43px; y: 80px; width: 24px; height: 24px; Text { text: "+"; color: Theme.text-3; font-size: 19px; horizontal-alignment: center; vertical-alignment: center; } TouchArea { clicked => { SidebarState.add(); } } }
+    ListView { x: 12px; y: 115px; width: parent.width - 24px; height: parent.height - 209px;
+        for row[index] in SidebarState.items : Rectangle {
+            height: row.tree ? 50px : 42px;
+            if row.tree : Rectangle { x: 21px; width: 1px; height: parent.height; background: Theme.border; Rectangle { y: 16px; width: 9px; height: 1px; background: Theme.border; } }
+            if row.tree : Rectangle { x: 32px; y: 1px; width: parent.width - 32px; height: parent.height - 2px; border-radius: 7px; background: row.selected ? Theme.accent-soft : transparent;
+                if row.selected : Rectangle { x: 0px; y: 0px; width: 2px; height: parent.height; border-radius: 1px; background: Theme.accent; }
+                Text { x: 8px; y: 4px; width: parent.width - 12px; text: row.name; overflow: elide; font-size: 13px; color: row.selected ? Theme.accent-hover : Theme.text-2; }
+                Image { x: 8px; y: 27px; width: 11px; height: 11px; source: @image-url("icons/branch.svg"); colorize: row.selected ? Theme.accent-hover : Theme.text-3; }
+                Text { x: 23px; y: 25px; width: parent.width - 27px; text: row.branch; overflow: elide; font-family: Theme.mono; font-size: 11px; color: row.selected ? Theme.accent-hover : Theme.text-3; }
+            }
+            if !row.tree : Rectangle {
+                Text { x: 8px; y: 10px; width: 14px; text: row.expanded ? "⌄" : "›"; font-size: 16px; color: Theme.text-3; }
+                Rectangle { x: 30px; y: 8px; width: 26px; height: 26px; border-radius: 7px; border-width: 1px; border-color: Theme.border; background: Theme.panel; Image { x: 6px; y: 6px; width: 14px; height: 14px; source: @image-url("icons/repo.svg"); colorize: Theme.text-2; } }
+                Text { x: 64px; y: 10px; width: parent.width - 70px; text: row.name; overflow: elide; font-size: 13.5px; color: Theme.text; }
+            }
+            row-touch := TouchArea { clicked => { SidebarState.action(index, 0); } }
+            if row-touch.has-hover && !row.tree : Rectangle { x: parent.width - 48px; width: 24px; height: 32px; background: Theme.sidebar; Text { text: "+"; horizontal-alignment: center; vertical-alignment: center; color: Theme.text-2; } TouchArea { clicked => { SidebarState.action(index, 1); } } }
+            if row-touch.has-hover : Rectangle { x: parent.width - 24px; width: 24px; height: 32px; background: Theme.sidebar; Text { text: "×"; horizontal-alignment: center; vertical-alignment: center; color: Theme.text-2; } TouchArea { clicked => { SidebarState.action(index, 2); } } }
+        }
+    }
+    Rectangle { x: 12px; y: parent.height - 94px; width: parent.width - 24px; height: 1px; background: Theme.border; }
+    Rectangle { x: 24px; y: parent.height - 75px; width: 8px; height: 8px; border-radius: 4px; background: root.connected ? Theme.ok : Theme.del; }
+    Text { x: 48px; y: parent.height - 81px; text: root.connected ? Tr.s.conn-connected : Tr.s.conn-offline; color: Theme.text-2; font-size: 13px; }
+    Rectangle { x: 18px; y: parent.height - 45px; width: parent.width - 36px; height: 36px; Text { x: 4px; text: "⚙"; font-size: 18px; color: Theme.text-2; vertical-alignment: center; } Text { x: 30px; text: Tr.s.sidebar-settings; color: Theme.text-2; vertical-alignment: center; } TouchArea { clicked => { AiSigninState.visible = true; AiSigninState.refresh(); } } }
 }

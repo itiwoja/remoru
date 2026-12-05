@@ -1,8 +1,7 @@
 use super::Ctx;
+use crate::view::sidebar as view;
 use crate::{app::Effect, main_model::Cx, modals::ModalKind, ui};
 use slint::ComponentHandle;
-#[path = "../view/sidebar.rs"]
-mod view;
 
 pub fn bind(window: &ui::AppWindow, ctx: &Ctx) {
     now_ms();

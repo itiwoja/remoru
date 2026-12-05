@@ -1,11 +1,10 @@
 //! Thread callbacks and display synchronization.
 use super::Ctx;
+use crate::view::thread as view;
 use crate::{conn::ConnCommand, main_model::Cx as ModelCx, rpc::ReqKind, ui::AppWindow};
 use remoru_protocol::hist::HistMore;
 use slint::ComponentHandle;
 use std::{sync::Arc, time::Duration};
-#[path = "../view/thread.rs"]
-mod view;
 
 pub fn bind(window: &AppWindow, ctx: &Ctx) {
     let model = Arc::clone(&ctx.model);

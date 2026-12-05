@@ -17,7 +17,7 @@ export global ComposerState {
     callback signin();
 }
 export component ComposerPanel inherits Rectangle {
-    height: 144px;
+    height: 124px;
     background: transparent;
     VerticalLayout {
         padding-left: 24px; padding-right: 24px; padding-bottom: 20px; spacing: 4px;
@@ -27,13 +27,13 @@ export component ComposerPanel inherits Rectangle {
             AppButton { label: Tr.s.chat-signin-open; clicked => { ComposerState.signin(); } }
         }
         Rectangle {
-            border-radius: 16px; border-width: 1px; border-color: Theme.border; background: Theme.panel;
+            border-radius: 16px; drop-shadow-blur: 12px; drop-shadow-color: Theme.shadow; drop-shadow-offset-y: 3px; border-width: 1px; border-color: Theme.border; background: Theme.panel;
             VerticalLayout {
                 padding: 12px; spacing: 6px;
                 Rectangle {
                     height: 44px;
                     if input.text == "" && input.preedit-text == "" : Text {
-                        text: Tr.s.chat-placeholder; color: Theme.text-3; font-size: Theme.font-size;
+                        x: 0px; y: 0px; width: parent.width; horizontal-alignment: left; text: Tr.s.chat-placeholder; color: Theme.text-3; font-size: Theme.font-size;
                     }
                     input := TextInput {
                         text <=> ComposerState.draft;
@@ -55,7 +55,7 @@ export component ComposerPanel inherits Rectangle {
                     if ComposerState.shell-mode : Text { text: "$ shell"; color: Theme.text; font-family: Theme.mono; }
                     Rectangle { horizontal-stretch: 1; }
                     ModelMenu { }
-                    AppButton { width: 80px; label: ComposerState.button-label; primary: true; clicked => { if ComposerState.enabled { ComposerState.action(); } } }
+                    Rectangle { width: 32px; height: 32px; border-radius: 16px; background: ComposerState.enabled && (ComposerState.draft != "" || ComposerState.button-label != Tr.s.chat-send) ? Theme.accent : Theme.accent-line; Text { text: ComposerState.button-label == Tr.s.chat-send ? "↑" : "■"; font-size: 20px; color: Theme.accent-text; horizontal-alignment: center; vertical-alignment: center; } TouchArea { clicked => { if ComposerState.enabled { ComposerState.action(); } } } }
                 }
             }
         }

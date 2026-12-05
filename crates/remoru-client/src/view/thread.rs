@@ -6,6 +6,24 @@ use crate::{
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::rc::Rc;
 
+pub fn is_command_tool(text: &str) -> bool {
+    let text = text.trim_start();
+    text.starts_with('$')
+        || ["bash  ", "shell  ", "execute  "]
+            .iter()
+            .any(|prefix| text.starts_with(prefix))
+}
+
+/// Separate the trailing counts without interpreting spaces in the file path.
+pub fn file_edit_fields(text: &str) -> Option<(&str, &str, &str)> {
+    let (rest, removed) = text.rsplit_once(' ')?;
+    let (path, added) = rest.rsplit_once("  ")?;
+    if !added.starts_with('+') || !removed.starts_with('−') {
+        return None;
+    }
+    Some((path, added, removed))
+}
+
 pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
     let session = model
         .main
@@ -25,48 +43,69 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
                 == crate::composer::ButtonState::Send,
     );
     let old = state.get_rows();
+    let mut previous_file = false;
     let new: Vec<ui::ThreadRowView> = rows
         .into_iter()
-        .map(|r| ui::ThreadRowView {
-            kind: format!("{:?}", r.kind).into(),
-            seq: r.seq.map(|s| s.to_string()).unwrap_or_default().into(),
-            text: if r.kind == RowKind::LoadMore {
-                crate::i18n::text(model.language, "hist.loadMore").into()
-            } else if r.kind == RowKind::ChatFailed {
-                format!(
-                    "{}{}",
-                    crate::i18n::text(model.language, "chat.statusFailed"),
-                    if r.text.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {}", r.text)
-                    }
-                )
-                .into()
-            } else if r.kind == RowKind::ChatAborted {
-                crate::i18n::text(model.language, "chat.statusAborted").into()
-            } else if r.kind == RowKind::ShellAborted {
-                crate::i18n::text(model.language, "shell.aborted").into()
-            } else if matches!(r.kind, RowKind::ShellOk | RowKind::ShellErr) {
-                crate::i18n::text(model.language, "shell.exit")
-                    .replace("{code}", &r.text)
+        .map(|r| {
+            let is_file = r.kind == RowKind::FileEdit;
+            let first_file = is_file && !previous_file;
+            previous_file = is_file;
+            let (path, added, removed) =
+                file_edit_fields(&r.text).unwrap_or((r.text.as_str(), "", ""));
+            let (path, added, removed) = (path.to_owned(), added.to_owned(), removed.to_owned());
+            ui::ThreadRowView {
+                path: path.into(),
+                added: added.into(),
+                removed: removed.into(),
+                first_file,
+                kind: if r.kind == RowKind::Tool && is_command_tool(&r.text) {
+                    "Command".into()
+                } else {
+                    format!("{:?}", r.kind).into()
+                },
+                seq: r.seq.map(|s| s.to_string()).unwrap_or_default().into(),
+                text: if r.kind == RowKind::LoadMore {
+                    crate::i18n::text(model.language, "hist.loadMore").into()
+                } else if r.kind == RowKind::ChatFailed {
+                    format!(
+                        "{}{}",
+                        crate::i18n::text(model.language, "chat.statusFailed"),
+                        if r.text.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {}", r.text)
+                        }
+                    )
                     .into()
-            } else {
-                r.text.into()
-            },
+                } else if r.kind == RowKind::ChatAborted {
+                    crate::i18n::text(model.language, "chat.statusAborted").into()
+                } else if r.kind == RowKind::ShellAborted {
+                    crate::i18n::text(model.language, "shell.aborted").into()
+                } else if matches!(r.kind, RowKind::ShellOk | RowKind::ShellErr) {
+                    crate::i18n::text(model.language, "shell.exit")
+                        .replace("{code}", &r.text)
+                        .into()
+                } else {
+                    r.text.into()
+                },
+            }
         })
         .collect();
     if old.row_count() == new.len()
         && new.iter().enumerate().all(|(i, r)| {
-            old.row_data(i)
-                .is_some_and(|v| v.kind == r.kind && v.text == r.text && v.seq == r.seq)
+            old.row_data(i).is_some_and(|v| {
+                v.kind == r.kind
+                    && v.text == r.text
+                    && v.seq == r.seq
+                    && v.first_file == r.first_file
+            })
         })
     {
         return;
     }
     if let Some(existing) = old.as_any().downcast_ref::<VecModel<ui::ThreadRowView>>() {
         let equal = |a: &ui::ThreadRowView, b: &ui::ThreadRowView| {
-            a.kind == b.kind && a.text == b.text && a.seq == b.seq
+            a.kind == b.kind && a.text == b.text && a.seq == b.seq && a.first_file == b.first_file
         };
         let mut prefix = 0;
         while prefix < old.row_count()
