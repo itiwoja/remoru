@@ -47,8 +47,8 @@ DB に置かないもの：
 | `exit_code`・`output_bytes`・`output_truncated` | shell のとき。`output_bytes` は古いチャンクを消した後も減らさない累計で、消したら `output_truncated` を true にする |
 | `created_at` | 作った時刻 |
 
-- スレッドの初期表示は `msg/{session_id}/` を後ろから 500 件読む。遡るときは読んだ中で最小の seq より前を読む
-- シェル出力の本体はメッセージに入れない。合計が 10MB（160 チャンク）を超えたら古いチャンクから消す
+- スレッドの初期表示は `msg/{session_id}/` を後ろから最大 500 件読む。応答のサイズ上限に達したらその手前で区切る。遡るときは返した中で最小の seq より前を読む
+- シェル出力の本体はメッセージに入れず、`shout/{session_id}/{seq}/` に保存する。クライアントは履歴の `seq` を指定して別に取得する。合計が 10MB（160 チャンク）を超えたら古いチャンクから消す
 - ホストの起動時に `status: running` のメッセージを探し、`interrupted` に直す（シェルも同じ）
 
 ### パート `part/{session_id}/{seq}/{part_no}`

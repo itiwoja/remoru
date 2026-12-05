@@ -6,7 +6,7 @@
 - Origin 検査：`Origin` ヘッダがあれば、Origin のホスト名とポートが `Host` ヘッダと一致するときだけ受け付ける。スキームは比べない（`tailscale serve` 経由だと Origin は `https://`、ホストへは http で届くため。`Host` は ts.net の名前のまま届くことを確認済み）。ないとき（exe）は受け付ける。拒否は HTTP 403
 - JSON（UTF-8）。1メッセージを1テキストフレームで送る。フィールド名は camelCase、`type` は `ドメイン.動詞`、日時は ISO 8601（UTC）
 - keepalive：ホストが 30 秒ごとに ping を送る。2回続けて pong がなければ切断とみなす
-- 上限：受信は1メッセージ 4MB・1フレーム 4MB（同じ。`file.save` はファイル全体を 1 フレームで送るため、フレーム側を小さくしてはいけない）。`conn.hello` を処理し終えていない接続は 16 本までで、超えたら HTTP 503。送信キューに 5 秒入らないとき、または `*.chunk` でキューが満杯のときはその接続を切る（続きは再同期で送る）
+- 上限：ホストの受信は1メッセージ・1フレームとも 13 MiB。`file.save` は最大 2 MiB の本文を 1 フレームで送る。本文が JSON のエスケープで最大6倍になっても、付帯情報ごと収まる大きさにする。`conn.hello` を処理し終えていない接続は 16 本までで、超えたら HTTP 503。送信キューに 5 秒入らないとき、または `*.chunk` でキューが満杯のときはその接続を切る（続きは再同期で送る）
 - 同時接続は1台（exe と Web を合わせて数える）。正しいトークンで新しい `conn.hello` が来たら、古い接続に `conn.deny`（`SUPERSEDED`）を送って切る
 
 ### エンベロープ
@@ -78,15 +78,17 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `ai.signin.token` | C→H | `harness`、`provider`（Pi のときだけ）、`token`（API キーかトークン、または進行中の認証コード入力待ちへ渡す `code#state`・コールバック URL）。Pi で当該プロバイダの認証コード入力待ち（`userCode` なしの `ai.signin.begin`）が進行中かつ `token` が `code#state` 形式または `code=` を含むコールバック URL の場合は、待機中の PTY プロセスへ渡して OAuth ログインを完了させる（待機中でなければ `INVALID_PARAM` を返し保存しない）。それ以外の API キー・トークンは進行中のサインインを停止したうえで各 CLI の保存先に登録する |
 | `ai.signin.status` ★ | H→C（C→H の再取得要求も可） | `statuses[]`（`harness`・`provider`（Pi のときだけ）・`signedIn`）。`ai.signin.token` の応答と、状態が変わったときの配信も同じ形。C→H で空の要求を送ると現在の状態を応答として返す（★ の配信は行わない）。`ai.signin.begin` の応答は別で `authUrl`・`userCode`・`expiresIn` |
 | `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`、`rewindFromSeq`（任意・null 可。指定するとその `seq` 以降の履歴を消して送り直す）。応答：`runId`、`harnessContextFresh`（このハーネスがこのスレッドで初めて使われるか、巻き戻しにより会話 ID を作り直したためそれまでの会話を知らないとき true） |
-| `chat.chunk` | H→C | `sessionId`、`runId`、`part`。`part` は `{ kind: "text", text }`（本文の追加分）/ `{ kind: "tool", toolId, name, summary, state }`（作業の行。同じ `toolId` は上書き）/ `{ kind: "file_edit", path, added, removed }`。形は [04 のパート](04_data.md) と同じ |
+| `chat.chunk` | H→C | `sessionId`、`runId`、`chunkIndex`、`part`。`part` は `{ kind: "text", text }`（本文の追加分）/ `{ kind: "tool", toolId, name, summary, state }`（作業の行。同じ `toolId` は上書き）/ `{ kind: "file_edit", path, added, removed }`。形は [04 のパート](04_data.md) と同じ |
 | `chat.done` ★ | H→C | `sessionId`、`runId`、`status`（`completed` / `aborted` / `failed`）、`error`、`usage`（`input`・`output` のトークン数。取れなければ null）、`truncated`（[再同期](#再接続と再同期)のために貯めた `chat.chunk` を上限で省いたとき true） |
 | `chat.abort` | C→H | `runId` |
 | `shell.exec` | C→H | `sessionId`、`command`。応答：`runId` |
-| `shell.chunk` | H→C | `sessionId`、`runId`、`data` |
+| `shell.chunk` | H→C | `sessionId`、`runId`、`chunkIndex`、`data` |
 | `shell.exit` ★ | H→C | `sessionId`、`runId`、`status`（`exited` / `aborted`）、`exitCode`、`truncated` |
 | `shell.abort` | C→H | `runId` |
+| `shell.output` | C→H | `sessionId`、履歴の `seq`、`offset`（最初は 0）。応答：`data`（出力のテキスト）、`nextOffset`（続きがなければ null） |
 
 - `chat.abort` / `shell.abort` は、終わっている・知らない `runId` でも成功を返す
+- `shell.output` は指定セッションの終了済みシェル履歴だけを対象にする。`offset` は保持された出力の先頭からのバイト位置で、1 回に最大 256 KiB の元データを読む。UTF-8 がページ境界にまたがる場合は次のページへ回し、不正なバイト列は置換文字にする。対象がなければ `NOT_FOUND`、実行中なら `INVALID_PARAM` を返す
 - `chat.chunk` の `text` は本文の追加分（ストアへは 500ms ごとにまとめて書く）。`tool` は同じ `toolId` を上書き、`file_edit` は追記。`chat.chunk` はジャーナルに残さない
 - `chat.done` は ★ なので `conn.resync` で元の `type`・`seq`・`data` のまま再送される。クライアントはそのページで開始した `runId` だけを通知対象にし、再送分は通知しない。表示は `hist.load` を正とする
 - `chat.done.truncated` が true なら、再同期用のチャンク貯めが欠けているので `hist.load` で取り直す。本体はストアに永続化済み
@@ -107,15 +109,16 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `hist.load` | C→H | `sessionId`。応答：直近 500 件の `messages[]`（各項目は [04 のメッセージ](04_data.md) と同じ形：`seq`・`role`・`kind`・`content`・`harness`・`model`・`effort`・`status`・`exitCode`・`outputBytes`・`outputTruncated`・`createdAt`。assistant の chat だけ `parts[]`（[04 のパート](04_data.md)）が付き、それ以外は null）、`oldestSeq`（メッセージが無ければ null）、`hasMore` |
 | `hist.more` | C→H | `sessionId`、`beforeSeq`、`limit`。応答は `hist.load` と同じ形。`beforeSeq` は `msg/{session_id}/{seq}` のセッション内連番 |
 
+- `hist.load` / `hist.more` は直近から最大 500 件を、応答の `data` を JSON 化したサイズが 8 MiB 以下になるように区切って返す。サイズで区切ったときも `oldestSeq` は返した中で最も古い `seq` を指し、続きがあれば `hasMore` は true になる。1 件だけでも上限に収まらない場合は、省略したことがわかる表示用プレビューを同じ `seq` で返す。ストアの元データは変更しない
 - `hist.more` は `SEQ_TOO_OLD` を返さない。メッセージは期限削除しないため、末端は空の `messages[]` と `hasMore: false` になる。`SEQ_TOO_OLD` は `conn.resync` のグローバル `lastSeq` が保持期間を外れたときのエラー
 - **M2 の未解決事項**: `HistMessage` に実行を識別する `runId`、`ShellExecResponse` に `seq` が無いため、同一セッションでまったく同じコマンドが複数並列に実行されたとき、Web はライブのシェルカードと履歴のメッセージを一意に対応付けられない。M2 ではコマンド文字列と終了コードで対応を推定して**重複表示を避ける**ことを優先する。別実行の完了履歴が遅れて届いた場合にライブカードを置き換えてしまう可能性が残る。厳密な対応が必要になった段階で protocol に識別子を追加する |
 
 ## 再接続と再同期
 
-- ★ のイベントは通し番号 `seq` を付けて redb のジャーナルに残す。残すのは 7 日分
+- ★ のイベントは通し番号 `seq` を付けて redb のジャーナルに残す。残すのは 7 日分。ホストの起動時・定期処理・再同期時に期限を過ぎた分を削除する
 - 再接続したら `conn.resync` で `lastSeq` を送る。ホストは抜けていたイベントを元の `seq` のまま送り、最後に完了の応答を返す
-- `chat.chunk` / `shell.chunk` はジャーナルに残さない。実行ごとにメモリに貯め（上限 10MB、全実行の合計で 64MB。合計を超えたら最も古い実行の先頭から捨て、その実行の `truncated` を true にする）、再同期の完了後に続きとしてまとめて送る
-- 貯めが 10MB を超えたら古い分から捨てて末尾 10MB を残し、`chat.done` / `shell.exit` の `truncated` を true にする。本体は store に永続化してあるので、クライアントは `hist.load` で取り直せる
+- `chat.chunk` / `shell.chunk` はジャーナルに残さない。実行ごとにメモリに貯め（上限 10MB、全実行の合計で 64MB。合計を超えたら最も古い実行の先頭から捨て、その実行の `truncated` を true にする）、再同期の完了後に貯めていた分をまとめて送る。`chunkIndex` は実行内で 0 から増える番号で、ライブ送信と再送で同じ値になる。クライアントは同じ `runId` の受信済み番号以下を捨てる。旧ホストから `chunkIndex` のないチャンクを受け取った場合は、従来どおり番号の検査をせずに処理する
+- 貯めが 10MB を超えたら古い分から捨てて末尾 10MB を残し、`chat.done` / `shell.exit` の `truncated` を true にする。完了後、チャットは `hist.load`、シェル出力は `shell.output` で取り直せる
 - `SEQ_TOO_OLD` なら、`repo.list`・`tree.list`・`hist.load`・開いているファイルの `file.read` で取り直す
 - `file.save` は `baseRev` で衝突を見るので、送り直しても二重に書かない。新規作成（`baseRev` 空）は上書きしないハードリンク（`linkat`）で外部作成との競合を原子的に検知する。既存ファイルの上書きは一時ファイルへの書き出し後に置換直前で `baseRev` を再照合して競合窓を最小化するが、POSIX `renameat` の仕様上、最終再照合から置換までの極小区間（マイクロ秒単位）で外部プロセスが同時更新した場合の衝突検知までは完全には保証できない
 
