@@ -5,6 +5,8 @@ pub mod app;
 pub mod composer;
 pub mod config;
 pub mod conn;
+pub mod editor;
+pub mod files;
 pub mod i18n;
 pub mod i18n_ident;
 pub mod layout;
