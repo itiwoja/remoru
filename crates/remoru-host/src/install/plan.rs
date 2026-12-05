@@ -70,7 +70,9 @@ pub fn resolve_paths(
         ));
     }
     let abs = |flag: &str, p: &Path| {
-        if p.is_absolute() {
+        if p.components().any(|c| c == std::path::Component::ParentDir) {
+            Err(format!("{flag} に .. は使えません: {}", p.display()))
+        } else if p.is_absolute() {
             Ok(p.to_path_buf())
         } else {
             Err(format!(
@@ -87,6 +89,14 @@ pub fn resolve_paths(
         Some(p) => abs("--repos-root", p)?,
         None => home.join("remoru").join("repos"),
     };
+    // 実行者側ステップが両方を作るので、同じ場所や入れ子だと 0700 と 0755 が上書きし合う
+    if data_dir.starts_with(&repos_root) || repos_root.starts_with(&data_dir) {
+        return Err(format!(
+            "--data-dir（{}）と --repos-root（{}）は、同じ場所や一方が他方の中にならないようにしてください",
+            data_dir.display(),
+            repos_root.display()
+        ));
+    }
     Ok(Paths {
         db: data_dir.join(DB_FILE_NAME),
         token: data_dir.join(TOKEN_FILE_NAME),
@@ -241,6 +251,23 @@ mod tests {
         assert!(resolve_paths(Path::new("/home/alice"), Some(Path::new("rel")), None).is_err());
         assert!(resolve_paths(Path::new("/home/alice"), None, Some(Path::new("rel"))).is_err());
         assert!(resolve_paths(Path::new("home"), None, None).is_err());
+    }
+
+    #[test]
+    fn overlapping_or_parent_dir_paths_are_rejected() {
+        let home = Path::new("/home/alice");
+        let r = |d: &str, r: &str| resolve_paths(home, Some(Path::new(d)), Some(Path::new(r)));
+        assert!(r("/srv/x", "/srv/x").is_err(), "同じ");
+        assert!(r("/srv/x", "/srv/x/repos").is_err(), "repos が data の中");
+        assert!(r("/srv/x/data", "/srv/x").is_err(), "data が repos の中");
+        assert!(r("/srv/x/", "/srv/x").is_err(), "末尾の / は無視");
+        assert!(r("/srv/x", "/srv/xy").is_ok(), "名前の前方一致は別");
+        assert!(r("/srv/../etc", "/srv/y").is_err(), ".. は拒否");
+        assert!(r("/srv/a", "/srv/b/../c").is_err());
+        // 既定同士は重ならない
+        assert!(resolve_paths(home, None, None).is_ok());
+        // 片方だけ指定して既定と重なる場合
+        assert!(resolve_paths(home, Some(Path::new("/home/alice/remoru/repos/d")), None).is_err());
     }
 
     #[test]

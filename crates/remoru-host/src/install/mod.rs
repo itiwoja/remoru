@@ -9,6 +9,7 @@ pub mod plan;
 pub mod run;
 pub mod system;
 pub mod unit;
+pub mod user_step;
 
 pub use run::{InstallOptions, run};
 pub use system::RealSystem;

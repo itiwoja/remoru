@@ -5,9 +5,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use async_trait::async_trait;
-
-use super::system::{CmdOutput, ConfigError, Owner, System};
+use super::plan::UserEntry;
+use super::system::{CmdOutput, System};
+use super::user_step::UserStepOutput;
 
 #[derive(Clone)]
 pub enum Rule {
@@ -19,10 +19,12 @@ pub enum Rule {
     Missing,
 }
 
-pub const ALICE: Owner = Owner {
-    uid: 1000,
-    gid: 1000,
-};
+/// 偽の「実行者側ステップ」の DB 設定の失敗。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfigError {
+    Locked,
+    Other(String),
+}
 
 pub const TS_RUNNING: &str =
     r#"{"BackendState":"Running","Self":{"DNSName":"box.tail1234.ts.net."}}"#;
@@ -35,11 +37,13 @@ pub struct State {
     pub existing: HashSet<PathBuf>,
     pub root: bool,
     pub exe: PathBuf,
-    pub dirs: Vec<(PathBuf, u32, Owner)>,
-    pub writes: Vec<(PathBuf, String, u32, Owner)>,
+    /// root が書いたファイル（unit だけのはず）
+    pub writes: Vec<(PathBuf, String, u32)>,
+    /// 実行者として呼ばれた隠しサブコマンドの (data_dir, repos_root)
+    pub user_steps: Vec<(PathBuf, PathBuf)>,
     pub commands: Vec<String>,
     pub rules: Vec<(String, Rule)>,
-    pub configs: Vec<(PathBuf, String, Owner)>,
+    pub configs: Vec<(PathBuf, String)>,
     pub config_error: Option<ConfigError>,
     pub tokens_generated: u32,
 }
@@ -126,7 +130,7 @@ impl FakeSystem {
 
     pub fn nothing_changed(&self) -> bool {
         self.with(|s| {
-            s.dirs.is_empty()
+            s.user_steps.is_empty()
                 && s.writes.is_empty()
                 && s.configs.is_empty()
                 && s.commands.iter().all(|c| {
@@ -138,7 +142,6 @@ impl FakeSystem {
     }
 }
 
-#[async_trait]
 impl System for FakeSystem {
     fn env_var(&self, name: &str) -> Option<String> {
         self.with(|s| s.env.get(name).cloned())
@@ -147,10 +150,6 @@ impl System for FakeSystem {
     fn read_file(&self, path: &Path) -> io::Result<String> {
         self.with(|s| s.files.get(path).cloned())
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
-    }
-
-    fn read_private_file(&self, path: &Path, _owner: Owner) -> io::Result<String> {
-        self.read_file(path)
     }
 
     fn path_exists(&self, path: &Path) -> bool {
@@ -165,18 +164,10 @@ impl System for FakeSystem {
         Ok(self.with(|s| s.exe.clone()))
     }
 
-    fn create_dir(&self, path: &Path, mode: u32, owner: Owner) -> io::Result<()> {
-        self.with(|s| {
-            s.dirs.push((path.to_path_buf(), mode, owner));
-            s.existing.insert(path.to_path_buf());
-        });
-        Ok(())
-    }
-
-    fn write_file(&self, path: &Path, contents: &str, mode: u32, owner: Owner) -> io::Result<()> {
+    fn write_file(&self, path: &Path, contents: &str, mode: u32) -> io::Result<()> {
         self.with(|s| {
             s.writes
-                .push((path.to_path_buf(), contents.to_string(), mode, owner));
+                .push((path.to_path_buf(), contents.to_string(), mode));
             s.files.insert(path.to_path_buf(), contents.to_string());
         });
         Ok(())
@@ -187,6 +178,74 @@ impl System for FakeSystem {
             .chain(args.iter().cloned())
             .collect::<Vec<_>>()
             .join(" ");
+        self.exec(line)
+    }
+
+    /// 実行者として呼ばれた記録は `as-user <名前> <引数>` の 1 行。規則が無ければ、
+    /// 隠しサブコマンドの結果（トークンの発行・使い回し、DB 設定）を真似る。
+    fn run_as_user(&self, user: &UserEntry, args: &[String]) -> io::Result<CmdOutput> {
+        let line = format!("as-user {} {}", user.name, args.join(" "));
+        let has_rule = self.with(|s| s.rules.iter().any(|(p, _)| line.starts_with(p.as_str())));
+        if has_rule {
+            return self.exec(line);
+        }
+        self.with(|s| s.commands.push(line));
+        let arg = |flag: &str| {
+            args.iter()
+                .position(|a| a == flag)
+                .and_then(|i| args.get(i + 1))
+                .map(PathBuf::from)
+                .unwrap_or_default()
+        };
+        let (data_dir, repos_root) = (arg("--data-dir"), arg("--repos-root"));
+        Ok(self.with(|s| {
+            s.user_steps.push((data_dir.clone(), repos_root.clone()));
+            let token_path = data_dir.join("token");
+            let token = match s.files.get(&token_path) {
+                Some(raw) if raw.trim().is_empty() => None,
+                Some(raw) => Some(raw.trim().to_string()),
+                None => {
+                    s.tokens_generated += 1;
+                    let fresh = format!("TOKEN{}", s.tokens_generated);
+                    s.files.insert(token_path, format!("{fresh}\n"));
+                    Some(fresh)
+                }
+            };
+            let config_saved = match &s.config_error {
+                Some(ConfigError::Other(m)) => {
+                    return CmdOutput {
+                        success: false,
+                        stdout: String::new(),
+                        stderr: m.clone(),
+                    };
+                }
+                Some(ConfigError::Locked) => false,
+                None => {
+                    s.configs.push((
+                        data_dir.join("remoru.redb"),
+                        repos_root.to_string_lossy().into_owned(),
+                    ));
+                    true
+                }
+            };
+            CmdOutput {
+                success: true,
+                stdout: format!(
+                    "{}\n",
+                    serde_json::to_string(&UserStepOutput {
+                        token,
+                        config_saved
+                    })
+                    .unwrap_or_default()
+                ),
+                stderr: String::new(),
+            }
+        }))
+    }
+}
+
+impl FakeSystem {
+    fn exec(&self, line: String) -> io::Result<CmdOutput> {
         let rule = self.with(|s| {
             s.commands.push(line.clone());
             s.rules
@@ -212,28 +271,5 @@ impl System for FakeSystem {
             }),
             Some(Rule::Missing) => Err(io::Error::from(io::ErrorKind::NotFound)),
         }
-    }
-
-    fn generate_token(&self) -> Result<String, String> {
-        Ok(self.with(|s| {
-            s.tokens_generated += 1;
-            format!("TOKEN{}", s.tokens_generated)
-        }))
-    }
-
-    async fn save_host_config(
-        &self,
-        db_path: &Path,
-        repos_root: &str,
-        owner: Owner,
-    ) -> Result<(), ConfigError> {
-        self.with(|s| {
-            if let Some(err) = &s.config_error {
-                return Err(err.clone());
-            }
-            s.configs
-                .push((db_path.to_path_buf(), repos_root.to_string(), owner));
-            Ok(())
-        })
     }
 }

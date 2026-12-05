@@ -11,8 +11,9 @@ use super::plan::{
     TailscaleState, login_path_from_output, parse_passwd_entry, resolve_paths, schtasks_args,
     schtasks_manual_command, tailscale_state, tool_notices,
 };
-use super::system::{CmdOutput, ConfigError, Owner, System};
+use super::system::{CmdOutput, System};
 use super::unit::{UNIT_NAME, UNIT_PATH, has_control_chars, unit_text};
+use super::user_step::UserStepOutput;
 
 #[derive(Debug, Clone, Default)]
 pub struct InstallOptions {
@@ -58,6 +59,42 @@ fn systemctl(sys: &dyn System, args: &[&str]) -> Result<(), InstallError> {
     }
 }
 
+/// 実行者として `remoru host install-user-step` を呼び、標準出力の JSON 1 行（トークンを含む）を読む。
+/// エラー文には標準出力を載せない（トークンを出さないため）。
+fn run_user_step(
+    sys: &dyn System,
+    user: &super::plan::UserEntry,
+    paths: &super::plan::Paths,
+) -> Result<UserStepOutput, InstallError> {
+    let args = [
+        "host".to_string(),
+        "install-user-step".to_string(),
+        "--data-dir".to_string(),
+        paths.data_dir.to_string_lossy().into_owned(),
+        "--repos-root".to_string(),
+        paths.repos_root.to_string_lossy().into_owned(),
+    ];
+    let output = sys.run_as_user(user, &args).map_err(|e| {
+        other(format!(
+            "{} として実行ファイルを再実行できません（runuser・setpriv・sudo のどれも使えない、または実行ファイルを実行できません）: {e}",
+            user.name
+        ))
+    })?;
+    if !output.success {
+        return Err(other(format!(
+            "{} の権限での準備（データディレクトリ・DB・トークン）に失敗しました: {}",
+            user.name,
+            output.stderr.trim()
+        )));
+    }
+    output
+        .stdout
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str::<UserStepOutput>(l).ok())
+        .ok_or_else(|| other("実行者側の準備の結果を読めませんでした"))
+}
+
 /// unit を systemd に読ませ、起動する。
 fn apply_unit(
     sys: &dyn System,
@@ -93,10 +130,6 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
             "ユーザー {user_name} が /etc/passwd に見つかりません"
         ))
     })?;
-    let owner = Owner {
-        uid: user.uid,
-        gid: user.gid,
-    };
     let paths = resolve_paths(
         &user.home,
         opts.data_dir.as_deref(),
@@ -168,33 +201,24 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
     };
     out.extend(tool_notices(&login_path, &|p| sys.path_exists(p)));
 
-    // 2. データディレクトリ・リポジトリ置き場・DB の設定
-    let io_err = |path: &Path, e: std::io::Error| other(format!("{}: {e}", path.display()));
-    sys.create_dir(&paths.data_dir, 0o700, owner)
-        .map_err(|e| io_err(&paths.data_dir, e))?;
-    sys.create_dir(&paths.repos_root, 0o755, owner)
-        .map_err(|e| io_err(&paths.repos_root, e))?;
-    let repos_root = paths.repos_root.to_string_lossy().into_owned();
-    match sys.save_host_config(&paths.db, &repos_root, owner).await {
-        Ok(()) => {}
-        // 稼働中の serve が DB を開いているだけなら、設定は前回のまま続けてよい（--repos-root は上で弾いた）
-        Err(ConfigError::Locked) if running => out.push(
-            "警告: サービスが DB を開いているため、DB の設定は更新していません（前回の設定のままです）。更新したいときは `sudo systemctl stop remoru` してからやり直してください".to_string(),
-        ),
-        Err(err) => return Err(other(format!("DB に設定を書けませんでした: {err}"))),
-    }
-
-    // 3. トークン。あれば使い回す（2 回目の実行で作り直さない）
-    let token = match sys.read_private_file(&paths.token, owner) {
-        Ok(raw) if raw.trim().is_empty() => TokenState::Revoked,
-        Ok(raw) => TokenState::Ready(raw.trim().to_string()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let fresh = sys.generate_token().map_err(other)?;
-            sys.write_file(&paths.token, &format!("{fresh}\n"), 0o600, owner)
-                .map_err(|e| io_err(&paths.token, e))?;
-            TokenState::Ready(fresh)
+    // 2〜3. データディレクトリ・リポジトリ置き場・DB の設定・トークンは、実行者の権限で行う。
+    // root は実行者のパスに触れず（chown もしない）、実行ファイルを実行者として再実行して結果だけ受け取る
+    let step = run_user_step(sys, &user, &paths)?;
+    if !step.config_saved {
+        if running {
+            // 稼働中の serve が DB を開いているだけなら、設定は前回のまま続けてよい（--repos-root は上で弾いた）
+            out.push(
+                "警告: サービスが DB を開いているため、DB の設定は更新していません（前回の設定のままです）。更新したいときは `sudo systemctl stop remoru` してからやり直してください".to_string(),
+            );
+        } else {
+            return Err(other(
+                "DB が別のプロセスに開かれているため設定を書けませんでした",
+            ));
         }
-        Err(e) => return Err(io_err(&paths.token, e)),
+    }
+    let token = match step.token {
+        Some(t) => TokenState::Ready(t),
+        None => TokenState::Revoked,
     };
 
     // 4. unit を書き、systemd に読ませる
@@ -210,17 +234,15 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
     let previous_unit = sys.read_file(Path::new(UNIT_PATH)).ok();
     let unit_changed = previous_unit.as_deref().is_some_and(|prev| prev != unit);
     if previous_unit.as_deref() != Some(unit.as_str()) {
-        sys.write_file(Path::new(UNIT_PATH), &unit, 0o644, Owner::ROOT)
-            .map_err(|e| io_err(Path::new(UNIT_PATH), e))?;
+        sys.write_file(Path::new(UNIT_PATH), &unit, 0o644)
+            .map_err(|e| other(format!("{UNIT_PATH}: {e}")))?;
     }
     let applied = apply_unit(sys, unit_changed, &mut out);
     if let Err(err) = applied {
         // 新しい unit が systemd に反映できなかったら旧 unit に戻す。戻さないと、同じ指定で再実行しても
         // 「unit は変わっていない」とみなされ、稼働中のサービスが再起動されないまま成功してしまう
         if let Some(prev) = previous_unit.as_deref().filter(|p| *p != unit)
-            && sys
-                .write_file(Path::new(UNIT_PATH), prev, 0o644, Owner::ROOT)
-                .is_ok()
+            && sys.write_file(Path::new(UNIT_PATH), prev, 0o644).is_ok()
         {
             let _ = systemctl(sys, &["daemon-reload"]);
         }
@@ -332,8 +354,7 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::super::fake::{ALICE, FakeSystem, Rule, TS_LOGGED_OUT};
-    use super::super::system::{ConfigError, Owner};
+    use super::super::fake::{ConfigError, FakeSystem, Rule, TS_LOGGED_OUT};
     use super::*;
 
     fn opts() -> InstallOptions {
@@ -506,38 +527,26 @@ mod tests {
         let out = ok(&fake, &opts()).await;
 
         fake.with(|s| {
-            assert!(s.dirs.contains(&(
-                PathBuf::from("/home/alice/.local/share/remoru"),
-                0o700,
-                ALICE
-            )));
-            assert!(
-                s.dirs
-                    .contains(&(PathBuf::from("/home/alice/remoru/repos"), 0o755, ALICE))
+            // 実行者側ステップ（データディレクトリ・リポジトリ置き場・DB・トークン）は実行者として 1 回呼ぶ
+            assert_eq!(
+                s.user_steps,
+                vec![(
+                    PathBuf::from("/home/alice/.local/share/remoru"),
+                    PathBuf::from("/home/alice/remoru/repos")
+                )]
             );
             assert_eq!(
                 s.configs,
                 vec![(
                     PathBuf::from("/home/alice/.local/share/remoru/remoru.redb"),
                     "/home/alice/remoru/repos".to_string(),
-                    ALICE
                 )]
             );
-            // トークンは実行者所有の 0600
-            let token = s
-                .writes
-                .iter()
-                .find(|w| w.0 == Path::new("/home/alice/.local/share/remoru/token"))
-                .expect("トークンを書く");
-            assert_eq!((token.2, token.3), (0o600, ALICE));
-            assert_eq!(token.1.trim(), "TOKEN1");
-            // unit は root 所有の 0644
-            let unit = s
-                .writes
-                .iter()
-                .find(|w| w.0 == Path::new("/etc/systemd/system/remoru.service"))
-                .expect("unit を書く");
-            assert_eq!((unit.2, unit.3), (0o644, Owner::ROOT));
+            // root が書くのは unit だけ（実行者のパスには書かず、chown する手段も持たない）
+            assert_eq!(s.writes.len(), 1);
+            let unit = &s.writes[0];
+            assert_eq!(unit.0, Path::new("/etc/systemd/system/remoru.service"));
+            assert_eq!(unit.2, 0o644);
             assert!(unit.1.contains("User=alice\n"));
             assert!(
                 unit.1
@@ -548,6 +557,16 @@ mod tests {
             assert!(!unit.1.contains("REMORU_PORT"));
             assert!(!unit.1.contains("REMORU_DATA_DIR"));
         });
+        let cmds = fake.commands();
+        assert!(
+            cmds.iter().any(|c| c
+                == "as-user alice host install-user-step --data-dir /home/alice/.local/share/remoru --repos-root /home/alice/remoru/repos"),
+            "{cmds:?}"
+        );
+        assert!(
+            position(&cmds, "as-user alice") < position(&cmds, "systemctl daemon-reload"),
+            "準備のあとに unit"
+        );
 
         let cmds = fake.commands();
         assert!(
@@ -608,17 +627,15 @@ mod tests {
         assert!(unit.contains("Environment=\"REMORU_PORT=5000\""));
         assert!(unit.contains("Environment=\"REMORU_DATA_DIR=/home/alice/rdata\""));
         fake.with(|s| {
-            assert!(
-                s.dirs
-                    .contains(&(PathBuf::from("/home/alice/rdata"), 0o700, ALICE))
-            );
-            assert!(
-                s.dirs
-                    .contains(&(PathBuf::from("/home/alice/code"), 0o755, ALICE))
+            assert_eq!(
+                s.user_steps,
+                vec![(
+                    PathBuf::from("/home/alice/rdata"),
+                    PathBuf::from("/home/alice/code")
+                )]
             );
             assert_eq!(s.configs[0].0, Path::new("/home/alice/rdata/remoru.redb"));
             assert_eq!(s.configs[0].1, "/home/alice/code");
-            assert!(s.files.contains_key(Path::new("/home/alice/rdata/token")));
         });
         assert!(fake.ran("tailscale serve --bg 5000"));
         assert!(
@@ -764,16 +781,12 @@ mod tests {
     async fn second_run_reuses_token_and_does_not_restart() {
         let fake = FakeSystem::linux();
         let first = ok(&fake, &opts()).await;
-        let token_writes =
-            fake.with(|s| s.writes.iter().filter(|w| w.0.ends_with("token")).count());
-        assert_eq!(token_writes, 1);
         fake.with(|s| s.commands.clear());
 
         let second = ok(&fake, &opts()).await;
         fake.with(|s| {
             assert_eq!(s.tokens_generated, 1, "トークンを作り直さない");
-            let token_writes = s.writes.iter().filter(|w| w.0.ends_with("token")).count();
-            assert_eq!(token_writes, 1, "トークンを書き直さない");
+            assert_eq!(s.user_steps.len(), 2, "実行者側ステップは毎回呼ぶ（冪等）");
         });
         assert!(first.contains("TOKEN1") && second.contains("TOKEN1"));
         assert!(
@@ -989,5 +1002,83 @@ mod tests {
         let e = err(&fake, &opts()).await;
         assert!(matches!(e, InstallError::Env(EnvProblem::Wsl2NoSystemd)));
         assert!(fake.nothing_changed());
+    }
+
+    // ---- 再レビュー：root は実行者のパスに触れない ----
+
+    #[tokio::test]
+    async fn root_never_writes_user_paths_even_with_hostile_layouts() {
+        // ~/remoru → /、DB の位置の root 所有ファイル、トークンのリンクなどがあっても、
+        // root は実行者のパスを開かず chown もしない。触るのは unit だけで、残りは実行者として呼ぶ
+        let fake = FakeSystem::linux();
+        let o = InstallOptions {
+            data_dir: Some("/home/alice/data".into()),
+            repos_root: Some("/home/alice/remoru/repos".into()),
+            ..opts()
+        };
+        ok(&fake, &o).await;
+        fake.with(|s| {
+            assert!(
+                s.writes
+                    .iter()
+                    .all(|w| w.0 == Path::new("/etc/systemd/system/remoru.service"))
+            );
+            assert_eq!(s.user_steps.len(), 1);
+        });
+        let cmds = fake.commands();
+        assert!(
+            cmds.iter()
+                .filter(|c| c.contains("chown") || c.contains("chmod"))
+                .count()
+                == 0
+        );
+        // 実行者側の呼び出しは実行者名つき（root のままではない）
+        assert!(cmds.iter().any(|c| c.starts_with("as-user alice ")));
+    }
+
+    #[tokio::test]
+    async fn user_step_failure_aborts_before_unit_and_hides_token() {
+        let fake = FakeSystem::linux();
+        fake.set_rule("as-user alice", Rule::Fail("権限がありません".into()));
+        let e = err(&fake, &opts()).await;
+        assert!(e.to_string().contains("権限がありません"));
+        assert!(fake.file("/etc/systemd/system/remoru.service").is_none());
+        assert!(!fake.ran("systemctl daemon-reload"));
+    }
+
+    #[tokio::test]
+    async fn user_step_cannot_start_aborts() {
+        let fake = FakeSystem::linux();
+        fake.set_rule("as-user alice", Rule::Missing);
+        let e = err(&fake, &opts()).await;
+        assert!(matches!(e, InstallError::Other(_)));
+        assert!(fake.file("/etc/systemd/system/remoru.service").is_none());
+    }
+
+    #[tokio::test]
+    async fn unreadable_user_step_output_aborts_without_echoing_it() {
+        let fake = FakeSystem::linux();
+        fake.set_rule("as-user alice", Rule::Ok("SECRETTOKEN garbage\n".into()));
+        let e = err(&fake, &opts()).await;
+        assert!(!e.to_string().contains("SECRETTOKEN"));
+    }
+
+    #[tokio::test]
+    async fn overlapping_data_dir_and_repos_root_are_rejected_before_any_change() {
+        for (d, r) in [
+            ("/home/alice/x", "/home/alice/x"),
+            ("/home/alice/x", "/home/alice/x/repos"),
+            ("/home/alice/x/data", "/home/alice/x"),
+        ] {
+            let fake = FakeSystem::linux();
+            let o = InstallOptions {
+                data_dir: Some(d.into()),
+                repos_root: Some(r.into()),
+                ..opts()
+            };
+            let e = err(&fake, &o).await;
+            assert!(matches!(e, InstallError::Other(_)), "{d} {r}");
+            assert!(fake.nothing_changed());
+        }
     }
 }

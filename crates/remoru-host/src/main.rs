@@ -63,6 +63,14 @@ enum HostCmd {
         #[arg(long)]
         no_wsl_task: bool,
     },
+    /// （内部用）実行者の権限でデータディレクトリ・DB・トークンを整える。`install` が呼ぶ
+    #[command(hide = true)]
+    InstallUserStep {
+        #[arg(long)]
+        data_dir: std::path::PathBuf,
+        #[arg(long)]
+        repos_root: std::path::PathBuf,
+    },
     /// ペアリングトークンの表示・再発行・失効・リンク出力
     Token {
         /// トークンを表示する（無ければ新規作成する）
@@ -129,6 +137,15 @@ async fn main() -> ExitCode {
         }
         Top::Host {
             command:
+                HostCmd::InstallUserStep {
+                    data_dir,
+                    repos_root,
+                },
+        } => {
+            return run_install_user_step(&data_dir, &repos_root).await;
+        }
+        Top::Host {
+            command:
                 HostCmd::Token {
                     show,
                     reissue,
@@ -140,6 +157,31 @@ async fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// `remoru host install-user-step`（隠し）：実行者の権限で準備し、結果を JSON 1 行で標準出力へ返す。
+/// root で呼ばれたら何もしない（root が実行者のパスを作る事故を防ぐ。docs/design/03_architecture.md「導入」）。
+async fn run_install_user_step(data_dir: &Path, repos_root: &Path) -> ExitCode {
+    if nix::unistd::geteuid().is_root() {
+        eprintln!("install-user-step は root では実行できません");
+        return ExitCode::FAILURE;
+    }
+    match install::user_step::run(data_dir, repos_root).await {
+        Ok(output) => match serde_json::to_string(&output) {
+            Ok(line) => {
+                println!("{line}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("結果を出力できません: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// `remoru host serve`：Web の配信と WebSocket の待ち受けを始める。
@@ -390,6 +432,31 @@ mod cli_tests {
         assert_eq!(data_dir.as_deref(), Some(std::path::Path::new("/d")));
         assert_eq!(repos_root.as_deref(), Some(std::path::Path::new("/r")));
         assert!(no_serve && no_wsl_task);
+    }
+
+    #[test]
+    fn install_user_step_is_hidden_but_parses() {
+        use clap::CommandFactory;
+        let cli = Cli::try_parse_from([
+            "remoru",
+            "host",
+            "install-user-step",
+            "--data-dir",
+            "/d",
+            "--repos-root",
+            "/r",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Top::Host {
+                command: HostCmd::InstallUserStep { .. }
+            }
+        ));
+        let mut cmd = Cli::command();
+        let host = cmd.find_subcommand_mut("host").unwrap();
+        let step = host.find_subcommand("install-user-step").unwrap();
+        assert!(step.is_hide_set(), "ヘルプに出さない");
     }
 
     #[test]
