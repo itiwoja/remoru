@@ -386,6 +386,17 @@ exitCode: number | null, truncated: boolean, };
 export type ShellExitStatus = "exited" | "aborted";
 
 /**
+ * `shell.output`: 完了済みシェルの保存出力をバイト offset から読む。
+ * 最初は 0、以降は応答の nextOffset を使用する。
+ */
+export type ShellOutput = { sessionId: string, seq: number, offset: number, };
+
+/**
+ * 出力は不正な UTF-8 を置換文字で表示する。nextOffset は元のバイト単位。
+ */
+export type ShellOutputResponse = { data: string, nextOffset: number | null, };
+
+/**
  * tool パートの状態。`state` が変わったら同じ `toolId` のパートを上書きする。
  */
 export type ToolState = "running" | "done" | "failed";

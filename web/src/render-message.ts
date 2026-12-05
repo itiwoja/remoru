@@ -167,7 +167,7 @@ export function buildMessageElement(m: HistMessage, options: RenderMessageOption
       }
       return custom;
     }
-    // cwd・exit code の色付きカードは shell-ui が担当するため、ここでは最小の中立表示のみ行う
+    // ライブ実行のカードがない場合も、保存済みの終了情報を表示する。
     const card = document.createElement("div");
     card.className = "msg-shell hist-shell-fallback";
     card.dataset.seq = String(m.seq);
@@ -182,6 +182,18 @@ export function buildMessageElement(m: HistMessage, options: RenderMessageOption
     cmd.textContent = m.content;
     head.appendChild(prompt);
     head.appendChild(cmd);
+    const status = document.createElement("span");
+    if (m.exitCode !== null) {
+      status.className = `shell-status ${m.exitCode === 0 ? "ok" : "err"}`;
+      status.textContent = options.msg("shell.exit").replace("{code}", String(m.exitCode));
+    } else if (m.status === "running") {
+      status.className = "shell-status running";
+      status.textContent = options.msg("shell.running");
+    } else if (m.status === "interrupted") {
+      status.className = "shell-status err";
+      status.textContent = options.msg("shell.aborted");
+    }
+    if (status.textContent) head.appendChild(status);
     card.appendChild(head);
     return card;
   }

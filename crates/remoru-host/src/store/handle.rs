@@ -458,6 +458,17 @@ impl StoreHandle {
             .await
     }
 
+    pub async fn read_shell_output_page(
+        &self,
+        session_id: String,
+        seq: u64,
+        offset: usize,
+        max_bytes: usize,
+    ) -> Result<(Vec<u8>, bool)> {
+        self.read(move |s| s.read_shell_output_page(&session_id, seq, offset, max_bytes))
+            .await
+    }
+
     // -------------------------------------------------------------------------
     // journal/{seq} + meta/journal_seq
     // -------------------------------------------------------------------------

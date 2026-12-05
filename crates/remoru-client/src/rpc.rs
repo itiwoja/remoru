@@ -65,6 +65,13 @@ pub enum ReqKind {
     ShellAbort {
         session_id: String,
     },
+    /// 保存済み出力は選択世代・履歴と要求 ID が一致する場合だけ反映する。
+    ShellOutput {
+        session_id: String,
+        seq: u64,
+        offset: u64,
+        generation: u64,
+    },
     /// `generation` は要求時の `Files` のセッション世代（古い応答を捨てる）
     FileList {
         session_id: String,

@@ -8,7 +8,9 @@ use remoru_protocol::hist::HistLoad;
 use std::collections::{HashMap, HashSet};
 
 use remoru_protocol::ErrorBody;
-use remoru_protocol::chat::{ChatChunk, ChatDone, ChatStatus, ShellChunk, ShellExit};
+use remoru_protocol::chat::{
+    ChatChunk, ChatDone, ChatStatus, ShellChunk, ShellExit, ShellOutput, ShellOutputResponse,
+};
 use remoru_protocol::conn::{ActiveRun, RunKind};
 use remoru_protocol::hist::{HistLoadResponse, HistMessage};
 
@@ -18,6 +20,19 @@ pub mod chat_run;
 pub mod rows;
 pub mod shell_run;
 
+/// 保存出力は一度に 1 カード・1 ページだけ保持する。続きを開くと前のページを置き換える。
+#[derive(Debug, Clone)]
+pub struct ShellHistoryOutput {
+    pub session_id: String,
+    pub seq: u64,
+    pub page_offset: u64,
+    pub next_offset: Option<u64>,
+    pub text: String,
+    pub started: bool,
+    pub pending_id: Option<String>,
+    pub error: bool,
+}
+
 /// スレッド全体の状態。
 #[derive(Debug, Clone, Default)]
 pub struct Thread {
@@ -25,6 +40,7 @@ pub struct Thread {
     pub history: Vec<HistMessage>,
     pub history_session: Option<String>,
     pub history_error_session: Option<String>,
+    pub shell_output: Option<ShellHistoryOutput>,
     pub has_more: bool,
     /// セッション → 走っている AI の `runId`
     pub chat_runs: HashMap<String, String>,
@@ -112,6 +128,8 @@ impl Thread {
         _cx: &mut Cx<'_>,
     ) {
         if fresh {
+            // 再読込や選択変更で同じ seq の内容が変わりうる。
+            self.shell_output = None;
             self.history_session = Some(session_id.to_string());
             match res {
                 Ok(loaded) => {
@@ -145,6 +163,114 @@ impl Thread {
             all.dedup_by_key(|m| m.seq);
             self.history = all;
             self.has_more = loaded.has_more;
+        }
+    }
+
+    /// 完了済みの履歴カードの次ページを明示的に要求する。
+    pub fn request_shell_output(
+        &mut self,
+        session: &str,
+        seq: u64,
+        generation: u64,
+        cx: &mut Cx<'_>,
+    ) {
+        use remoru_protocol::hist::{HistKind, HistStatus};
+        if self.history_session.as_deref() != Some(session)
+            || self.rewind_for(session).is_some_and(|from| seq >= from)
+            || !self.history.iter().any(|m| {
+                m.seq == seq && m.kind == HistKind::Shell && m.status != HistStatus::Running
+            })
+        {
+            return;
+        }
+        let same = self
+            .shell_output
+            .as_ref()
+            .is_some_and(|s| s.session_id == session && s.seq == seq);
+        if same
+            && self
+                .shell_output
+                .as_ref()
+                .is_some_and(|s| s.pending_id.is_some())
+        {
+            return;
+        }
+        if !same {
+            self.shell_output = Some(ShellHistoryOutput {
+                session_id: session.to_owned(),
+                seq,
+                page_offset: 0,
+                next_offset: Some(0),
+                text: String::new(),
+                started: false,
+                pending_id: None,
+                error: false,
+            });
+        }
+        let state = self.shell_output.as_mut().expect("output state exists");
+        // 最後まで読み終えたら最初から見直せる。
+        let offset = state.next_offset.unwrap_or(0);
+        let id = cx.send(
+            ReqKind::ShellOutput {
+                session_id: session.to_owned(),
+                seq,
+                offset,
+                generation,
+            },
+            "shell.output",
+            &ShellOutput {
+                session_id: session.to_owned(),
+                seq,
+                offset,
+            },
+        );
+        state.pending_id = Some(id);
+        state.error = false;
+    }
+
+    /// ref と選択世代、セッション、seq、offset がすべて一致した応答だけを適用する。
+    pub fn on_shell_output(
+        &mut self,
+        id: &str,
+        session: &str,
+        seq: u64,
+        offset: u64,
+        fresh: bool,
+        response: Result<ShellOutputResponse, ErrorBody>,
+    ) {
+        let matches = self.shell_output.as_ref().is_some_and(|state| {
+            state.session_id == session
+                && state.seq == seq
+                && state.pending_id.as_deref() == Some(id)
+                && state.next_offset.unwrap_or(0) == offset
+        });
+        if !matches {
+            return;
+        }
+        if !fresh
+            || self.history_session.as_deref() != Some(session)
+            || self.rewind_for(session).is_some_and(|from| seq >= from)
+        {
+            self.shell_output = None;
+            return;
+        }
+        let state = self.shell_output.as_mut().expect("matched output state");
+        state.pending_id = None;
+        match response {
+            // 無効バイトは各 3 バイトの置換文字に変わりうる。
+            Ok(page)
+                if page.data.len() <= 3 * 256 * 1024
+                    && page.next_offset.is_none_or(|next| {
+                        next > offset && next - offset <= 256 * 1024 && !page.data.is_empty()
+                    }) =>
+            {
+                state.page_offset = offset;
+                state.next_offset = page.next_offset;
+                state.text = page.data;
+                state.started = true;
+                state.error = false;
+            }
+            _ => state.error = true,
         }
     }
 
@@ -248,6 +374,7 @@ impl Thread {
     }
 
     pub fn begin_rewind(&mut self, seq: u64) {
+        self.shell_output = None;
         self.rewind_from = Some(seq);
     }
     pub fn edit(&mut self, session: &str, seq: u64) -> Option<String> {

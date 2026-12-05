@@ -680,7 +680,16 @@ fn finished_shell_replay_remains_unmatched_after_welcome() {
         let texts: Vec<_> = rows.iter().map(|r| r.text.as_str()).collect();
         assert_eq!(
             texts,
-            vec!["before", "pwd", "after", "実行結果", "first", "second", "0"]
+            vec![
+                "before",
+                "pwd",
+                "",
+                "after",
+                "実行結果",
+                "first",
+                "second",
+                "0"
+            ]
         );
     });
 }
@@ -718,6 +727,212 @@ fn rewind_success_prunes_shells_after_switching_session() {
         assert!(t.completed_shells["s"].is_empty());
         assert_eq!(t.history[0].content, "other");
     });
+}
+
+fn output_model() -> remoru_client::main_model::MainModel {
+    let mut model = remoru_client::main_model::MainModel::new(IdGen::default(), &Config::default());
+    model.sidebar.selected = Some(remoru_client::sidebar::Selection {
+        repo_id: "repo".into(),
+        session_id: "s".into(),
+    });
+    model.thread.history_session = Some("s".into());
+    model.thread.history = vec![
+        shell_message(1, "echo", "complete"),
+        shell_message(2, "other", "complete"),
+        message(3, "chat"),
+    ];
+    model
+}
+
+fn request_output(
+    model: &mut remoru_client::main_model::MainModel,
+    config: &mut Config,
+    seq: u64,
+    now: u64,
+) -> Vec<remoru_client::app::Effect> {
+    let generation = model.sidebar.load_gen();
+    let mut cx = Cx {
+        tracker: &mut model.tracker,
+        config,
+        now_ms: now,
+        effects: vec![],
+    };
+    model
+        .thread
+        .request_shell_output("s", seq, generation, &mut cx);
+    cx.effects
+}
+
+fn output_id(effects: &[remoru_client::app::Effect], expected_offset: u64) -> String {
+    match &effects[0] {
+        remoru_client::app::Effect::Send { id, kind, data } => {
+            assert_eq!(kind, "shell.output");
+            assert_eq!(data["sessionId"], "s");
+            assert_eq!(data["offset"], expected_offset);
+            id.clone()
+        }
+        _ => panic!("expected send"),
+    }
+}
+
+fn reply_output(
+    model: &mut remoru_client::main_model::MainModel,
+    config: &mut Config,
+    id: &str,
+    data: &str,
+    next: Option<u64>,
+) {
+    let env: remoru_protocol::Envelope = serde_json::from_value(serde_json::json!({
+        "v":1, "id":"host", "type":"shell.output", "ref":id, "seq":null,
+        "data":{"data":data,"nextOffset":next}, "error":null
+    }))
+    .unwrap();
+    model.on_message(&env, config, 1);
+}
+
+#[test]
+fn saved_shell_output_pages_match_request_and_replace_previous_page() {
+    let mut config = Config::default();
+    let mut model = output_model();
+    assert!(request_output(&mut model, &mut config, 3, 0).is_empty());
+    let first = output_id(&request_output(&mut model, &mut config, 1, 0), 0);
+    assert!(request_output(&mut model, &mut config, 1, 0).is_empty());
+    assert!(
+        flatten(&model.thread, "s")
+            .iter()
+            .any(|row| row.kind == RowKind::ShellOutputLoading)
+    );
+    reply_output(&mut model, &mut config, &first, "日本😀", Some(10));
+    assert_eq!(model.thread.shell_output.as_ref().unwrap().text, "日本😀");
+    assert!(
+        flatten(&model.thread, "s")
+            .iter()
+            .any(|row| row.kind == RowKind::ShellOutputMore)
+    );
+    let next = output_id(&request_output(&mut model, &mut config, 1, 2), 10);
+    reply_output(&mut model, &mut config, &next, "next page", None);
+    let state = model.thread.shell_output.as_ref().unwrap();
+    assert_eq!(state.text, "next page");
+    assert_eq!(state.page_offset, 10);
+    let rows = flatten(&model.thread, "s");
+    assert!(
+        rows.iter()
+            .any(|row| row.kind == RowKind::ShellOutputPageNotice)
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.kind == RowKind::ShellOutputFirst && row.seq == Some(1))
+    );
+    assert!(!rows.iter().any(|row| row.text == "日本😀"));
+    output_id(&request_output(&mut model, &mut config, 1, 3), 0);
+}
+
+#[test]
+fn shell_output_rejects_stale_selection_and_reloaded_or_rewound_history() {
+    let mut config = Config::default();
+    let mut model = output_model();
+    let old = output_id(&request_output(&mut model, &mut config, 1, 0), 0);
+    let new = output_id(&request_output(&mut model, &mut config, 2, 0), 0);
+    assert_eq!(
+        model.thread.shell_output.as_ref().unwrap().seq,
+        2,
+        "別カードを開くと前カードの出力は閉じる"
+    );
+    reply_output(&mut model, &mut config, &old, "old", None);
+    assert_eq!(model.thread.shell_output.as_ref().unwrap().seq, 2);
+    assert!(model.thread.shell_output.as_ref().unwrap().text.is_empty());
+    model.sidebar.bump_load_gen();
+    reply_output(&mut model, &mut config, &new, "stale generation", None);
+    assert!(model.thread.shell_output.is_none());
+
+    let old = output_id(&request_output(&mut model, &mut config, 1, 0), 0);
+    with_cx(|cx| {
+        model.thread.on_hist_load(
+            "s",
+            true,
+            Ok(loaded(vec![shell_message(1, "replacement", "complete")])),
+            cx,
+        )
+    });
+    reply_output(&mut model, &mut config, &old, "stale reload", None);
+    assert!(model.thread.shell_output.is_none());
+    let old = output_id(&request_output(&mut model, &mut config, 1, 0), 0);
+    model.thread.begin_rewind(1);
+    reply_output(&mut model, &mut config, &old, "stale rewind", None);
+    assert!(model.thread.shell_output.is_none());
+    assert!(request_output(&mut model, &mut config, 1, 0).is_empty());
+    model.thread.finish_rewind(true);
+    assert!(request_output(&mut model, &mut config, 1, 0).is_empty());
+
+    let mut model = output_model();
+    let old = output_id(&request_output(&mut model, &mut config, 1, 0), 0);
+    {
+        let mut cx = Cx {
+            tracker: &mut model.tracker,
+            config: &mut config,
+            now_ms: 1,
+            effects: vec![],
+        };
+        model
+            .sidebar
+            .select_and_clear("repo", "other-session", &mut model.thread, &mut cx);
+    }
+    reply_output(&mut model, &mut config, &old, "wrong session", None);
+    assert_eq!(
+        model.thread.history_session.as_deref(),
+        Some("other-session")
+    );
+    assert!(model.thread.shell_output.is_none());
+}
+
+#[test]
+fn shell_output_disconnect_timeout_and_bad_page_allow_retry() {
+    let mut config = Config::default();
+    let mut model = output_model();
+    let first = output_id(&request_output(&mut model, &mut config, 1, 0), 0);
+    model.on_connection_lost(remoru_client::rpc::LocalFailure::Closed, &mut config, 1);
+    let state = model.thread.shell_output.as_ref().unwrap();
+    assert!(state.error && state.pending_id.is_none());
+    reply_output(&mut model, &mut config, &first, "late", None);
+    let retry = output_id(&request_output(&mut model, &mut config, 1, 5), 0);
+    reply_output(&mut model, &mut config, &retry, "invalid", Some(0));
+    assert!(model.thread.shell_output.as_ref().unwrap().error);
+    output_id(&request_output(&mut model, &mut config, 1, 10), 0);
+    model.tick(&mut config, 30_011);
+    let state = model.thread.shell_output.as_ref().unwrap();
+    assert!(state.error && state.pending_id.is_none());
+    let rows = flatten(&model.thread, "s");
+    assert!(rows.iter().any(|row| row.kind == RowKind::ShellOutputError));
+    assert!(rows.iter().any(|row| row.kind == RowKind::ShellOutputLoad));
+}
+
+#[test]
+fn shell_output_projection_bounds_rows_and_preserves_text() {
+    let mut config = Config::default();
+    let mut model = output_model();
+    let id = output_id(&request_output(&mut model, &mut config, 1, 0), 0);
+    let data = format!(
+        "{}{}{}",
+        "\n".repeat(128 * 1024),
+        "😀".repeat(32_000),
+        "\nend"
+    );
+    reply_output(&mut model, &mut config, &id, &data, None);
+    let rows = flatten(&model.thread, "s");
+    let output: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == RowKind::ShellLine)
+        .collect();
+    assert!(output.len() < 1100);
+    assert!(
+        output
+            .iter()
+            .all(|r| r.text.len() <= 4096 && r.text.matches('\n').count() <= 256)
+    );
+    assert_eq!(
+        output.iter().map(|r| r.text.as_str()).collect::<String>(),
+        data
+    );
 }
 
 #[test]

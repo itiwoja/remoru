@@ -1172,6 +1172,40 @@ impl Store {
         Ok(buf)
     }
 
+    /// 保存済みのシェル出力から指定したバイト範囲だけを読み、続きの有無を返す。
+    /// `offset` の起点は、上限によって古いチャンクを削除した後の先頭。
+    fn read_shell_output_page(
+        &self,
+        session_id: &str,
+        seq: u64,
+        mut offset: usize,
+        max_bytes: usize,
+    ) -> Result<(Vec<u8>, bool)> {
+        let prefix = keys::shout_msg_prefix(session_id, seq)?;
+        // shout の prefix は常に ASCII の '/' で終わる。
+        let end = keys::prefix_end(&prefix).expect("shout prefix ending in '/' has an end");
+        let read_txn = self.db.begin_read()?;
+        let table = read_txn.open_table(KV_TABLE)?;
+        let mut page = Vec::new();
+        for row in table.range(prefix.as_slice()..end.as_slice())? {
+            let (_, raw) = row?;
+            let chunk = raw.value();
+            if offset >= chunk.len() {
+                offset -= chunk.len();
+                continue;
+            }
+            let remaining = max_bytes - page.len();
+            let available = &chunk[offset..];
+            let take = remaining.min(available.len());
+            page.extend_from_slice(&available[..take]);
+            if take < available.len() {
+                return Ok((page, true));
+            }
+            offset = 0;
+        }
+        Ok((page, false))
+    }
+
     // -------------------------------------------------------------------------
     // journal/{seq} + meta/journal_seq
     // -------------------------------------------------------------------------

@@ -13,6 +13,7 @@ export global ThreadState {
     in-out property <length> scroll-height;
     in-out property <length> visible-height;
     callback load-more();
+    callback load-shell-output(string);
     callback open-file(string);
     callback edit(string);
     callback resend(string);
@@ -31,7 +32,8 @@ export component ThreadView inherits Rectangle {
         width: parent.width; height: parent.height;
         for row[index] in ThreadState.rows : Rectangle {
             property <bool> last-file: row.kind == "FileEdit" && (index + 1 == ThreadState.rows.length || ThreadState.rows[index + 1].kind != "FileEdit");
-            height: row.kind == "User" ? user-bubble.height + 58px : (row.kind == "Command" || row.kind == "ShellHead") ? content.preferred-height + 64px : row.kind == "FileEdit" ? (row.first-file ? 69px : 30px) + (self.last-file ? 9px : 0px) : content.preferred-height + 24px;
+            property <bool> shell-output-action: row.kind == "ShellOutputLoad" || row.kind == "ShellOutputMore" || row.kind == "ShellOutputFirst";
+            height: row.kind == "User" ? user-bubble.height + 58px : (row.kind == "Command" || row.kind == "ShellHead") ? content.preferred-height + 64px : row.kind == "FileEdit" ? (row.first-file ? 69px : 30px) + (self.last-file ? 9px : 0px) : self.shell-output-action ? 44px : content.preferred-height + 24px;
             background: transparent;
             user-bubble := Rectangle {
                 visible: row.kind == "User";
@@ -69,7 +71,12 @@ export component ThreadView inherits Rectangle {
                 x: 24px; y: 8px; width: parent.width - 48px;
                 text: row.kind == "Thinking" ? Tr.s.chat-thinking : row.kind == "Notice" ? Tr.s.chat-truncated : row.text;
                 font-family: row.kind == "ShellLine" ? Theme.mono : Theme.sans;
-                color: row.kind == "User" || row.kind == "Command" || row.kind == "ShellHead" || row.kind == "FileEdit" ? transparent : row.kind == "ShellOk" ? Theme.ok : row.kind == "ShellErr" ? Theme.del : Theme.text;
+                color: row.kind == "User" || row.kind == "Command" || row.kind == "ShellHead" || row.kind == "FileEdit" || parent.shell-output-action ? transparent : row.kind == "ShellOk" ? Theme.ok : row.kind == "ShellErr" ? Theme.del : Theme.text;
+            }
+            if self.shell-output-action : AppButton {
+                x: 24px; y: 4px; width: min(parent.width - 48px, 240px);
+                label: row.text;
+                clicked => { ThreadState.load-shell-output(row.seq); }
             }
             if row.kind == "LoadMore" : TouchArea { clicked => { ThreadState.load-more(); } }
         }

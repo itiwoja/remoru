@@ -725,6 +725,27 @@ fn shell_output_packing_and_160_chunk_eviction() {
     assert_eq!(chunks.last().unwrap().chunk_no, 164);
     assert_eq!(chunks.last().unwrap().data[0], 164);
 
+    // オフセットは削除後の先頭から数え、チャンクをまたいでも欠けない。
+    assert_eq!(
+        store
+            .read_shell_output_page("s1", m2.seq, SHELL_CHUNK_SIZE - 1, 3)
+            .unwrap(),
+        (vec![5, 6, 6], true),
+    );
+    let retained = SHELL_MAX_CHUNKS * SHELL_CHUNK_SIZE;
+    assert_eq!(
+        store
+            .read_shell_output_page("s1", m2.seq, retained - 2, 2)
+            .unwrap(),
+        (vec![164, 164], false),
+    );
+    assert_eq!(
+        store
+            .read_shell_output_page("s1", m2.seq, retained, 2)
+            .unwrap(),
+        (vec![], false),
+    );
+
     let msg_at_165 = store.get_message("s1", m2.seq).unwrap().unwrap();
     assert_eq!(
         msg_at_165.output_bytes,
