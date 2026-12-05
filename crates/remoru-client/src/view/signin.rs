@@ -20,6 +20,13 @@ pub fn sync(window: &ui::AppWindow, model: &AppModel) {
         })
         .collect();
     state.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+    let token = crate::signin::token_for_target(
+        state.get_token_generation(),
+        signin.selection_generation,
+        state.get_token().as_str(),
+    );
+    state.set_token(token.into());
+    state.set_token_generation(signin.selection_generation);
     state.set_target(
         signin
             .target

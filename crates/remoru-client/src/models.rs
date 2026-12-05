@@ -20,6 +20,25 @@ pub struct Models {
 }
 
 impl Models {
+    pub fn open_signin(
+        pref: &ChatPref,
+        signin: &mut crate::signin::Signin,
+        connected: bool,
+        cx: &mut Cx<'_>,
+    ) {
+        let provider = if pref.harness == HarnessKind::Pi {
+            pref.model
+                .split_once('/')
+                .map(|(provider, _)| provider.to_owned())
+        } else {
+            None
+        };
+        signin.select(pref.harness, provider);
+        if connected {
+            signin.request_status(cx);
+        }
+    }
+
     pub fn select(session: &str, pref: ChatPref, cx: &mut Cx<'_>) {
         if cx.config.set_chat_pref(session, pref) {
             cx.save_config();

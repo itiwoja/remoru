@@ -292,6 +292,7 @@ impl Modals {
         repo_id: &str,
         res: Result<WorktreeInfo, ErrorBody>,
         sidebar: &mut Sidebar,
+        thread: &mut Thread,
         cx: &mut Cx<'_>,
     ) {
         if self.open
@@ -306,7 +307,7 @@ impl Modals {
                 self.close();
                 sidebar.request_tree_list(repo_id, cx);
                 if let Some(session) = tree.session_id {
-                    sidebar.select_worktree(repo_id, &session, cx);
+                    sidebar.select_and_clear(repo_id, &session, thread, cx);
                 }
             }
             Err(error) => {

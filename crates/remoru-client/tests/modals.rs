@@ -162,6 +162,7 @@ fn tree_create_session_exists_offers_open_existing() {
             })),
         }),
         &mut Sidebar::default(),
+        &mut remoru_client::thread::Thread::default(),
         &mut cx,
     );
     assert_eq!(modal.existing_session.as_deref(), Some("s"));
@@ -244,4 +245,47 @@ fn delete_confirm_texts_and_requests_for_repo_and_tree() {
     assert!(
         matches!(&cx.effects[1], Effect::Send { kind, data, .. } if kind == "tree.delete" && data["sessionId"] == "s")
     );
+}
+
+#[test]
+fn tree_create_clears_previous_history_before_loading_new_session() {
+    use remoru_client::{
+        config::Config, conn::IdGen, main_model::Cx, rpc::RequestTracker, sidebar::Sidebar,
+        thread::Thread,
+    };
+    use remoru_protocol::repo::WorktreeInfo;
+    let mut tracker = RequestTracker::new(IdGen::default());
+    let mut config = Config::default();
+    let mut cx = Cx {
+        tracker: &mut tracker,
+        config: &mut config,
+        now_ms: 0,
+        effects: vec![],
+    };
+    let mut modal = Modals::default();
+    modal.show(
+        ModalKind::TreeCreate {
+            repo_id: "r".into(),
+        },
+        "create",
+    );
+    let mut sidebar = Sidebar::default();
+    let mut thread = Thread {
+        has_more: true,
+        ..Thread::default()
+    };
+    thread.history.push(serde_json::from_value(serde_json::json!({"seq":1,"role":"user","kind":"chat","content":"old","status":"complete","createdAt":""})).unwrap());
+    modal.on_tree_create(
+        "r",
+        Ok(WorktreeInfo {
+            branch: "new".into(),
+            is_main: false,
+            session_id: Some("new".into()),
+        }),
+        &mut sidebar,
+        &mut thread,
+        &mut cx,
+    );
+    assert!(thread.history.is_empty());
+    assert!(!thread.has_more);
 }

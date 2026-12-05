@@ -74,9 +74,8 @@ pub fn bind(window: &ui::AppWindow, ctx: &Ctx) {
                     }
                 }
                 Some(s) if !s.is_empty() => {
-                    main.thread.history.clear();
-                    main.thread.has_more = false;
-                    main.sidebar.select_worktree(&repo, &s, &mut cx);
+                    main.sidebar
+                        .select_and_clear(&repo, &s, &mut main.thread, &mut cx);
                 }
                 _ => {}
             }

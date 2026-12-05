@@ -55,11 +55,9 @@ pub fn bind(window: &ui::AppWindow, ctx: &Ctx) {
         })
     });
     let c = ctx.clone();
-    state.on_submit(move |token| {
+    state.on_submit(move |token, generation| {
         change(&c, |s, cx| {
-            if let Some((h, p)) = s.target.clone() {
-                s.submit_token(h, p, token.as_str(), cx);
-            }
+            s.submit_token_for_generation(generation, token.as_str(), cx);
         })
     });
     let model = Arc::clone(&ctx.model);

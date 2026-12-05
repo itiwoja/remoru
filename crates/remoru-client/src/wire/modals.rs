@@ -63,15 +63,14 @@ pub fn bind(window: &ui::AppWindow, ctx: &Ctx) {
             let repo = repo_id.clone();
             let session = session.clone();
             main.modals.close();
-            main.thread.history.clear();
-            main.thread.has_more = false;
             let mut cx = Cx {
                 tracker: &mut main.tracker,
                 config,
                 now_ms: super::sidebar::now_ms(),
                 effects: vec![],
             };
-            main.sidebar.select_worktree(&repo, &session, &mut cx);
+            main.sidebar
+                .select_and_clear(&repo, &session, &mut main.thread, &mut cx);
             super::sidebar::send(&c, cx.effects);
         }
     });

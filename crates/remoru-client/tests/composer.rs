@@ -1,4 +1,4 @@
-use remoru_client::composer::{Composer, is_shell_mode, should_send_key};
+use remoru_client::composer::{Composer, KeyInput, is_shell_mode, should_send_key};
 use remoru_client::config::SendKey;
 
 #[test]
@@ -139,4 +139,140 @@ fn one_ai_run_per_thread() {
         assert_eq!(c.draft("s"), "two");
     });
     assert_eq!(effects.len(), 1);
+}
+
+#[test]
+fn welcome_reconciles_stopping_with_active_runs() {
+    use remoru_client::{composer::ButtonState, main_model::MainModel};
+    use remoru_protocol::conn::{ActiveRun, ConnWelcome, RunKind};
+    let mut config = Config::default();
+    let mut main = MainModel::new(IdGen::new(), &config);
+    main.thread
+        .chat_runs
+        .insert("finished".into(), "old".into());
+    main.thread.chat_runs.insert("active".into(), "live".into());
+    main.thread
+        .chat_runs
+        .insert("replaced".into(), "old-run".into());
+    {
+        let mut cx = Cx {
+            tracker: &mut main.tracker,
+            config: &mut config,
+            now_ms: 0,
+            effects: vec![],
+        };
+        main.composer.abort("finished", true, &main.thread, &mut cx);
+        main.composer.abort("active", true, &main.thread, &mut cx);
+        main.composer.abort("replaced", true, &main.thread, &mut cx);
+    }
+    let welcome = ConnWelcome {
+        host_version: "1".into(),
+        current_seq: 0,
+        capabilities: vec![],
+        active_runs: vec![
+            ActiveRun {
+                run_id: "live".into(),
+                session_id: "active".into(),
+                kind: RunKind::Chat,
+            },
+            ActiveRun {
+                run_id: "new-run".into(),
+                session_id: "replaced".into(),
+                kind: RunKind::Chat,
+            },
+        ],
+    };
+    main.on_welcome(&welcome, &mut config, 0);
+    assert_eq!(
+        main.composer.button_state("finished", &main.thread),
+        ButtonState::Send
+    );
+    assert_eq!(
+        main.composer.button_state("active", &main.thread),
+        ButtonState::Stopping
+    );
+    assert_eq!(
+        main.composer.button_state("replaced", &main.thread),
+        ButtonState::Stop
+    );
+}
+
+#[test]
+fn key_callback_obeys_setting_and_preedit() {
+    with_cx(|c, t, cx| {
+        cx.config.ui.send_key = SendKey::CtrlEnter;
+        c.set_draft("s", "hello");
+        assert!(!c.on_key(
+            "s",
+            true,
+            t,
+            cx,
+            KeyInput {
+                ctrl: false,
+                shift: false,
+                alt: false,
+                preedit: ""
+            }
+        ));
+        assert!(!c.on_key(
+            "s",
+            true,
+            t,
+            cx,
+            KeyInput {
+                ctrl: true,
+                shift: false,
+                alt: false,
+                preedit: "変換中"
+            }
+        ));
+        assert!(cx.effects.is_empty());
+        assert!(c.on_key(
+            "s",
+            true,
+            t,
+            cx,
+            KeyInput {
+                ctrl: true,
+                shift: false,
+                alt: false,
+                preedit: ""
+            }
+        ));
+        assert_eq!(cx.effects.len(), 1);
+    });
+    for (setting, ctrl, shift) in [
+        (SendKey::Enter, false, false),
+        (SendKey::ShiftEnter, false, true),
+    ] {
+        with_cx(|c, t, cx| {
+            cx.config.ui.send_key = setting;
+            c.set_draft("s", "hello");
+            assert!(!c.on_key(
+                "s",
+                true,
+                t,
+                cx,
+                KeyInput {
+                    ctrl,
+                    shift,
+                    alt: true,
+                    preedit: ""
+                }
+            ));
+            assert!(c.on_key(
+                "s",
+                true,
+                t,
+                cx,
+                KeyInput {
+                    ctrl,
+                    shift,
+                    alt: false,
+                    preedit: ""
+                }
+            ));
+            assert_eq!(cx.effects.len(), 1);
+        });
+    }
 }
