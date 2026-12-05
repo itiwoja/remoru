@@ -465,7 +465,7 @@ describe("履歴表示（SCR-004: hist.load / hist.more）", () => {
     view.dispose();
   });
 
-  it("shell メッセージは #10 の描画フックを優先し、既定では cwd・exit code 色付けを重複実装しない", () => {
+  it("shell の描画フックを優先し、なければ履歴の終了コードを表示する", () => {
     const transport = new FakeTransport();
     const view = mountHistoryView({ container, transport, lang: "ja" });
 
@@ -493,8 +493,8 @@ describe("履歴表示（SCR-004: hist.load / hist.more）", () => {
       ),
     );
 
-    // 既定フォールバックでは .shell-status.ok / .shell-status.err / .cwd を自前描画しない
-    expect(container.querySelector(".shell-status.ok")).toBeNull();
+    // ライブカードがなくても、履歴から成功を確認できる。
+    expect(container.querySelector(".shell-status.ok")?.textContent).toBe(t("ja", "shell.exit").replace("{code}", "0"));
     expect(container.querySelector(".shell-status.err")).toBeNull();
     expect(container.querySelector(".cwd")).toBeNull();
     expect(container.textContent).toContain("ls -la");
@@ -529,8 +529,72 @@ describe("履歴表示（SCR-004: hist.load / hist.more）", () => {
         { ref: req2.id },
       ),
     );
-    expect(container.querySelector(".custom-shell-card")?.textContent).toBe("custom:pwd");
+    expect(container.querySelector(".custom-shell-card")?.textContent).toContain("custom:pwd");
+    expect(container.querySelector('.custom-shell-card [data-role="shell-output"]')).not.toBeNull();
     view2.dispose();
+  });
+
+  it("保存済み出力をページごとに表示し、切替前の応答を無視する", () => {
+    const transport = new FakeTransport();
+    const view = mountHistoryView({ container, transport, lang: "en" });
+    const load = (session: string) => {
+      view.load(session);
+      const req = transport.lastSent("hist.load")!;
+      transport.emit(makeEnvelope("hist.load", {
+        messages: [makeMessage({ seq: 1, kind: "shell", content: "printf", outputTruncated: true })],
+        oldestSeq: 1, hasMore: false,
+      }, { ref: req.id }));
+    };
+    const click = () => container.querySelector<HTMLButtonElement>('[data-role="shell-output"]')!.click();
+    load("first");
+    click();
+    const first = transport.lastSent("shell.output")!;
+    expect(first.data).toEqual({ sessionId: "first", seq: 1, offset: 0 });
+    transport.emit(makeEnvelope("shell.output", { data: "<script>日本", nextOffset: 13 }, { ref: first.id }));
+    expect(container.querySelector(".shell-out")?.textContent).toBe("<script>日本");
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.textContent).toContain(t("en", "shell.truncated"));
+    click();
+    const second = transport.lastSent("shell.output")!;
+    expect(second.data).toEqual({ sessionId: "first", seq: 1, offset: 13 });
+    transport.emit(makeEnvelope("shell.output", { data: "語", nextOffset: null }, { ref: second.id }));
+    expect(container.querySelector(".shell-out")?.textContent).toBe("<script>日本語");
+    expect(container.querySelector('[data-role="shell-output"]')).toBeNull();
+
+    load("first");
+    click();
+    const stale = transport.lastSent("shell.output")!;
+    load("second");
+    transport.emit(makeEnvelope("shell.output", { data: "secret", nextOffset: null }, { ref: stale.id }));
+    expect(container.textContent).not.toContain("secret");
+    click();
+    const current = transport.lastSent("shell.output")!;
+    transport.emit(makeEnvelope("shell.output", { data: "new", nextOffset: null }, { ref: current.id }));
+    expect(container.querySelector(".shell-out")?.textContent).toBe("new");
+    view.dispose();
+  });
+
+  it("保存出力を取得中に切断すると読み込み中を解除する", () => {
+    const transport = new FakeTransport();
+    const store = createConnStore({ lang: "en" });
+    store.update({ phase: "connected" });
+    const view = mountHistoryView({ container, transport, store });
+    view.load("session");
+    transport.emit(makeEnvelope("hist.load", {
+      messages: [makeMessage({ seq: 1, kind: "shell", outputBytes: 5 })],
+      oldestSeq: 1, hasMore: false,
+    }, { ref: transport.lastSent("hist.load")!.id }));
+    const button = () => container.querySelector<HTMLButtonElement>('[data-role="shell-output"]')!;
+    button().click();
+    const request = transport.lastSent("shell.output")!;
+    expect(button().disabled).toBe(true);
+
+    store.update({ phase: "disconnected" });
+    expect(button().disabled).toBe(false);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(t("en", "shell.outputError"));
+    transport.emit(makeEnvelope("shell.output", { data: "stale", nextOffset: null }, { ref: request.id }));
+    expect(container.querySelector(".shell-out")).toBeNull();
+    view.dispose();
   });
 
   it("セッション切替後に遅れて届いた古い hist.load 応答を破棄し、素のトランスポートでも conn.welcome / SEQ_TOO_OLD で再取得する", () => {

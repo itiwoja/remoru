@@ -11,6 +11,7 @@ mod store;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
 use gateway::config::{DB_FILE_NAME, GatewayConfig, data_dir_from_env, port_from_env};
@@ -131,6 +132,10 @@ async fn run_serve() -> std::result::Result<(), Box<dyn std::error::Error>> {
             tracing::error!(error = %err, "中断された clone の起動時復旧に失敗しました");
         }
     }
+    tokio::spawn(prune_journal_periodically(
+        store.clone(),
+        JOURNAL_PRUNE_INTERVAL,
+    ));
     let (state, dispatcher, inbound_rx) = build_serve_runtime(
         store,
         Arc::new(TokenFileSource::new(data_dir.clone())),
@@ -157,6 +162,24 @@ async fn run_serve() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let web: SharedWebSource = Arc::new(WebAssets);
     serve(listeners, state, web).await?;
     Ok(())
+}
+
+/// 7 日保持のジャーナルを起動直後と以降 1 時間ごとに掃除する。
+const JOURNAL_PRUNE_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+async fn prune_journal_periodically(store: StoreHandle, period: Duration) {
+    let mut interval = tokio::time::interval(period);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        interval.tick().await;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64)
+            .unwrap_or(0);
+        if let Err(err) = store.prune_journal(now).await {
+            tracing::error!(error = %err, "ジャーナルの定期掃除に失敗しました");
+        }
+    }
 }
 
 /// `remoru host token`：どれも指定が無ければ `--show` とみなす。
@@ -373,6 +396,54 @@ mod tests {
         let status: HostStatus = serde_json::from_value(status_env.data).unwrap();
 
         (ws, welcome, status)
+    }
+
+    #[tokio::test]
+    async fn journal_cleanup_runs_on_start_and_periodically() {
+        use crate::store::model::JournalResync;
+        let dir = TempDir::new().unwrap();
+        let store = StoreHandle::open(&dir.path().join("cleanup.redb"))
+            .await
+            .unwrap();
+        store
+            .append_journal("test".into(), serde_json::Value::Null, 0)
+            .await
+            .unwrap();
+        let task = tokio::spawn(super::prune_journal_periodically(
+            store.clone(),
+            Duration::from_millis(50),
+        ));
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if matches!(
+                    store.resync_journal(0).await.unwrap(),
+                    JournalResync::SeqTooOld { .. }
+                ) {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("起動時の掃除が実行されませんでした");
+        store
+            .append_journal("test".into(), serde_json::Value::Null, 0)
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if matches!(
+                    store.resync_journal(1).await.unwrap(),
+                    JournalResync::SeqTooOld { .. }
+                ) {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("定期掃除が実行されませんでした");
+        task.abort();
     }
 
     #[tokio::test]

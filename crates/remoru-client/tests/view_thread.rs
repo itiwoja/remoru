@@ -84,4 +84,55 @@ fn pending_history_load_displays_loading() {
         .row_data(0)
         .unwrap();
     assert_eq!(row.text.as_str(), "Could not load history");
+
+    model.main.thread.history_error_session = None;
+    model.main.thread.history_session = Some("s".into());
+    model.main.thread.history = vec![serde_json::from_value(serde_json::json!({
+        "seq":1,"role":"user","kind":"shell","content":"echo", "status":"complete", "createdAt":""
+    })).unwrap()];
+    thread::sync(&window, &model);
+    let rows = window.global::<ThreadState>().get_rows();
+    assert!((0..rows.row_count()).any(|i| {
+        rows.row_data(i).is_some_and(|r| {
+            r.kind == "ShellOutputLoad" && r.text == "Show saved output" && r.seq == "1"
+        })
+    }));
+    model.main.thread.shell_output = Some(remoru_client::thread::ShellHistoryOutput {
+        session_id: "s".into(),
+        seq: 1,
+        page_offset: 0,
+        next_offset: Some(4),
+        text: "test".into(),
+        started: true,
+        pending_id: None,
+        error: false,
+    });
+    thread::sync(&window, &model);
+    let rows = window.global::<ThreadState>().get_rows();
+    assert!((0..rows.row_count()).any(|i| {
+        rows.row_data(i).is_some_and(|r| {
+            r.kind == "ShellOutputMore" && r.text == "Show more output" && r.seq == "1"
+        })
+    }));
+    assert!((0..rows.row_count()).any(|i| {
+        rows.row_data(i)
+            .is_some_and(|r| r.kind == "ShellLine" && r.text == "test")
+    }));
+    let output = model.main.thread.shell_output.as_mut().unwrap();
+    output.page_offset = 4;
+    output.next_offset = None;
+    thread::sync(&window, &model);
+    let rows = window.global::<ThreadState>().get_rows();
+    assert!((0..rows.row_count()).any(|i| {
+        rows.row_data(i).is_some_and(|r| {
+            r.kind == "ShellOutputPageNotice" && r.text == "Earlier pages are not shown."
+        })
+    }));
+    assert!((0..rows.row_count()).any(|i| {
+        rows.row_data(i).is_some_and(|r| {
+            r.kind == "ShellOutputFirst"
+                && r.text == "Show the first page of output"
+                && r.seq == "1"
+        })
+    }));
 }

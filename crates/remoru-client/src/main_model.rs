@@ -6,7 +6,7 @@
 
 use remoru_protocol::chat::{
     AiModelsResponse, AiSigninStatusResponse, ChatChunk, ChatDone, ChatSendResponse, ShellChunk,
-    ShellExecResponse, ShellExit,
+    ShellExecResponse, ShellExit, ShellOutputResponse,
 };
 use remoru_protocol::conn::ConnWelcome;
 use remoru_protocol::file::{FileChanged, FileListResponse, FileReadResponse};
@@ -455,6 +455,22 @@ impl MainModel {
                 ReqKind::ShellAbort { session_id } => {
                     self.composer
                         .on_abort_result(&session_id, AbortKind::Shell, result.map(|_| ()))
+                }
+                ReqKind::ShellOutput {
+                    session_id,
+                    seq,
+                    offset,
+                    generation,
+                } => {
+                    let fresh = self.sidebar.accepts_history(&session_id, generation);
+                    self.thread.on_shell_output(
+                        &id,
+                        &session_id,
+                        seq,
+                        offset,
+                        fresh,
+                        parse_result::<ShellOutputResponse>(result),
+                    );
                 }
                 ReqKind::FileList {
                     session_id,

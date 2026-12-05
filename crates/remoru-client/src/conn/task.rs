@@ -1,7 +1,7 @@
 //! 接続タスク本体。接続 → `conn.hello` → `conn.welcome` →（再接続なら）`conn.resync`、
 //! 再接続の待ち時間、無通信の監視を受け持つ。
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::time::Duration;
 
@@ -205,6 +205,7 @@ struct ConnRunner {
     target: Option<Target>,
     has_connected_once: bool,
     last_seq: u64,
+    chunk_marks: HashMap<String, u64>,
     ids: IdGen,
     backoff_attempt: u32,
 }
@@ -225,6 +226,7 @@ impl ConnRunner {
             target: None,
             has_connected_once: false,
             last_seq: 0,
+            chunk_marks: HashMap::new(),
             ids,
             backoff_attempt: 0,
         }
@@ -251,6 +253,36 @@ impl ConnRunner {
         } else {
             NextAction::Exit
         }
+    }
+
+    fn accept_chunk(&mut self, env: &Envelope) -> bool {
+        let Some(run_id) = env.data.get("runId").and_then(|v| v.as_str()) else {
+            return true;
+        };
+        match env.kind.as_str() {
+            "chat.done" | "shell.exit" => {
+                self.chunk_marks.remove(run_id);
+            }
+            "chat.chunk" | "shell.chunk" => {
+                if let Some(index) = env
+                    .data
+                    .get("chunkIndex")
+                    .and_then(|v| v.as_u64())
+                    .filter(|index| *index <= 9_007_199_254_740_991)
+                {
+                    if self
+                        .chunk_marks
+                        .get(run_id)
+                        .is_some_and(|mark| index <= *mark)
+                    {
+                        return false;
+                    }
+                    self.chunk_marks.insert(run_id.to_owned(), index);
+                }
+            }
+            _ => {}
+        }
+        true
     }
 
     fn build_envelope(&mut self, kind: String, data: serde_json::Value) -> Envelope {
@@ -287,6 +319,7 @@ impl ConnRunner {
         if host_changed {
             self.has_connected_once = false;
             self.last_seq = 0;
+            self.chunk_marks.clear();
             // 直後の Connecting より前に出す（画面側が接続状態を初期化する）
             if !self.emit(ConnEvent::TargetChanged) {
                 return NextAction::Exit;
@@ -713,6 +746,9 @@ impl ConnRunner {
                                     return self.closed_then_backoff();
                                 };
 
+                                self.chunk_marks.retain(|run_id, _| {
+                                    welcome.active_runs.iter().any(|run| &run.run_id == run_id)
+                                });
                                 let is_reconnect = self.has_connected_once;
                                 self.backoff_attempt = 0;
                                 welcomed = true;
@@ -821,6 +857,9 @@ impl ConnRunner {
                                 }
                             }
 
+                            if !self.accept_chunk(&env) {
+                                continue;
+                            }
                             if !self.emit(ConnEvent::Message(env)) {
                                 close_ws(ws).await;
                                 return NextAction::Exit;

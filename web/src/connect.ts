@@ -203,7 +203,8 @@ export function mountConnectView(options: ConnectViewOptions): ConnectViewHandle
   connIndicator.append(connDot, connStatusText);
 
   shell.append(httpWarning, disconnectBanner, reloadingNotice, connectScreen, connIndicator);
-  root.append(shell);
+  // body は横並びなので、横幅を取る接続画面とバナーはメイン欄の中に置く。
+  (root.querySelector("#connectOutlet") ?? root).append(shell);
 
   const composers = new Set<ComposerElements>();
   const composerCleanups = new Set<() => void>();

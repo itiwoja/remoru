@@ -994,6 +994,40 @@ async fn ws_file_list_read_save_and_conflict_details_roundtrip() {
     }
 }
 
+#[tokio::test]
+async fn ws_saves_and_reads_max_file_with_six_byte_json_escapes() {
+    let mut h = WsFileHarness::start().await;
+    // UTF-8 は 1 バイトずつ、JSON では \\u000b の 6 バイトずつ。
+    let content = "\u{000b}".repeat(MAX_FILE_SIZE as usize);
+    let save = h
+        .request(
+            "file.save",
+            serde_json::to_value(FileSave {
+                session_id: h.session_id.clone(),
+                path: "max.txt".into(),
+                base_rev: String::new(),
+                content: content.clone(),
+            })
+            .unwrap(),
+        )
+        .await;
+    assert!(save.error.is_none(), "{:?}", save.error);
+    assert!(fs::read(h.worktree_dir.join("max.txt")).unwrap() == content.as_bytes());
+    let read = h
+        .request(
+            "file.read",
+            serde_json::to_value(FileRead {
+                session_id: h.session_id.clone(),
+                path: "max.txt".into(),
+            })
+            .unwrap(),
+        )
+        .await;
+    assert!(read.error.is_none(), "{:?}", read.error);
+    let read: FileReadResponse = serde_json::from_value(read.data).unwrap();
+    assert!(read.content == content);
+}
+
 // =========================================================================
 // notify 監視・file.changed 通知のテスト（シェル実行 & AI 実行 & 再同期）
 // =========================================================================

@@ -233,6 +233,57 @@ function setupClient(options: {
   };
 }
 
+describe("conn: chunk の重複抑止", () => {
+  it("再接続・別 run・旧形式・終了・ホスト変更を扱う", () => {
+    const { client, sockets, scheduler, location } = setupClient();
+    const received: Envelope[] = [];
+    client.onMessage((env) => { if (env.type.endsWith(".chunk")) received.push(env); });
+    const chunk = (type: string, runId: string, chunkIndex?: unknown): Envelope => ({
+      v: 1, id: "chunk", type, ref: null, seq: null,
+      data: chunkIndex === undefined ? { runId } : { runId, chunkIndex }, error: null,
+    });
+    const welcome = (runs: string[]): Envelope => {
+      const env = welcomeEnvelope();
+      env.data = { hostVersion: "0.1.0", currentSeq: 0, capabilities: [],
+        activeRuns: runs.map((runId) => ({ runId, sessionId: "s", kind: "chat" })) };
+      return env;
+    };
+    client.connect("token");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcome(["r", "other"]));
+    sockets[0].emitEnvelope(chunk("chat.chunk", "r", 0));
+    sockets[0].emitEnvelope(chunk("shell.chunk", "other", 0));
+    sockets[0].emitClose();
+    expect(scheduler.runNext()).toBe(true);
+    sockets[1].emitOpen();
+    sockets[1].emitEnvelope(welcome(["r", "other"]));
+    sockets[1].emitEnvelope(chunk("chat.chunk", "r", 0));
+    sockets[1].emitEnvelope(chunk("chat.chunk", "r", 1));
+    sockets[1].emitEnvelope(chunk("shell.chunk", "other", 0));
+    sockets[1].emitEnvelope(chunk("shell.chunk", "other", 1));
+    sockets[1].emitEnvelope(chunk("chat.chunk", "r"));
+    sockets[1].emitEnvelope(chunk("chat.chunk", "r"));
+    sockets[1].emitEnvelope(chunk("chat.chunk", "r", -1));
+    sockets[1].emitEnvelope(chunk("chat.chunk", "r", 9007199254740992));
+    expect(received).toHaveLength(8);
+    sockets[1].emitEnvelope({ v: 1, id: "end", type: "chat.done", ref: null, seq: 1, data: { runId: "r" }, error: null });
+    sockets[1].emitEnvelope(chunk("chat.chunk", "r", 0));
+    expect(received).toHaveLength(9);
+    location.host = "another-host";
+    client.connect("token");
+    sockets[2].emitOpen();
+    sockets[2].emitEnvelope(welcome(["r", "other"]));
+    sockets[2].emitEnvelope(chunk("shell.chunk", "other", 0));
+    expect(received).toHaveLength(10);
+    sockets[2].emitClose();
+    expect(scheduler.runNext()).toBe(true);
+    sockets[3].emitOpen();
+    sockets[3].emitEnvelope(welcome([]));
+    sockets[3].emitEnvelope(chunk("shell.chunk", "other", 0));
+    expect(received).toHaveLength(11);
+  });
+});
+
 describe("conn: WebSocket URL・conn.hello", () => {
   it("HTTPS は wss://、HTTP は ws:// の同一オリジン /remoru に接続する", () => {
     expect(buildWebSocketUrl(makeLocation({ protocol: "https:", host: "box.ts.net" }))).toBe(

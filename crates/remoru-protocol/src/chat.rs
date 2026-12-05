@@ -222,6 +222,29 @@ pub struct ShellExit {
     pub truncated: bool,
 }
 
+/// `shell.output`: 完了済みシェルの保存出力をバイト offset から読む。
+/// 最初は 0、以降は応答の nextOffset を使用する。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "protocol.gen.ts")]
+pub struct ShellOutput {
+    pub session_id: String,
+    #[ts(type = "number")]
+    pub seq: u64,
+    #[ts(type = "number")]
+    pub offset: u64,
+}
+
+/// 出力は不正な UTF-8 を置換文字で表示する。nextOffset は元のバイト単位。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "protocol.gen.ts")]
+pub struct ShellOutputResponse {
+    pub data: String,
+    #[ts(type = "number | null")]
+    pub next_offset: Option<u64>,
+}
+
 /// `shell.abort` の data。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

@@ -131,8 +131,11 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
             let is_file = r.kind == RowKind::FileEdit;
             let first_file = is_file && !previous_file;
             previous_file = is_file;
-            let (path, added, removed) =
-                file_edit_fields(&r.text).unwrap_or((r.text.as_str(), "", ""));
+            let (path, added, removed) = if is_file {
+                file_edit_fields(&r.text).unwrap_or((r.text.as_str(), "", ""))
+            } else {
+                ("", "", "")
+            };
             let (path, added, removed) = (path.to_owned(), added.to_owned(), removed.to_owned());
             ui::ThreadRowView {
                 path: path.into(),
@@ -159,6 +162,20 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
                     crate::i18n::text(model.language, "hist.loadFailed").into()
                 } else if r.kind == RowKind::LoadMore {
                     crate::i18n::text(model.language, "hist.loadMore").into()
+                } else if r.kind == RowKind::ShellOutputLoad {
+                    crate::i18n::text(model.language, "shell.outputLoad").into()
+                } else if r.kind == RowKind::ShellOutputMore {
+                    crate::i18n::text(model.language, "shell.outputMore").into()
+                } else if r.kind == RowKind::ShellOutputFirst {
+                    crate::i18n::text(model.language, "shell.outputFirst").into()
+                } else if r.kind == RowKind::ShellOutputLoading {
+                    crate::i18n::text(model.language, "hist.loading").into()
+                } else if r.kind == RowKind::ShellOutputError {
+                    crate::i18n::text(model.language, "shell.outputError").into()
+                } else if r.kind == RowKind::ShellOutputTruncated {
+                    crate::i18n::text(model.language, "shell.truncated").into()
+                } else if r.kind == RowKind::ShellOutputPageNotice {
+                    crate::i18n::text(model.language, "shell.outputPageNotice").into()
                 } else if r.kind == RowKind::ChatFailed {
                     format!(
                         "{}{}",

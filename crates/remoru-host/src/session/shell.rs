@@ -53,6 +53,7 @@ impl MessageHandler for ShellHandler {
         match envelope.kind.as_str() {
             "shell.exec" => self.runner.handle_exec(ctx, envelope).await,
             "shell.abort" => self.runner.handle_abort(ctx, envelope).await,
+            "shell.output" => self.runner.handle_output(ctx, envelope).await,
             other => {
                 ctx.reply_error(
                     &envelope,

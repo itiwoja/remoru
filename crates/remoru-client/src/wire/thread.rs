@@ -144,6 +144,45 @@ pub fn bind(window: &AppWindow, ctx: &Ctx) {
         },
     );
     Box::leak(timer);
+    let c = ctx.clone();
+    window
+        .global::<crate::ui::ThreadState>()
+        .on_load_shell_output(move |seq| {
+            let Ok(seq) = seq.parse::<u64>() else { return };
+            let Ok(mut model) = c.model.lock() else {
+                return;
+            };
+            if !model.conn.can_send() {
+                return;
+            }
+            let Some(session) = model
+                .main
+                .sidebar
+                .selected
+                .as_ref()
+                .map(|s| s.session_id.clone())
+            else {
+                return;
+            };
+            let generation = model.main.sidebar.load_gen();
+            // リロード中の古い履歴からは要求しない。
+            if model.main.tracker.is_pending(&ReqKind::HistLoad {
+                session_id: session.clone(),
+                generation,
+            }) {
+                return;
+            }
+            let crate::app::AppModel { main, config, .. } = &mut *model;
+            let mut cx = ModelCx {
+                tracker: &mut main.tracker,
+                config,
+                now_ms: super::sidebar::now_ms(),
+                effects: Vec::new(),
+            };
+            main.thread
+                .request_shell_output(&session, seq, generation, &mut cx);
+            super::sidebar::send(&c, cx.effects);
+        });
     let model = Arc::clone(&ctx.model);
     let started = std::time::Instant::now();
     let tx = ctx.cmd_tx.clone();

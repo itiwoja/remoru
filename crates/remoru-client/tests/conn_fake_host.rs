@@ -199,6 +199,125 @@ async fn hello_and_welcome_initial() {
     .unwrap();
 }
 
+#[tokio::test]
+async fn chunk_replay_dedup_and_host_change() {
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        use remoru_protocol::conn::{ActiveRun, RunKind};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let handle = spawn(short_options(), IdGen::new(), cmd_rx, ev_tx);
+        cmd_tx
+            .send(ConnCommand::Connect {
+                address: listener.local_addr().unwrap().to_string(),
+                token: "tok".into(),
+                generation: GEN,
+            })
+            .unwrap();
+        let mut ws = accept_ws(&listener).await;
+        let hello = recv_envelope(&mut ws).await;
+        let mut welcome = make_welcome(10);
+        welcome.active_runs = ["r", "other"]
+            .into_iter()
+            .map(|r| ActiveRun {
+                run_id: r.into(),
+                session_id: "s".into(),
+                kind: RunKind::Chat,
+            })
+            .collect();
+        send_envelope(&mut ws, &make_welcome_env(&hello.id, &welcome)).await;
+        let _ = recv_event(&mut ev_rx).await;
+        let _ = recv_event(&mut ev_rx).await;
+        let chunk = |kind: &str, run: &str, index: Option<u64>| {
+            let mut data = serde_json::json!({"runId": run});
+            if let Some(index) = index {
+                data["chunkIndex"] = index.into();
+            }
+            Envelope {
+                v: PROTOCOL_VERSION,
+                id: "h".into(),
+                kind: kind.into(),
+                r#ref: None,
+                seq: None,
+                data,
+                error: None,
+            }
+        };
+        let first = chunk("chat.chunk", "r", Some(0));
+        let other = chunk("shell.chunk", "other", Some(0));
+        for event in [&first, &other] {
+            send_envelope(&mut ws, event).await;
+            assert_eq!(
+                recv_event(&mut ev_rx).await,
+                ConnEvent::Message(event.clone())
+            );
+        }
+        drop(ws);
+        assert_eq!(recv_event(&mut ev_rx).await, ConnEvent::Closed);
+        let mut ws = accept_ws(&listener).await;
+        assert_eq!(
+            recv_event(&mut ev_rx).await,
+            ConnEvent::Connecting { reconnect: true }
+        );
+        let hello = recv_envelope(&mut ws).await;
+        send_envelope(&mut ws, &make_welcome_env(&hello.id, &welcome)).await;
+        let _ = recv_event(&mut ev_rx).await;
+        let resync = recv_envelope(&mut ws).await;
+        let body: ConnResync = serde_json::from_value(resync.data.clone()).unwrap();
+        assert_eq!(body.last_seq, 10);
+        send_envelope(&mut ws, &make_resync_response(&resync.id, None)).await;
+        assert_eq!(
+            recv_event(&mut ev_rx).await,
+            ConnEvent::ResyncDone { last_seq: 10 }
+        );
+        let next = chunk("chat.chunk", "r", Some(1));
+        let legacy = chunk("shell.chunk", "other", None);
+        for event in [&first, &other, &next, &legacy, &legacy] {
+            send_envelope(&mut ws, event).await;
+        }
+        for event in [&next, &legacy, &legacy] {
+            assert_eq!(
+                recv_event(&mut ev_rx).await,
+                ConnEvent::Message(event.clone())
+            );
+        }
+        let done = Envelope {
+            kind: "chat.done".into(),
+            ..first.clone()
+        };
+        send_envelope(&mut ws, &done).await;
+        send_envelope(&mut ws, &first).await;
+        assert_eq!(recv_event(&mut ev_rx).await, ConnEvent::Message(done));
+        assert_eq!(
+            recv_event(&mut ev_rx).await,
+            ConnEvent::Message(first.clone())
+        );
+        cmd_tx
+            .send(ConnCommand::Connect {
+                address: listener2.local_addr().unwrap().to_string(),
+                token: "tok".into(),
+                generation: GEN,
+            })
+            .unwrap();
+        assert_eq!(recv_event(&mut ev_rx).await, ConnEvent::TargetChanged);
+        assert_eq!(
+            recv_event(&mut ev_rx).await,
+            ConnEvent::Connecting { reconnect: false }
+        );
+        let mut ws2 = accept_ws(&listener2).await;
+        let hello = recv_envelope(&mut ws2).await;
+        send_envelope(&mut ws2, &make_welcome_env(&hello.id, &welcome)).await;
+        let _ = recv_event(&mut ev_rx).await;
+        send_envelope(&mut ws2, &other).await;
+        assert_eq!(recv_event(&mut ev_rx).await, ConnEvent::Message(other));
+        drop(cmd_tx);
+        handle.await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
 /// 2. AUTH_FAILED の deny → Denied、再接続しない（一定時間待っても次の接続が来ない）
 #[tokio::test]
 async fn auth_failed_denies_and_does_not_reconnect() {

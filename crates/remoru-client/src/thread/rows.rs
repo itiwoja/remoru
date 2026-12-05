@@ -33,6 +33,13 @@ pub enum RowKind {
     ShellOk,
     ShellErr,
     ShellAborted,
+    ShellOutputLoad,
+    ShellOutputMore,
+    ShellOutputFirst,
+    ShellOutputLoading,
+    ShellOutputError,
+    ShellOutputTruncated,
+    ShellOutputPageNotice,
     Thinking,
     Notice,
     ChatFailed,
@@ -93,13 +100,21 @@ pub fn flatten(thread: &Thread, session: &str) -> Vec<ThreadRow> {
             continue;
         }
         if msg.kind == HistKind::Shell {
+            let output = thread
+                .shell_output
+                .as_ref()
+                .filter(|s| s.session_id == session && s.seq == msg.seq);
             let matched = completed
                 .iter()
                 .enumerate()
                 .find(|(i, run)| !used[*i] && run.history_seq == Some(msg.seq));
             if let Some((i, run)) = matched {
                 used[i] = true;
-                shell_rows(&mut rows, run);
+                if output.is_some_and(|s| s.started) {
+                    add(&mut rows, RowKind::ShellHead, &msg.content, Some(msg.seq));
+                } else {
+                    shell_rows(&mut rows, run);
+                }
             } else if let Some(run) =
                 live.filter(|run| !live_used && run.history_seq == Some(msg.seq))
             {
@@ -107,6 +122,50 @@ pub fn flatten(thread: &Thread, session: &str) -> Vec<ThreadRow> {
                 shell_rows(&mut rows, run);
             } else {
                 add(&mut rows, RowKind::ShellHead, &msg.content, Some(msg.seq));
+            }
+            if msg.status != remoru_protocol::hist::HistStatus::Running {
+                if msg.output_truncated == Some(true) {
+                    add(&mut rows, RowKind::ShellOutputTruncated, "", None);
+                }
+                if let Some(output) = output {
+                    if output.started {
+                        if output.page_offset > 0 {
+                            add(&mut rows, RowKind::ShellOutputPageNotice, "", None);
+                        }
+                        output_rows(&mut rows, &output.text);
+                        match (msg.status, msg.exit_code) {
+                            (remoru_protocol::hist::HistStatus::Interrupted, _) => {
+                                add(&mut rows, RowKind::ShellAborted, "", None);
+                            }
+                            (_, Some(code)) => {
+                                add(
+                                    &mut rows,
+                                    if code == 0 {
+                                        RowKind::ShellOk
+                                    } else {
+                                        RowKind::ShellErr
+                                    },
+                                    code.to_string(),
+                                    None,
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                    if output.error {
+                        add(&mut rows, RowKind::ShellOutputError, "", None);
+                    }
+                    if output.pending_id.is_some() {
+                        add(&mut rows, RowKind::ShellOutputLoading, "", None);
+                        continue;
+                    }
+                }
+                let kind = match output.filter(|s| s.started) {
+                    Some(s) if s.next_offset.is_some() => RowKind::ShellOutputMore,
+                    Some(_) => RowKind::ShellOutputFirst,
+                    None => RowKind::ShellOutputLoad,
+                };
+                add(&mut rows, kind, "", Some(msg.seq));
             }
         } else if msg.role == HistRole::User {
             add(&mut rows, RowKind::User, &msg.content, Some(msg.seq));
@@ -180,6 +239,26 @@ pub fn flatten(thread: &Thread, session: &str) -> Vec<ThreadRow> {
     }
     rows
 }
+/// 一行が巨大な出力も大量の改行も、ListView 内で有限サイズの行に分ける。
+/// データ全体を再結合できるよう、改行・UTF-8 をそのまま保持する。
+fn output_rows(rows: &mut Vec<ThreadRow>, text: &str) {
+    const BYTES: usize = 4096;
+    const NEWLINES: usize = 256;
+    let mut start = 0;
+    while start < text.len() {
+        let mut end = (start + BYTES).min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let slice = &text[start..end];
+        if let Some((i, _)) = slice.match_indices('\n').nth(NEWLINES - 1) {
+            end = start + i + 1;
+        }
+        add(rows, RowKind::ShellLine, &text[start..end], None);
+        start = end;
+    }
+}
+
 fn shell_rows(rows: &mut Vec<ThreadRow>, run: &super::shell_run::ShellRun) {
     add(rows, RowKind::ShellHead, &run.command, None);
     for line in &run.lines {

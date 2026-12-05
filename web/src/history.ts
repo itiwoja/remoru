@@ -6,6 +6,7 @@ import type {
   HistLoadResponse,
   HistMessage,
   HistMore,
+  ShellOutput,
 } from "./protocol.gen";
 import {
   buildMessageElement as renderMessageElement,
@@ -105,6 +106,10 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
   let loadedMoreOnce = false;
   let loadedForSession = false;
 
+  // 保存出力は一度に1件だけ開き、セッション切替・再取得時に破棄する。
+  const shellOutputs = new Map<number, { text: string; nextOffset: number | null; loading: boolean; error: boolean; started: boolean }>();
+  const pendingShell = new Map<string, { seq: number; offset: number }>();
+
   let pendingLoadReqId: string | null = null;
   let pendingMoreReqId: string | null = null;
   let externalReloadHandledInTurn = false;
@@ -114,7 +119,77 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
   const msg = (key: Key): string => t(lang, key);
 
   function buildMessageElement(m: HistMessage): HTMLElement {
-    return renderMessageElement(m, { msg, onOpenFile, renderShellMessage });
+    const card = renderMessageElement(m, { msg, onOpenFile, renderShellMessage });
+    if (m.kind !== "shell" || m.status === "running" || m.outputBytes === 0) return card;
+    const output = shellOutputs.get(m.seq);
+    if (m.outputTruncated) {
+      const notice = document.createElement("div");
+      notice.className = "shell-truncated";
+      notice.textContent = msg("shell.truncated");
+      card.appendChild(notice);
+    }
+    if (output?.started) {
+      const pre = document.createElement("pre");
+      pre.className = "shell-out";
+      pre.textContent = output.text;
+      card.appendChild(pre);
+    }
+    if (output?.error) {
+      const error = document.createElement("div");
+      error.setAttribute("role", "alert");
+      error.textContent = msg("shell.outputError");
+      card.appendChild(error);
+    }
+    if (!output?.started || output.nextOffset !== null || output.error) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-ghost";
+      button.dataset.role = "shell-output";
+      button.disabled = output?.loading ?? false;
+      button.textContent = output?.loading ? msg("hist.loading") : output?.started ? msg("shell.outputMore") : msg("shell.outputLoad");
+      button.addEventListener("click", () => loadShellOutput(m.seq));
+      card.appendChild(button);
+    }
+    return card;
+  }
+
+  function loadShellOutput(seq: number): void {
+    if (!sessionId) return;
+    if (!shellOutputs.has(seq)) {
+      shellOutputs.clear();
+      pendingShell.clear();
+    }
+    const output = shellOutputs.get(seq) ?? { text: "", nextOffset: 0, loading: false, error: false, started: false };
+    if (output.loading) return;
+    const offset = output.nextOffset ?? 0;
+    const payload: ShellOutput = { sessionId, seq, offset };
+    const reqId = transport.send("shell.output", payload);
+    output.loading = reqId !== null;
+    output.error = reqId === null;
+    shellOutputs.set(seq, output);
+    if (reqId !== null) pendingShell.set(reqId, { seq, offset });
+    render("keep");
+  }
+
+  function handleShellOutputEnvelope(env: Envelope): void {
+    if (!env.ref) return;
+    const pending = pendingShell.get(env.ref);
+    if (!pending) return;
+    pendingShell.delete(env.ref);
+    const output = shellOutputs.get(pending.seq);
+    if (!output) return;
+    output.loading = false;
+    const data = env.data as { data?: unknown; nextOffset?: unknown } | null;
+    if (env.error || !data || typeof data.data !== "string" ||
+        !(data.nextOffset === null || (typeof data.nextOffset === "number" && Number.isSafeInteger(data.nextOffset) && data.nextOffset > pending.offset))) {
+      output.error = true;
+    } else {
+      output.text += data.data;
+      output.nextOffset = data.nextOffset;
+      output.started = true;
+      output.error = false;
+    }
+    render("keep");
   }
 
   function renderEmpty(): void {
@@ -148,7 +223,7 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
     container.replaceChildren(loader);
   }
 
-  function render(preserveScroll = false): void {
+  function render(preserveScroll: boolean | "keep" = false): void {
     if (disposed) return;
 
     if (loading && messages.length === 0) {
@@ -209,7 +284,9 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
 
     container.replaceChildren(inner);
 
-    if (preserveScroll) {
+    if (preserveScroll === "keep") {
+      container.scrollTop = prevScrollTop;
+    } else if (preserveScroll) {
       const delta = container.scrollHeight - prevScrollHeight;
       if (delta > 0) {
         container.scrollTop = prevScrollTop + delta;
@@ -220,6 +297,8 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
   function sendHistLoad(isReload: boolean): void {
     if (!sessionId) return;
     const payload: HistLoad = { sessionId };
+    shellOutputs.clear();
+    pendingShell.clear();
     pendingMoreReqId = null;
     loadingMore = false;
     externalReloadHandledInTurn = false;
@@ -274,6 +353,8 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
 
   function clear(): void {
     sessionId = null;
+    shellOutputs.clear();
+    pendingShell.clear();
     messages = [];
     oldestSeq = null;
     hasMore = false;
@@ -346,6 +427,9 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
   const unsubReload = transport.onHistoryReload?.((reloadSessionId, _reason, requestId) => {
     if (disposed) return;
     if (reloadSessionId && reloadSessionId === sessionId && requestId) {
+      // 再取得で seq の内容が変わり得る。処理中の旧出力も破棄する。
+      shellOutputs.clear();
+      pendingShell.clear();
       // ConnClient 側がすでに hist.load を送信済みのため二重送信を避け、同じ reqId の応答だけを待つ
       pendingLoadReqId = requestId;
       pendingMoreReqId = null;
@@ -359,6 +443,11 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
 
   const unsubMessage = transport.onMessage((env) => {
     if (disposed) return;
+
+    if (env.type === "shell.output") {
+      handleShellOutputEnvelope(env);
+      return;
+    }
 
     if (env.type === "hist.load") {
       handleHistLoadEnvelope(env);
@@ -396,10 +485,20 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
 
   const unsubStore = store?.subscribe((state) => {
     if (disposed) return;
-    if (state.lang !== lang) {
-      lang = state.lang;
-      render();
+    let dirty = state.lang !== lang;
+    lang = state.lang;
+    if (state.phase !== "connected" && pendingShell.size > 0) {
+      for (const { seq } of pendingShell.values()) {
+        const output = shellOutputs.get(seq);
+        if (output) {
+          output.loading = false;
+          output.error = true;
+        }
+      }
+      pendingShell.clear();
+      dirty = true;
     }
+    if (dirty) render("keep");
   });
 
   render();
@@ -433,6 +532,8 @@ export function mountHistoryView(options: HistoryViewOptions): HistoryViewContro
     },
     dispose() {
       disposed = true;
+      pendingShell.clear();
+      shellOutputs.clear();
       unsubMessage();
       unsubReload?.();
       unsubStore?.();

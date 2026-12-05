@@ -257,6 +257,8 @@ export class ConnClient {
   private pendingHistLoadId: string | null = null;
   private deniedOnSocket = false;
   private manualDisconnect = false;
+  private readonly chunkMarks = new Map<string, number>();
+  private chunkHost: string | null = null;
 
   constructor(options: ConnClientOptions) {
     this.store = options.store;
@@ -477,6 +479,8 @@ export class ConnClient {
 
   private openSocket(): void {
     const url = this.explicitUrl ?? buildWebSocketUrl(this.location);
+    if (this.chunkHost !== null && this.chunkHost !== url) this.chunkMarks.clear();
+    this.chunkHost = url;
     const gen = ++this.socketGen;
     this.deniedOnSocket = false;
     this.pendingResyncId = null;
@@ -546,12 +550,36 @@ export class ConnClient {
       this.store.update({ hostStatus: env.data as HostStatus });
     }
 
+    if (!this.acceptChunk(env)) return;
     for (const listener of this.messageListeners) {
       listener(env);
     }
   }
 
+  private acceptChunk(env: Envelope): boolean {
+    if (!env.data || typeof env.data !== "object") return true;
+    const data = env.data as { runId?: unknown; chunkIndex?: unknown };
+    if (typeof data.runId !== "string") return true;
+    if (env.type === "chat.done" || env.type === "shell.exit") {
+      this.chunkMarks.delete(data.runId);
+    } else if (env.type === "chat.chunk" || env.type === "shell.chunk") {
+      const index = data.chunkIndex;
+      if (typeof index === "number" && Number.isSafeInteger(index) && index >= 0) {
+        const mark = this.chunkMarks.get(data.runId);
+        if (mark !== undefined && index <= mark) return false;
+        this.chunkMarks.set(data.runId, index);
+      }
+    }
+    return true;
+  }
+
   private handleWelcome(welcome: ConnWelcome): void {
+    if (Array.isArray(welcome.activeRuns)) {
+      const active = new Set(welcome.activeRuns.map((run) => run.runId));
+      for (const runId of this.chunkMarks.keys()) {
+        if (!active.has(runId)) this.chunkMarks.delete(runId);
+      }
+    }
     const prev = this.store.getState();
     const isReconnect = prev.hasConnectedOnce;
 

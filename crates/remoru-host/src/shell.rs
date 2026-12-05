@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use remoru_protocol::chat::{
-    ShellAbort, ShellChunk, ShellExec, ShellExecResponse, ShellExit, ShellExitStatus,
+    ShellAbort, ShellChunk, ShellExec, ShellExecResponse, ShellExit, ShellExitStatus, ShellOutput,
+    ShellOutputResponse,
 };
 use remoru_protocol::conn::{ActiveRun, RunKind};
 use remoru_protocol::hist::{HistKind, HistRole, HistStatus};
@@ -138,6 +139,110 @@ impl ShellRunner {
             return false;
         }
         true
+    }
+
+    /// 完了済みの同一セッション内シェル出力を、固定長のバイトページで返す。
+    pub async fn handle_output(&self, ctx: &DispatchContext, req: Envelope) {
+        let payload: ShellOutput = match serde_json::from_value(req.data.clone()) {
+            Ok(value) => value,
+            Err(err) => {
+                ctx.reply_error(
+                    &req,
+                    ErrorCode::InvalidParam,
+                    format!("shell.output: {err}"),
+                    None,
+                )
+                .await;
+                return;
+            }
+        };
+        let offset = match usize::try_from(payload.offset) {
+            Ok(offset) => offset,
+            Err(_) => {
+                ctx.reply_error(&req, ErrorCode::InvalidParam, "offset が大きすぎます", None)
+                    .await;
+                return;
+            }
+        };
+        // msg は session_id と seq の組で引く。他セッションの同じ seq や chat は対象外。
+        let message = match ctx
+            .store()
+            .get_message(payload.session_id.clone(), payload.seq)
+            .await
+        {
+            Ok(Some(message)) if message.kind == HistKind::Shell => message,
+            Ok(_) => {
+                ctx.reply_error(
+                    &req,
+                    ErrorCode::NotFound,
+                    "シェル履歴が見つかりません",
+                    None,
+                )
+                .await;
+                return;
+            }
+            Err(err) => {
+                ctx.reply_error(&req, ErrorCode::Internal, err.to_string(), None)
+                    .await;
+                return;
+            }
+        };
+        // 実行中は先頭の破棄が発生するため offset が安定しない。
+        if message.status == HistStatus::Running {
+            ctx.reply_error(
+                &req,
+                ErrorCode::InvalidParam,
+                "実行中の出力は読み取れません",
+                None,
+            )
+            .await;
+            return;
+        }
+        // JSON のエスケープは最大 6 倍。256 KiB なら 16 MiB を大幅に下回る。
+        const PAGE_BYTES: usize = 256 * 1024;
+        let (mut bytes, mut has_more) = match ctx
+            .store()
+            .read_shell_output_page(payload.session_id, payload.seq, offset, PAGE_BYTES)
+            .await
+        {
+            Ok(page) => page,
+            Err(err) => {
+                ctx.reply_error(&req, ErrorCode::Internal, err.to_string(), None)
+                    .await;
+                return;
+            }
+        };
+        // 不正バイトは lossy とするが、ページ末尾で分断された UTF-8 は次ページに回す。
+        if has_more {
+            let mut pos = 0;
+            while pos < bytes.len() {
+                match std::str::from_utf8(&bytes[pos..]) {
+                    Ok(_) => break,
+                    Err(err) => {
+                        pos += err.valid_up_to();
+                        match err.error_len() {
+                            Some(len) => pos += len,
+                            None => {
+                                bytes.truncate(pos);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if bytes.is_empty() {
+            has_more = false;
+        }
+        let response = ShellOutputResponse {
+            data: String::from_utf8_lossy(&bytes).into_owned(),
+            next_offset: has_more.then_some(payload.offset + bytes.len() as u64),
+        };
+        ctx.reply_ok(
+            &req,
+            serde_json::to_value(response).expect("shell output serializes"),
+        )
+        .await;
     }
 
     /// `shell.exec` を処理し、ワークツリーを cwd として子プロセスを起動する。
@@ -1006,6 +1111,149 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shell_output_pages_are_bounded_and_validate_history() {
+        use crate::store::model::NewMessage;
+        use remoru_protocol::ErrorCode;
+
+        let mut h = ShellTestHarness::start().await;
+        let session = h
+            .store
+            .find_session(h.session_id.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let make_message = |kind, status| NewMessage {
+            role: HistRole::User,
+            kind,
+            content: "cmd".into(),
+            harness: None,
+            model: None,
+            effort: None,
+            status,
+            exit_code: None,
+            output_bytes: None,
+            output_truncated: None,
+            created_at: 1,
+        };
+        let shell = h
+            .store
+            .append_message(
+                session.repo_id.clone(),
+                h.session_id.clone(),
+                make_message(HistKind::Shell, HistStatus::Complete),
+            )
+            .await
+            .unwrap();
+        let chat = h
+            .store
+            .append_message(
+                session.repo_id.clone(),
+                h.session_id.clone(),
+                make_message(HistKind::Chat, HistStatus::Complete),
+            )
+            .await
+            .unwrap();
+        let running = h
+            .store
+            .append_message(
+                session.repo_id.clone(),
+                h.session_id.clone(),
+                make_message(HistKind::Shell, HistStatus::Running),
+            )
+            .await
+            .unwrap();
+        // 別セッションで同じ seq が chat なら、元のシェル出力を読めない。
+        let other = new_ulid();
+        h.store
+            .create_worktree_with_session(
+                session.repo_id.clone(),
+                "other".into(),
+                other.clone(),
+                h.worktree_dir.to_string_lossy().to_string(),
+                1,
+            )
+            .await
+            .unwrap();
+        let other_chat = h
+            .store
+            .append_message(
+                session.repo_id.clone(),
+                other.clone(),
+                make_message(HistKind::Chat, HistStatus::Complete),
+            )
+            .await
+            .unwrap();
+        assert_eq!(other_chat.seq, shell.seq);
+        // NUL は JSON エスケープが 6 倍、絵文字はページ境界で分割される。
+        let mut bytes = vec![0; 256 * 1024 - 2];
+        bytes.extend_from_slice("😀".as_bytes());
+        bytes.extend_from_slice(&[0xff, b'!', 0xe3, 0x81]);
+        h.store
+            .append_shell_output(h.session_id.clone(), shell.seq, bytes.clone())
+            .await
+            .unwrap();
+        let mut offset = 0;
+        let mut output = String::new();
+        loop {
+            let id = h
+                .send_req(
+                    "shell.output",
+                    serde_json::json!({
+                        "sessionId": h.session_id, "seq": shell.seq, "offset": offset
+                    }),
+                )
+                .await;
+            let reply = h
+                .recv_matching(Duration::from_secs(5), |e| e.r#ref.as_deref() == Some(&id))
+                .await;
+            assert!(reply.error.is_none(), "{:?}", reply.error);
+            assert!(serde_json::to_vec(&reply).unwrap().len() < 16 * 1024 * 1024);
+            output.push_str(reply.data["data"].as_str().unwrap());
+            match reply.data["nextOffset"].as_u64() {
+                Some(next) => {
+                    assert!(next > offset);
+                    offset = next;
+                }
+                None => break,
+            }
+        }
+        assert_eq!(output, String::from_utf8_lossy(&bytes));
+        assert_eq!(offset, (256 * 1024 - 2) as u64);
+
+        for (sid, seq, expected) in [
+            ("missing-session".to_owned(), shell.seq, ErrorCode::NotFound),
+            (other, shell.seq, ErrorCode::NotFound),
+            (h.session_id.clone(), chat.seq, ErrorCode::NotFound),
+            (h.session_id.clone(), 9999, ErrorCode::NotFound),
+            (h.session_id.clone(), running.seq, ErrorCode::InvalidParam),
+        ] {
+            let id = h
+                .send_req(
+                    "shell.output",
+                    serde_json::json!({"sessionId": sid, "seq": seq, "offset": 0}),
+                )
+                .await;
+            let reply = h
+                .recv_matching(Duration::from_secs(5), |e| e.r#ref.as_deref() == Some(&id))
+                .await;
+            assert_eq!(reply.error.unwrap().code, expected);
+        }
+        let id = h
+            .send_req(
+                "shell.output",
+                serde_json::json!({"sessionId": h.session_id, "seq": shell.seq, "offset": 9999999}),
+            )
+            .await;
+        let reply = h
+            .recv_matching(Duration::from_secs(5), |e| e.r#ref.as_deref() == Some(&id))
+            .await;
+        assert_eq!(
+            reply.data,
+            serde_json::json!({"data": "", "nextOffset": null})
+        );
+    }
+
+    #[tokio::test]
     async fn shell_exec_runs_in_worktree_cwd_and_streams_stdout_and_stderr() {
         let mut h = ShellTestHarness::start().await;
         let cmd = "pwd; echo 'hello-out'; echo 'hello-err' >&2; echo '日本語テスト'";
@@ -1104,6 +1352,22 @@ mod tests {
         let stored_text = String::from_utf8_lossy(&stored_out);
         assert!(stored_text.contains("hello-out"));
         assert!(stored_text.contains("hello-err"));
+        let req_id = h
+            .send_req(
+                "shell.output",
+                serde_json::json!({
+                    "sessionId": h.session_id, "seq": msg.seq, "offset": 0
+                }),
+            )
+            .await;
+        let reply = h
+            .recv_matching(Duration::from_secs(5), |e| {
+                e.r#ref.as_deref() == Some(&req_id)
+            })
+            .await;
+        assert!(reply.error.is_none());
+        assert_eq!(reply.data["data"].as_str().unwrap(), stored_text);
+        assert!(reply.data["nextOffset"].is_null());
     }
 
     #[tokio::test]

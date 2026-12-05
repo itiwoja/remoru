@@ -3,10 +3,10 @@
 //! 仕様は docs/design/05_api.md「ファイル・履歴」・docs/design/04_data.md「メッセージ」「パート」・
 //! docs/design/01_requirements.md「履歴」。
 
-use remoru_protocol::ErrorCode;
 use remoru_protocol::hist::{
     HistKind, HistLoad, HistLoadResponse, HistMessage, HistMore, HistRole,
 };
+use remoru_protocol::{ErrorCode, Part};
 
 use crate::store::error::StoreError;
 use crate::store::handle::StoreHandle;
@@ -17,6 +17,12 @@ pub const DEFAULT_HIST_LOAD_LIMIT: usize = crate::store::model::DEFAULT_MESSAGE_
 
 /// `hist.more` の 1 回あたり最大取得件数。
 pub const MAX_HIST_MORE_LIMIT: usize = DEFAULT_HIST_LOAD_LIMIT;
+
+/// 応答 data の JSON バイト数の上限。WebSocket エンベロープは含まない。
+pub const MAX_HIST_PAGE_JSON_BYTES: usize = 8 * 1024 * 1024;
+/// 過大な 1 件の表示用プレビューの最大文字数。
+const HIST_PREVIEW_CHARS: usize = 4096;
+const HIST_PREVIEW_NOTICE: &str = "[表示用プレビュー: 履歴が大きいため一部を省略しています。元の履歴は保存されています / Preview only: oversized history omitted; original retained]";
 
 /// 履歴操作のエラー。
 #[derive(Debug, thiserror::Error)]
@@ -107,14 +113,48 @@ impl HistService {
         page: MessagePage,
     ) -> Result<HistLoadResponse, HistError> {
         let mut messages = Vec::with_capacity(page.messages.len());
-        // ストアのページングは seq 昇順のため、API 仕様に合わせて新しい順（seq 降順）に並べる
+        // 最長の oldestSeq と hasMore=false を見込んだ空応答の長さを確保する。
+        let mut bytes = serde_json::to_vec(&HistLoadResponse {
+            messages: Vec::new(),
+            oldest_seq: Some(u64::MAX),
+            has_more: false,
+        })
+        .map_err(|err| HistError::Internal(err.to_string()))?
+        .len();
+        let empty_page_bytes = bytes;
+        let mut has_more = page.has_more;
+        // ストアは昇順。サイズを超えたら古い方を次ページに残す。
         for record in page.messages.into_iter().rev() {
-            messages.push(self.to_hist_message(session_id, record).await?);
+            let mut message = self.to_hist_message(session_id, record).await?;
+            let mut len = serde_json::to_vec(&message)
+                .map_err(|err| HistError::Internal(err.to_string()))?
+                .len();
+            // 1 件だけでも入らない場合は保存データを変更せず、明示したプレビューにする。
+            if len.saturating_add(empty_page_bytes) > MAX_HIST_PAGE_JSON_BYTES {
+                make_hist_preview(&mut message);
+                len = serde_json::to_vec(&message)
+                    .map_err(|err| HistError::Internal(err.to_string()))?
+                    .len();
+            }
+            let extra = len + usize::from(!messages.is_empty());
+            if bytes.saturating_add(extra) > MAX_HIST_PAGE_JSON_BYTES {
+                if messages.is_empty() {
+                    return Err(HistError::Internal(format!(
+                        "履歴プレビュー seq={} がページ上限を超えています",
+                        message.seq
+                    )));
+                }
+                has_more = true;
+                break;
+            }
+            bytes += extra;
+            messages.push(message);
         }
+        let oldest_seq = messages.last().map(|message| message.seq);
         Ok(HistLoadResponse {
             messages,
-            oldest_seq: page.oldest_seq,
-            has_more: page.has_more,
+            oldest_seq,
+            has_more,
         })
     }
 
@@ -151,6 +191,32 @@ impl HistService {
             parts,
         })
     }
+}
+
+/// プレビューは既存クライアントでも明示されるよう content と assistant の text part に通知する。
+fn make_hist_preview(message: &mut HistMessage) {
+    let content: String = message.content.chars().take(HIST_PREVIEW_CHARS).collect();
+    message.content = format!("{HIST_PREVIEW_NOTICE}\n{content}");
+    if let Some(parts) = &message.parts {
+        let mut preview = String::new();
+        let mut remaining = HIST_PREVIEW_CHARS;
+        for part in parts {
+            if let Part::Text { text } = part {
+                let fragment: String = text.chars().take(remaining).collect();
+                remaining -= fragment.chars().count();
+                preview.push_str(&fragment);
+                if remaining == 0 {
+                    break;
+                }
+            }
+        }
+        message.parts = Some(vec![Part::Text {
+            text: format!("{HIST_PREVIEW_NOTICE}\n{preview}"),
+        }]);
+    }
+    // 任意長のメタデータもプレビューでは省く。
+    message.model = None;
+    message.effort = None;
 }
 
 fn map_store_err(err: StoreError) -> HistError {
@@ -445,6 +511,154 @@ mod tests {
         // createdAt が ISO 8601 UTC 形式であること
         assert!(page.messages[0].created_at.ends_with('Z'));
         assert!(page.messages[0].created_at.contains('T'));
+    }
+
+    #[tokio::test]
+    async fn hist_json_budget_paginates_without_losing_escaped_messages() {
+        let (_dir, _path, store) = open_temp_store().await;
+        seed_session(&store, "r1", "s1").await;
+        // 各メッセージは JSON エスケープ後に約 3 MiB。
+        let content = "\n".repeat(3 * 1024 * 1024 / 2);
+        for _ in 0..5 {
+            store
+                .append_message(
+                    "r1".into(),
+                    "s1".into(),
+                    chat_msg(HistRole::User, &content, HistStatus::Complete, 1),
+                )
+                .await
+                .unwrap();
+        }
+        let svc = HistService::new(store);
+        let mut page = svc
+            .load(HistLoad {
+                session_id: "s1".into(),
+            })
+            .await
+            .unwrap();
+        let mut seen = Vec::new();
+        loop {
+            assert!(serde_json::to_vec(&page).unwrap().len() <= super::MAX_HIST_PAGE_JSON_BYTES);
+            assert_eq!(page.oldest_seq, page.messages.last().map(|m| m.seq));
+            seen.extend(page.messages.iter().map(|m| m.seq));
+            if !page.has_more {
+                break;
+            }
+            page = svc
+                .more(HistMore {
+                    session_id: "s1".into(),
+                    before_seq: page.oldest_seq.unwrap(),
+                    limit: 500,
+                })
+                .await
+                .unwrap();
+        }
+        assert_eq!(seen, vec![5, 4, 3, 2, 1]);
+    }
+
+    #[tokio::test]
+    async fn hist_oversized_assistant_part_is_explicit_preview_without_skipping() {
+        let (_dir, _path, store) = open_temp_store().await;
+        seed_session(&store, "r1", "s1").await;
+        store
+            .append_message(
+                "r1".into(),
+                "s1".into(),
+                chat_msg(HistRole::User, "older", HistStatus::Complete, 0),
+            )
+            .await
+            .unwrap();
+        let big = store
+            .append_message(
+                "r1".into(),
+                "s1".into(),
+                chat_msg(HistRole::Assistant, "", HistStatus::Complete, 1),
+            )
+            .await
+            .unwrap();
+        store
+            .append_part(
+                "s1".into(),
+                big.seq,
+                Part::Text {
+                    text: "x".repeat(super::MAX_HIST_PAGE_JSON_BYTES),
+                },
+            )
+            .await
+            .unwrap();
+        store
+            .append_message(
+                "r1".into(),
+                "s1".into(),
+                chat_msg(HistRole::User, "newer", HistStatus::Complete, 2),
+            )
+            .await
+            .unwrap();
+        let svc = HistService::new(store.clone());
+        let first = svc
+            .load(HistLoad {
+                session_id: "s1".into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            first.messages.iter().map(|m| m.seq).collect::<Vec<_>>(),
+            vec![3, 2, 1]
+        );
+        assert!(!first.has_more);
+        assert_eq!(first.oldest_seq, Some(1));
+        assert!(serde_json::to_vec(&first).unwrap().len() <= super::MAX_HIST_PAGE_JSON_BYTES);
+        match &first.messages[1].parts.as_ref().unwrap()[0] {
+            Part::Text { text } => assert!(text.contains(super::HIST_PREVIEW_NOTICE)),
+            _ => panic!("プレビュー通知がありません"),
+        }
+        let more = svc
+            .more(HistMore {
+                session_id: "s1".into(),
+                before_seq: 3,
+                limit: 1,
+            })
+            .await
+            .unwrap();
+        assert_eq!(more.oldest_seq, Some(2));
+        assert!(more.has_more);
+        let parts = store.list_parts("s1".into(), big.seq).await.unwrap();
+        assert_eq!(parts.len(), 1);
+        assert!(
+            matches!(&parts[0].part, Part::Text { text } if text.len() == super::MAX_HIST_PAGE_JSON_BYTES)
+        );
+    }
+
+    #[tokio::test]
+    async fn hist_oversized_user_content_is_previewed_and_retained() {
+        let (_dir, _path, store) = open_temp_store().await;
+        seed_session(&store, "r1", "s1").await;
+        let content = "あ".repeat(super::MAX_HIST_PAGE_JSON_BYTES / 3 + 1);
+        store
+            .append_message(
+                "r1".into(),
+                "s1".into(),
+                chat_msg(HistRole::User, &content, HistStatus::Complete, 1),
+            )
+            .await
+            .unwrap();
+        let svc = HistService::new(store.clone());
+        let page = svc
+            .load(HistLoad {
+                session_id: "s1".into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.oldest_seq, Some(1));
+        assert!(!page.has_more);
+        assert!(
+            page.messages[0]
+                .content
+                .contains(super::HIST_PREVIEW_NOTICE)
+        );
+        assert!(serde_json::to_vec(&page).unwrap().len() <= super::MAX_HIST_PAGE_JSON_BYTES);
+        let stored = store.list_messages_latest("s1".into(), 1).await.unwrap();
+        assert_eq!(stored.messages[0].content, content);
     }
 
     #[tokio::test]
