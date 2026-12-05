@@ -13,7 +13,8 @@ pub fn should_follow(
     height: f32,
     visible: f32,
 ) -> bool {
-    new_len > old_len && (old_len == 0 || prefix > 0) && -y >= height - visible - 8.0
+    (new_len == old_len || (new_len > old_len && (old_len == 0 || prefix > 0)))
+        && -y >= height - visible - 8.0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,43 +93,48 @@ pub fn flatten(thread: &Thread, session: &str) -> Vec<ThreadRow> {
         if msg.kind == HistKind::Shell {
             let matched = completed.iter().enumerate().find(|(i, run)| {
                 !used[*i]
-                    && !run.command.is_empty()
-                    && run.command == msg.content
-                    && msg.seq > run.baseline_seq
-                    && match run.status {
-                        Some((remoru_protocol::chat::ShellExitStatus::Exited, code)) => {
-                            matches!(
-                                msg.status,
-                                remoru_protocol::hist::HistStatus::Complete
-                                    | remoru_protocol::hist::HistStatus::Failed
-                            ) && code == msg.exit_code
-                        }
-                        Some((remoru_protocol::chat::ShellExitStatus::Aborted, _)) => {
-                            msg.status == remoru_protocol::hist::HistStatus::Interrupted
-                        }
-                        None => false,
-                    }
+                    && (run.history_seq == Some(msg.seq)
+                        || (run.history_seq.is_none()
+                            && !run.command.is_empty()
+                            && run.command == msg.content
+                            && msg.seq > run.baseline_seq
+                            && match run.status {
+                                Some((remoru_protocol::chat::ShellExitStatus::Exited, code)) => {
+                                    matches!(
+                                        msg.status,
+                                        remoru_protocol::hist::HistStatus::Complete
+                                            | remoru_protocol::hist::HistStatus::Failed
+                                    ) && code == msg.exit_code
+                                }
+                                Some((remoru_protocol::chat::ShellExitStatus::Aborted, _)) => {
+                                    msg.status == remoru_protocol::hist::HistStatus::Interrupted
+                                }
+                                None => false,
+                            }))
             });
             if let Some((i, run)) = matched {
                 used[i] = true;
                 shell_rows(&mut rows, run);
             } else if let Some(run) = live.filter(|run| {
                 !live_used
-                    && !run.command.is_empty()
-                    && run.command == msg.content
-                    && msg.seq > run.baseline_seq
-                    && msg.status == remoru_protocol::hist::HistStatus::Running
-                    && thread
-                        .history
-                        .iter()
-                        .filter(|candidate| {
-                            candidate.kind == HistKind::Shell
-                                && candidate.status == remoru_protocol::hist::HistStatus::Running
-                                && candidate.seq > run.baseline_seq
-                                && candidate.content == run.command
-                        })
-                        .count()
-                        == 1
+                    && (run.history_seq == Some(msg.seq)
+                        || (run.history_seq.is_none()
+                            && !run.command.is_empty()
+                            && run.command == msg.content
+                            && msg.seq > run.baseline_seq
+                            && msg.status == remoru_protocol::hist::HistStatus::Running
+                            && thread
+                                .history
+                                .iter()
+                                .filter(|candidate| {
+                                    candidate.kind == HistKind::Shell
+                                        && candidate.status
+                                            == remoru_protocol::hist::HistStatus::Running
+                                        && candidate.seq > run.baseline_seq
+                                        && candidate.content == run.command
+                                })
+                                .count()
+                                == 1))
             }) {
                 live_used = true;
                 shell_rows(&mut rows, run);
@@ -150,7 +156,13 @@ pub fn flatten(thread: &Thread, session: &str) -> Vec<ThreadRow> {
         }
     }
     for (i, run) in completed.iter().enumerate() {
-        if !used[i] {
+        if !used[i]
+            && !thread.rewind_for(session).is_some_and(|seq| {
+                run.history_seq
+                    .unwrap_or(run.baseline_seq.saturating_add(1))
+                    >= seq
+            })
+        {
             shell_rows(&mut rows, run);
         }
     }
@@ -173,7 +185,14 @@ pub fn flatten(thread: &Thread, session: &str) -> Vec<ThreadRow> {
             ChatStatus::Completed => {}
         }
     }
-    if let Some(run) = live.filter(|_| !live_used) {
+    if let Some(run) = live.filter(|run| {
+        !live_used
+            && !thread.rewind_for(session).is_some_and(|seq| {
+                run.history_seq
+                    .unwrap_or(run.baseline_seq.saturating_add(1))
+                    >= seq
+            })
+    }) {
         shell_rows(&mut rows, run);
     }
     if thread.truncated_sessions.contains(session) {

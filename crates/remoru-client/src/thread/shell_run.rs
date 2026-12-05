@@ -8,6 +8,7 @@ pub struct ShellRun {
     pub run_id: String,
     pub command: String,
     pub baseline_seq: u64,
+    pub history_seq: Option<u64>,
     pub lines: VecDeque<String>,
     pub partial: String,
     pub truncated: bool,

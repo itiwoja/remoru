@@ -397,7 +397,7 @@ fn follow_only_when_rows_append_near_bottom() {
     assert!(should_follow(3, 4, 3, -92.0, 200.0, 100.0));
     assert!(!should_follow(3, 4, 3, -50.0, 200.0, 100.0));
     assert!(!should_follow(3, 4, 0, -100.0, 200.0, 100.0));
-    assert!(!should_follow(3, 3, 3, -100.0, 200.0, 100.0));
+    assert!(should_follow(3, 3, 2, -100.0, 200.0, 100.0));
 }
 
 #[test]
@@ -427,5 +427,242 @@ fn edit_failed_send_restores_history_and_draft() {
         composer.on_chat_send("s", Err(error), &mut t, &mut Models::default(), cx);
         assert_eq!(composer.draft("s"), "original");
         assert!(flatten(&t, "s").iter().any(|r| r.text == "later"));
+    });
+}
+
+fn shell_message(seq: u64, command: &str, status: &str) -> HistMessage {
+    serde_json::from_value(serde_json::json!({"seq":seq,"role":"user","kind":"shell","content":command,"status":status,"exitCode":0,"createdAt":""})).unwrap()
+}
+
+#[test]
+fn rewind_hides_and_removes_completed_shell_after_boundary() {
+    use remoru_protocol::chat::{ShellChunk, ShellExit};
+    with_cx(|cx| {
+        let mut t = Thread::default();
+        t.on_hist_load(
+            "s",
+            true,
+            Ok(loaded(vec![
+                message(1, "edit"),
+                shell_message(2, "ls", "complete"),
+            ])),
+            cx,
+        );
+        t.start_shell("s", "shell", "ls", 1);
+        t.on_shell_chunk(
+            ShellChunk {
+                session_id: "s".into(),
+                run_id: "shell".into(),
+                data: "output\n".into(),
+            },
+            cx,
+        );
+        t.on_shell_exit(
+            ShellExit {
+                session_id: "s".into(),
+                run_id: "shell".into(),
+                status: ShellExitStatus::Exited,
+                exit_code: Some(0),
+                truncated: false,
+            },
+            cx,
+        );
+        assert!(flatten(&t, "s").iter().any(|r| r.text == "output"));
+        t.edit("s", 1).unwrap();
+        assert!(!flatten(&t, "s").iter().any(|r| r.text == "output"));
+        t.finish_rewind_for("s", true);
+        assert!(!flatten(&t, "s").iter().any(|r| r.text == "output"));
+    });
+}
+
+#[test]
+fn restored_shell_chunks_reconcile_with_history_without_manual_command() {
+    use remoru_protocol::chat::{ShellChunk, ShellExit};
+    with_cx(|cx| {
+        let mut t = Thread::default();
+        t.on_active_runs(
+            &[ActiveRun {
+                session_id: "s".into(),
+                run_id: "shell".into(),
+                kind: RunKind::Shell,
+            }],
+            cx,
+        );
+        t.on_hist_load(
+            "s",
+            true,
+            Ok(loaded(vec![
+                shell_message(1, "ls", "running"),
+                message(2, "later"),
+            ])),
+            cx,
+        );
+        t.on_shell_chunk(
+            ShellChunk {
+                session_id: "s".into(),
+                run_id: "shell".into(),
+                data: "output\n".into(),
+            },
+            cx,
+        );
+        t.on_shell_exit(
+            ShellExit {
+                session_id: "s".into(),
+                run_id: "shell".into(),
+                status: ShellExitStatus::Exited,
+                exit_code: Some(0),
+                truncated: false,
+            },
+            cx,
+        );
+        t.on_hist_load(
+            "s",
+            true,
+            Ok(loaded(vec![
+                shell_message(1, "ls", "complete"),
+                message(2, "later"),
+            ])),
+            cx,
+        );
+        let rows = flatten(&t, "s");
+        assert_eq!(
+            rows.iter().filter(|r| r.kind == RowKind::ShellHead).count(),
+            1
+        );
+        assert!(
+            rows.iter().position(|r| r.text == "output").unwrap()
+                < rows.iter().position(|r| r.text == "later").unwrap()
+        );
+    });
+}
+
+#[test]
+fn welcome_then_replayed_failed_done_preserves_error() {
+    with_cx(|cx| {
+        let mut t = Thread::default();
+        t.on_active_runs(
+            &[ActiveRun {
+                session_id: "s".into(),
+                run_id: "r".into(),
+                kind: RunKind::Chat,
+            }],
+            cx,
+        );
+        t.on_active_runs(&[], cx);
+        let mut result = done(false);
+        result.status = ChatStatus::Failed;
+        result.error = Some(
+            serde_json::from_value(
+                serde_json::json!({"code":"AUTH_FAILED","message":"sign in required"}),
+            )
+            .unwrap(),
+        );
+        t.on_chat_done(result, cx);
+        assert!(
+            flatten(&t, "s")
+                .iter()
+                .any(|r| r.text == "sign in required")
+        );
+    });
+}
+
+#[test]
+fn finished_shell_replay_restores_original_card_after_welcome() {
+    use remoru_protocol::chat::{ShellChunk, ShellExit};
+    with_cx(|cx| {
+        let mut t = Thread::default();
+        t.on_hist_load("s", true, Ok(loaded(vec![message(1, "before")])), cx);
+        t.start_shell("s", "shell", "pwd", 1);
+        t.on_shell_chunk(
+            ShellChunk {
+                session_id: "s".into(),
+                run_id: "shell".into(),
+                data: "first\n".into(),
+            },
+            cx,
+        );
+        t.on_hist_load(
+            "s",
+            true,
+            Ok(loaded(vec![
+                message(1, "before"),
+                shell_message(2, "pwd", "running"),
+            ])),
+            cx,
+        );
+        t.on_active_runs(&[], cx);
+        t.on_shell_chunk(
+            ShellChunk {
+                session_id: "s".into(),
+                run_id: "shell".into(),
+                data: "second\n".into(),
+            },
+            cx,
+        );
+        t.on_shell_exit(
+            ShellExit {
+                session_id: "s".into(),
+                run_id: "shell".into(),
+                status: ShellExitStatus::Exited,
+                exit_code: Some(0),
+                truncated: false,
+            },
+            cx,
+        );
+        t.on_hist_load(
+            "s",
+            true,
+            Ok(loaded(vec![
+                message(1, "before"),
+                shell_message(2, "pwd", "complete"),
+                message(3, "after"),
+            ])),
+            cx,
+        );
+        let rows = flatten(&t, "s");
+        assert_eq!(
+            rows.iter().filter(|r| r.kind == RowKind::ShellHead).count(),
+            1
+        );
+        let texts: Vec<_> = rows.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec!["before", "pwd", "first", "second", "0", "after"]
+        );
+    });
+}
+
+#[test]
+fn follow_single_growing_row_but_not_prepended_history() {
+    use remoru_client::thread::rows::should_follow;
+    assert!(should_follow(1, 1, 0, -100.0, 200.0, 100.0));
+    assert!(should_follow(2, 2, 0, -100.0, 200.0, 100.0));
+    assert!(!should_follow(1, 1, 0, -50.0, 200.0, 100.0));
+    assert!(!should_follow(1, 2, 0, -100.0, 200.0, 100.0));
+}
+
+#[test]
+fn rewind_success_prunes_shells_after_switching_session() {
+    with_cx(|cx| {
+        let mut t = Thread::default();
+        t.on_hist_load(
+            "s",
+            true,
+            Ok(loaded(vec![
+                message(1, "edit"),
+                shell_message(2, "pwd", "complete"),
+            ])),
+            cx,
+        );
+        let mut run = ShellRun::default();
+        run.command = "pwd".into();
+        run.history_seq = Some(2);
+        run.append("output\n");
+        t.completed_shells.insert("s".into(), vec![run]);
+        t.edit("s", 1).unwrap();
+        t.on_hist_load("other", true, Ok(loaded(vec![message(1, "other")])), cx);
+        t.finish_rewind_for("s", true);
+        assert!(t.completed_shells["s"].is_empty());
+        assert_eq!(t.history[0].content, "other");
     });
 }

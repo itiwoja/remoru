@@ -27,10 +27,12 @@ pub struct Thread {
     pub has_more: bool,
     /// セッション → 走っている AI の `runId`
     pub chat_runs: HashMap<String, String>,
+    pub pending_chat_done: HashMap<String, String>,
     /// セッション → 走っているシェルの `runId`
     pub shell_runs: HashMap<String, String>,
     pub live_chats: HashMap<String, chat_run::ChatRun>,
     pub live_shells: HashMap<String, shell_run::ShellRun>,
+    pub pending_shells: HashMap<String, shell_run::ShellRun>,
     pub completed_shells: HashMap<String, Vec<shell_run::ShellRun>>,
     pub truncated_sessions: HashSet<String>,
     pub chat_outcomes: HashMap<String, (ChatStatus, Option<ErrorBody>)>,
@@ -58,6 +60,23 @@ impl Thread {
     }
     /// `conn.welcome` の `activeRuns`（切断中も動いていた実行）。
     pub fn on_active_runs(&mut self, runs: &[ActiveRun], _cx: &mut Cx<'_>) {
+        for (session, id) in &self.chat_runs {
+            if !runs
+                .iter()
+                .any(|r| r.kind == RunKind::Chat && &r.session_id == session)
+            {
+                self.pending_chat_done.insert(session.clone(), id.clone());
+            } else {
+                self.pending_chat_done.remove(session);
+            }
+        }
+        for (session, run) in &self.live_shells {
+            if !runs.iter().any(|r| {
+                r.kind == RunKind::Shell && &r.session_id == session && r.run_id == run.run_id
+            }) {
+                self.pending_shells.insert(run.run_id.clone(), run.clone());
+            }
+        }
         self.live_chats.retain(|session, _| {
             runs.iter().any(|run| {
                 run.kind == RunKind::Chat
@@ -97,6 +116,7 @@ impl Thread {
             self.history.sort_by_key(|m| m.seq);
             self.history.dedup_by_key(|m| m.seq);
             self.has_more = loaded.has_more;
+            self.reconcile_shells(session_id);
         }
     }
 
@@ -115,6 +135,7 @@ impl Thread {
             all.dedup_by_key(|m| m.seq);
             self.history = all;
             self.has_more = loaded.has_more;
+            self.reconcile_shells(_session_id);
         }
     }
 
@@ -127,6 +148,7 @@ impl Thread {
             return;
         }
         self.chat_runs.insert(msg.session_id.clone(), msg.run_id);
+        self.pending_chat_done.remove(&msg.session_id);
         self.chat_outcomes.remove(&msg.session_id);
         self.live_chats
             .entry(msg.session_id)
@@ -135,9 +157,13 @@ impl Thread {
     }
 
     pub fn on_chat_done(&mut self, msg: ChatDone, cx: &mut Cx<'_>) {
-        if self.chat_runs.get(&msg.session_id) != Some(&msg.run_id) {
+        let active = self.chat_runs.get(&msg.session_id) == Some(&msg.run_id);
+        let pending = self.pending_chat_done.get(&msg.session_id) == Some(&msg.run_id)
+            && !self.chat_runs.contains_key(&msg.session_id);
+        if !active && !pending {
             return;
         }
+        self.pending_chat_done.remove(&msg.session_id);
         self.chat_runs.remove(&msg.session_id);
         self.live_chats.remove(&msg.session_id);
         if msg.status == ChatStatus::Completed {
@@ -171,17 +197,29 @@ impl Thread {
         }
         self.shell_runs
             .insert(msg.session_id.clone(), msg.run_id.clone());
-        let run = self.live_shells.entry(msg.session_id).or_default();
+        let restored = self.pending_shells.remove(&msg.run_id).unwrap_or_default();
+        let run = self
+            .live_shells
+            .entry(msg.session_id.clone())
+            .or_insert(restored);
         run.run_id = msg.run_id;
         run.append(&msg.data);
+        self.reconcile_shells(&msg.session_id);
     }
 
     pub fn on_shell_exit(&mut self, msg: ShellExit, cx: &mut Cx<'_>) {
-        if self.shell_runs.get(&msg.session_id) != Some(&msg.run_id) {
+        if self.shell_runs.get(&msg.session_id) != Some(&msg.run_id)
+            && !(!self.shell_runs.contains_key(&msg.session_id)
+                && self.pending_shells.contains_key(&msg.run_id))
+        {
             return;
         }
         self.shell_runs.remove(&msg.session_id);
-        let mut run = self.live_shells.remove(&msg.session_id).unwrap_or_default();
+        let mut run = self
+            .live_shells
+            .remove(&msg.session_id)
+            .or_else(|| self.pending_shells.remove(&msg.run_id))
+            .unwrap_or_default();
         run.run_id = msg.run_id;
         run.status = Some((msg.status, msg.exit_code));
         run.truncated |= msg.truncated;
@@ -189,6 +227,7 @@ impl Thread {
             .entry(msg.session_id.clone())
             .or_default()
             .push(run);
+        self.reconcile_shells(&msg.session_id);
         cx.send(
             ReqKind::HistLoad {
                 session_id: msg.session_id.clone(),
@@ -225,14 +264,97 @@ impl Thread {
     pub fn finish_rewind_for(&mut self, session: &str, success: bool) {
         if self.rewind_for(session).is_some() {
             let same_history = self.history_session.as_deref().is_none_or(|s| s == session);
+            if success
+                && !same_history
+                && let Some(seq) = self.rewind_from
+            {
+                self.prune_shells(session, seq);
+            }
             self.finish_rewind(success && same_history);
         }
     }
     pub fn finish_rewind(&mut self, success: bool) {
         if success && let Some(seq) = self.rewind_from {
             self.history.retain(|m| m.seq < seq);
+            if let Some(session) = self
+                .rewind_session
+                .as_ref()
+                .or(self.history_session.as_ref())
+                .cloned()
+            {
+                self.prune_shells(&session, seq);
+            }
         }
         self.rewind_from = None;
         self.rewind_session = None;
+    }
+
+    fn prune_shells(&mut self, session: &str, seq: u64) {
+        if let Some(runs) = self.completed_shells.get_mut(session) {
+            runs.retain(|run| {
+                run.history_seq
+                    .unwrap_or(run.baseline_seq.saturating_add(1))
+                    < seq
+            });
+        }
+    }
+
+    fn reconcile_shells(&mut self, session: &str) {
+        if self.history_session.as_deref() != Some(session) {
+            return;
+        }
+        use remoru_protocol::hist::{HistKind, HistStatus};
+        let mut used: HashSet<u64> = self
+            .completed_shells
+            .get(session)
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.history_seq)
+            .collect();
+        if let Some(seq) = self.live_shells.get(session).and_then(|r| r.history_seq) {
+            used.insert(seq);
+        }
+        let history = &self.history;
+        let mut associate = |run: &mut shell_run::ShellRun| {
+            if run.history_seq.is_some() {
+                return;
+            }
+            let candidates: Vec<_> = history
+                .iter()
+                .filter(|m| {
+                    m.kind == HistKind::Shell
+                        && m.seq > run.baseline_seq
+                        && !used.contains(&m.seq)
+                        && (run.command.is_empty() || m.content == run.command)
+                        && match run.status {
+                            None => m.status == HistStatus::Running,
+                            Some((remoru_protocol::chat::ShellExitStatus::Exited, code)) => {
+                                m.status == HistStatus::Running
+                                    || (matches!(
+                                        m.status,
+                                        HistStatus::Complete | HistStatus::Failed
+                                    ) && m.exit_code == code)
+                            }
+                            Some((remoru_protocol::chat::ShellExitStatus::Aborted, _)) => {
+                                matches!(m.status, HistStatus::Running | HistStatus::Interrupted)
+                            }
+                        }
+                })
+                .collect();
+            if candidates.len() == 1 {
+                let m = candidates[0];
+                run.history_seq = Some(m.seq);
+                run.command = m.content.clone();
+                used.insert(m.seq);
+            }
+        };
+        if let Some(run) = self.live_shells.get_mut(session) {
+            associate(run);
+        }
+        if let Some(runs) = self.completed_shells.get_mut(session) {
+            for run in runs {
+                associate(run);
+            }
+        }
     }
 }
