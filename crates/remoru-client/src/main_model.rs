@@ -204,6 +204,7 @@ impl MainModel {
         match env.kind.as_str() {
             "repo.changed" => {
                 if let Ok(m) = parse::<RepoChanged>(&env.data) {
+                    self.modals.on_repo_changed(&m);
                     self.sidebar.on_repo_changed(m, &mut cx);
                 }
             }
@@ -311,7 +312,8 @@ impl MainModel {
                     let current = self.sidebar.load_gen();
                     self.thread.on_hist_load(
                         &session_id,
-                        generation == current,
+                        generation == current
+                            && self.sidebar.accepts_history(&session_id, generation),
                         parse_result::<HistLoadResponse>(result),
                         &mut cx,
                     );
@@ -323,7 +325,8 @@ impl MainModel {
                     let current = self.sidebar.load_gen();
                     self.thread.on_hist_more(
                         &session_id,
-                        generation == current,
+                        generation == current
+                            && self.sidebar.accepts_history(&session_id, generation),
                         parse_result::<HistLoadResponse>(result),
                         &mut cx,
                     );

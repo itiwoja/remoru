@@ -2,7 +2,7 @@
 //!
 //! 担当ファイル：このファイル・`view/sidebar.rs`・`wire/sidebar.rs`・`ui/sidebar.slint`。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use remoru_protocol::ErrorBody;
 use remoru_protocol::hist::HistLoad;
@@ -25,6 +25,7 @@ pub struct Selection {
 #[derive(Debug, Clone, Default)]
 pub struct Sidebar {
     pub repos: Vec<RepoInfo>,
+    pub expanded: HashSet<String>,
     /// `repoId` → ワークツリー
     pub trees: HashMap<String, Vec<WorktreeInfo>>,
     pub selected: Option<Selection>,
@@ -33,6 +34,29 @@ pub struct Sidebar {
 }
 
 impl Sidebar {
+    pub fn expand_repo(&mut self, repo_id: &str, cx: &mut Cx<'_>) {
+        if self.expanded.insert(repo_id.to_owned()) && !self.trees.contains_key(repo_id) {
+            self.request_tree_list(repo_id, cx);
+        }
+    }
+
+    pub fn select_worktree(&mut self, repo_id: &str, session_id: &str, cx: &mut Cx<'_>) {
+        self.selected = Some(Selection {
+            repo_id: repo_id.to_owned(),
+            session_id: session_id.to_owned(),
+        });
+        self.bump_load_gen();
+        self.send_hist_load(cx);
+    }
+
+    pub fn accepts_history(&self, session: &str, generation: u64) -> bool {
+        self.load_gen == generation
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|s| s.session_id == session)
+    }
+
     /// 読み込みの世代（`MainModel` が `hist.load` の応答の採否に使う）。
     pub fn load_gen(&self) -> u64 {
         self.load_gen
@@ -72,7 +96,7 @@ impl Sidebar {
 
     /// 選択中のワークツリーの履歴を読む（世代を進めてから）。
     pub fn request_hist_load(&mut self, cx: &mut Cx<'_>) {
-        let Some(sel) = self.selected.clone() else {
+        let Some(sel) = &self.selected else {
             return;
         };
         if cx.tracker.is_pending(&ReqKind::HistLoad {
@@ -81,7 +105,15 @@ impl Sidebar {
         }) {
             return;
         }
-        let generation = self.bump_load_gen();
+        self.bump_load_gen();
+        self.send_hist_load(cx);
+    }
+
+    fn send_hist_load(&mut self, cx: &mut Cx<'_>) {
+        let Some(sel) = self.selected.clone() else {
+            return;
+        };
+        let generation = self.load_gen;
         cx.send(
             ReqKind::HistLoad {
                 session_id: sel.session_id.clone(),

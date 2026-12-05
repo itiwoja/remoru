@@ -1,4 +1,12 @@
-// tree-create の部品と状態。#21 の担当が埋める（U1 は global の置き場だけ）。
-export global TreeCreateState {
-    in property <bool> visible: false;
+import { Theme } from "theme.slint";
+import { Tr } from "strings.slint";
+import { ImeInput } from "widgets.slint";
+export global TreeCreateState { in property <bool> visible: false; }
+export component TreeCreateForm inherits VerticalLayout {
+    in-out property <string> branch;
+    in-out property <string> base;
+    Text { text: Tr.s.tree-branch; color: Theme.text; }
+    ImeInput { height: 32px; text <=> root.branch; }
+    Text { text: Tr.s.tree-base-branch; color: Theme.text; }
+    ImeInput { height: 32px; text <=> root.base; }
 }

@@ -1,6 +1,8 @@
 // SCR-001 本体：タブレール・サイドバー・チャット・ファイルペインの 4 列。
 import { Theme } from "theme.slint";
 import { Tr } from "strings.slint";
+import { Sidebar } from "sidebar.slint";
+import { ModalOverlay, ModalState } from "modal.slint";
 
 export global MainState {
     in property <length> sidebar-width: 264px;
@@ -25,6 +27,7 @@ export component MainScreen inherits Rectangle {
         if MainState.sidebar-open : Rectangle {
             width: MainState.sidebar-width;
             background: Theme.sidebar;
+            Sidebar { height: parent.height - 38px; }
             Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
             Text {
                 x: 12px;
@@ -60,4 +63,5 @@ export component MainScreen inherits Rectangle {
             }
         }
     }
+    if ModalState.visible : ModalOverlay { }
 }

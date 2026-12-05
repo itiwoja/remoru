@@ -1,4 +1,35 @@
-// sidebar の部品と状態。#21 の担当が埋める（U1 は global の置き場だけ）。
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Tr } from "strings.slint";
+
 export global SidebarState {
     in property <bool> visible: false;
+    in property <[string]> rows;
+    in property <[int]> kinds;
+    callback action(int, int);
+    callback add();
+}
+export component Sidebar inherits Rectangle {
+    background: Theme.sidebar;
+    VerticalLayout {
+        padding: 10px; spacing: 4px;
+        HorizontalLayout {
+            Text { text: Tr.s.sidebar-projects; color: Theme.text-2; vertical-alignment: center; }
+            Rectangle { width: 28px; height: 28px; Text { text: "+"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; } TouchArea { clicked => { SidebarState.add(); } } }
+        }
+        ListView {
+            vertical-stretch: 1;
+            for row[index] in SidebarState.rows : Rectangle {
+                height: 34px; background: transparent;
+                HorizontalLayout {
+                    spacing: 2px;
+                    Text { text: row; color: Theme.text; overflow: elide; vertical-alignment: center; }
+                    Rectangle { width: 26px; Text { text: SidebarState.kinds[index] == 0 ? "+" : ""; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; } TouchArea { clicked => { if SidebarState.kinds[index] == 0 { SidebarState.action(index, 1); } } } }
+                    Rectangle { width: 26px; Text { text: "×"; color: Theme.text-2; horizontal-alignment: center; vertical-alignment: center; } TouchArea { clicked => { SidebarState.action(index, 2); } } }
+                }
+                TouchArea { width: parent.width - 52px; clicked => { SidebarState.action(index, 0); } }
+            }
+        }
+        Text { text: Tr.s.sidebar-settings; color: Theme.text-2; }
+    }
 }
