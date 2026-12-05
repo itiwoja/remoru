@@ -1,0 +1,125 @@
+name: Release
+# 設計：docs/design/03_architecture.md「導入 > 配布」
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # 版の名前。タグなら v を外したもの、手で動かしたときは短い SHA（ブランチ名の / をパスに入れない）
+  VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.sha }}
+
+jobs:
+  host-linux:
+    # glibc 2.35 以降で動かすため 22.04 でビルドする
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-host
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Web のビルド（ホストに埋め込む）
+        working-directory: web
+        run: npm ci && npm run build
+      - name: ホストのビルド
+        run: cargo build -p remoru-host --release --locked
+      - name: まとめる
+        run: |
+          ver="${VERSION#v}"; [[ "$GITHUB_REF" == refs/tags/v* ]] || ver="${ver:0:7}"
+          mkdir -p dist/pkg
+          cp target/release/remoru-host dist/pkg/remoru
+          cp docs/setup.md dist/pkg/
+          tar -C dist/pkg -czf "dist/remoru-${ver}-x86_64-linux.tar.gz" remoru setup.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  client-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: システムライブラリ
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-client-linux
+      - name: exe のビルド
+        run: cargo build -p remoru-client --release --locked
+      - name: まとめる
+        run: |
+          ver="${VERSION#v}"; [[ "$GITHUB_REF" == refs/tags/v* ]] || ver="${ver:0:7}"
+          mkdir -p dist
+          tar -C target/release -czf "dist/remoru-client-${ver}-x86_64-linux.tar.gz" remoru-client
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  client-windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-exe-x86_64-pc-windows-msvc
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-xwin
+      - name: xwin の SDK キャッシュ
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/cargo-xwin
+          key: cargo-xwin-sdk-v1
+      - name: exe のビルド
+        run: cargo xwin build -p remoru-client --release --locked --target x86_64-pc-windows-msvc
+      - name: まとめる
+        run: |
+          ver="${VERSION#v}"; [[ "$GITHUB_REF" == refs/tags/v* ]] || ver="${ver:0:7}"
+          mkdir -p dist
+          (cd target/x86_64-pc-windows-msvc/release && zip -q "$GITHUB_WORKSPACE/dist/remoru-client-${ver}-x86_64-windows.zip" remoru-client.exe)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    # タグの push のときだけ下書きのリリースを作る（workflow_dispatch はビルドの確認だけ）
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [host-linux, client-linux, client-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: SHA256SUMS
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: 下書きのリリース
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" dist/*
+          --repo "$GITHUB_REPOSITORY" --draft --generate-notes
+          --title "$GITHUB_REF_NAME"
