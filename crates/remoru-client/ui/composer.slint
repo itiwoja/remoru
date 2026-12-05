@@ -1,4 +1,48 @@
-// composer の部品と状態。#21 の担当が埋める（U1 は global の置き場だけ）。
+import { Theme } from "theme.slint";
+import { Tr } from "strings.slint";
+import { ImeInput, AppButton } from "widgets.slint";
+import { ModelMenu } from "model-menu.slint";
+
 export global ComposerState {
     in property <bool> visible: false;
+    in-out property <string> draft;
+    in property <bool> shell-mode;
+    in property <bool> fresh;
+    in property <bool> signin-required;
+    in property <string> button-label;
+    in property <bool> enabled;
+    callback draft-changed(string);
+    callback action();
+    callback signin();
+}
+export component ComposerPanel inherits Rectangle {
+    height: 144px;
+    background: transparent;
+    VerticalLayout {
+        padding-left: 24px; padding-right: 24px; padding-bottom: 20px; spacing: 4px;
+        if ComposerState.fresh : Text { text: Tr.s.chat-harness-fresh; color: Theme.text-2; }
+        if ComposerState.signin-required : HorizontalLayout {
+            Text { text: Tr.s.chat-signin-required; color: Theme.text-2; }
+            AppButton { label: Tr.s.chat-signin-open; clicked => { ComposerState.signin(); } }
+        }
+        Rectangle {
+            border-radius: 16px; border-width: 1px; border-color: Theme.border; background: Theme.panel;
+            VerticalLayout {
+                padding: 12px; spacing: 6px;
+                ImeInput {
+                    height: 44px; placeholder: Tr.s.chat-placeholder;
+                    text <=> ComposerState.draft;
+                    changed text => { ComposerState.draft-changed(self.text); }
+                    accepted => { ComposerState.action(); }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    if ComposerState.shell-mode : Text { text: "$ shell"; color: Theme.text; font-family: Theme.mono; }
+                    Rectangle { horizontal-stretch: 1; }
+                    ModelMenu { }
+                    AppButton { width: 80px; label: ComposerState.button-label; primary: true; clicked => { if ComposerState.enabled { ComposerState.action(); } } }
+                }
+            }
+        }
+    }
 }

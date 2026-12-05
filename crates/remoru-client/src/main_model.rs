@@ -221,6 +221,11 @@ impl MainModel {
             }
             "chat.done" => {
                 if let Ok(m) = parse::<ChatDone>(&env.data) {
+                    if crate::thread::active_chat_run(&self.thread, &m.session_id)
+                        == Some(m.run_id.as_str())
+                    {
+                        self.composer.on_run_finished(&m.session_id);
+                    }
                     self.thread.on_chat_done(m, &mut cx);
                 }
             }
@@ -231,6 +236,11 @@ impl MainModel {
             }
             "shell.exit" => {
                 if let Ok(m) = parse::<ShellExit>(&env.data) {
+                    if crate::thread::active_shell_run(&self.thread, &m.session_id)
+                        == Some(m.run_id.as_str())
+                    {
+                        self.composer.on_run_finished(&m.session_id);
+                    }
                     self.thread.on_shell_exit(m, &mut cx);
                 }
             }
