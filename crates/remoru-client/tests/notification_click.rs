@@ -166,3 +166,62 @@ fn a_session_missing_from_the_loaded_list_is_dropped_and_not_applied_later() {
     tick_event(&mut app);
     assert_eq!(selected(&app), None);
 }
+
+fn tree_requests(effects: &[remoru_client::app::Effect]) -> Vec<String> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            remoru_client::app::Effect::Send { id, kind, .. } if kind == "tree.list" => {
+                Some(id.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn disconnect_while_the_tree_list_is_loading_refetches_it_on_reconnect() {
+    let mut app = app();
+    app.switch_host("a").unwrap();
+    welcome(&mut app);
+    // repo.list は届いたが、tree.list はまだ（通知クリックが展開を要求した）
+    app.main.sidebar.repos = vec![RepoInfo {
+        repo_id: "repo".into(),
+        name: "p".into(),
+        default_branch: "main".into(),
+        harness: HarnessKind::Pi,
+        status: RepoStatus::Ready,
+    }];
+    let (effects, _) = app.open_notification_thread(Some("a"), "s1", 0);
+    assert_eq!(tree_requests(&effects).len(), 1);
+    // 応答の前に切断 → 再接続
+    app.on_event(&ConnEvent::Closed);
+    let effects = app.on_event(&ConnEvent::Welcome {
+        welcome: ConnWelcome {
+            host_version: "0.1.0".into(),
+            current_seq: 0,
+            capabilities: vec![],
+            active_runs: vec![],
+        },
+        reconnect: true,
+    });
+    let ids = tree_requests(&effects);
+    assert_eq!(ids.len(), 1, "展開済みで未取得のツリーは取り直す");
+    app.main.sidebar.repos = vec![RepoInfo {
+        repo_id: "repo".into(),
+        name: "p".into(),
+        default_branch: "main".into(),
+        harness: HarnessKind::Pi,
+        status: RepoStatus::Ready,
+    }];
+    app.on_event(&ConnEvent::Message(Envelope {
+        v: PROTOCOL_VERSION,
+        id: "h".into(),
+        kind: "tree.list".into(),
+        r#ref: Some(ids[0].clone()),
+        seq: None,
+        data: serde_json::json!({"worktrees":[{"branch":"s1","isMain":false,"sessionId":"s1"}]}),
+        error: None,
+    }));
+    assert_eq!(selected(&app).as_deref(), Some("s1"));
+}

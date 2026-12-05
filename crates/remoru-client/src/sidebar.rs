@@ -162,6 +162,17 @@ impl Sidebar {
             self.request_tree_list(&sel.repo_id, cx);
             self.request_hist_load(cx);
         }
+        // 展開済みなのに中身が未取得（取得中に切断した・失敗した）のリポジトリは取り直す
+        let mut missing: Vec<String> = self
+            .expanded
+            .iter()
+            .filter(|id| !self.trees.contains_key(*id))
+            .cloned()
+            .collect();
+        missing.sort();
+        for repo_id in missing {
+            self.request_tree_list(&repo_id, cx);
+        }
     }
 
     /// `repo.list` の応答。
