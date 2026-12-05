@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Tr } from "strings.slint";
-import { ImeInput, AppButton } from "widgets.slint";
+import { AppButton } from "widgets.slint";
 import { ModelMenu } from "model-menu.slint";
 
 export global ComposerState {
@@ -13,6 +13,7 @@ export global ComposerState {
     in property <bool> enabled;
     callback draft-changed(string);
     callback action();
+    callback key-action(bool, bool, bool, string) -> bool;
     callback signin();
 }
 export component ComposerPanel inherits Rectangle {
@@ -29,11 +30,25 @@ export component ComposerPanel inherits Rectangle {
             border-radius: 16px; border-width: 1px; border-color: Theme.border; background: Theme.panel;
             VerticalLayout {
                 padding: 12px; spacing: 6px;
-                ImeInput {
-                    height: 44px; placeholder: Tr.s.chat-placeholder;
-                    text <=> ComposerState.draft;
-                    changed text => { ComposerState.draft-changed(self.text); }
-                    accepted => { ComposerState.action(); }
+                Rectangle {
+                    height: 44px;
+                    if input.text == "" && input.preedit-text == "" : Text {
+                        text: Tr.s.chat-placeholder; color: Theme.text-3; font-size: Theme.font-size;
+                    }
+                    input := TextInput {
+                        text <=> ComposerState.draft;
+                        single-line: false; wrap: word-wrap;
+                        color: Theme.text; font-size: Theme.font-size;
+                        selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
+                        selection-foreground-color: Theme.text;
+                        edited => { ComposerState.draft-changed(self.text); }
+                        key-pressed(event) => {
+                            if event.text == Key.Return && ComposerState.key-action(event.modifiers.control || event.modifiers.meta, event.modifiers.shift, event.modifiers.alt, self.preedit-text) {
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
                 }
                 HorizontalLayout {
                     spacing: 6px;

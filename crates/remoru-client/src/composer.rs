@@ -11,6 +11,7 @@ use remoru_protocol::ErrorBody;
 use remoru_protocol::chat::{
     ChatAbort, ChatSend, ChatSendResponse, ShellAbort, ShellExec, ShellExecResponse,
 };
+use remoru_protocol::conn::{ActiveRun, RunKind};
 
 use crate::config::SendKey;
 use crate::main_model::Cx;
@@ -28,6 +29,13 @@ pub fn should_send_key(key: SendKey, ctrl: bool, shift: bool, preedit: bool) -> 
             SendKey::CtrlEnter => ctrl && !shift,
             SendKey::ShiftEnter => shift && !ctrl,
         }
+}
+
+pub struct KeyInput<'a> {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub preedit: &'a str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,6 +64,21 @@ pub struct Composer {
 }
 
 impl Composer {
+    pub fn on_active_runs(&mut self, runs: &[ActiveRun], thread: &Thread) {
+        self.stopping.retain(|session| {
+            runs.iter().any(|run| {
+                run.session_id == *session
+                    && match run.kind {
+                        RunKind::Chat => {
+                            active_chat_run(thread, session) == Some(run.run_id.as_str())
+                        }
+                        RunKind::Shell => {
+                            active_shell_run(thread, session) == Some(run.run_id.as_str())
+                        }
+                    }
+            })
+        });
+    }
     pub fn button_state(&self, session: &str, thread: &Thread) -> ButtonState {
         if self.stopping.contains(session) {
             return ButtonState::Stopping;
@@ -71,6 +94,27 @@ impl Composer {
             return ButtonState::Stop;
         }
         ButtonState::Send
+    }
+    pub fn on_key(
+        &mut self,
+        session: &str,
+        connected: bool,
+        thread: &Thread,
+        cx: &mut Cx<'_>,
+        key: KeyInput<'_>,
+    ) -> bool {
+        if key.alt
+            || !should_send_key(
+                cx.config.ui.send_key,
+                key.ctrl,
+                key.shift,
+                !key.preedit.is_empty(),
+            )
+        {
+            return false;
+        }
+        self.submit(session, connected, thread, cx);
+        true
     }
     pub fn submit(&mut self, session: &str, connected: bool, thread: &Thread, cx: &mut Cx<'_>) {
         if !connected || self.button_state(session, thread) != ButtonState::Send {

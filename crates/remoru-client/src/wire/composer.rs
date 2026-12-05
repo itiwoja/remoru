@@ -2,7 +2,7 @@
 use super::Ctx as WireCtx;
 use crate::{
     app::Effect,
-    composer::ButtonState,
+    composer::{ButtonState, KeyInput},
     config::{self, ChatPref},
     conn::ConnCommand,
     main_model::Cx,
@@ -135,9 +135,55 @@ pub fn bind(window: &AppWindow, ctx: &WireCtx) {
         effects(&c, out, config);
     });
     let c = ctx.clone();
+    window
+        .global::<ComposerState>()
+        .on_key_action(move |ctrl, shift, alt, preedit| {
+            let mut m = c.model.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = session(&m) else { return false };
+            let connected = m.conn.can_send();
+            let crate::app::AppModel { main, config, .. } = &mut *m;
+            let mut cx = Cx {
+                tracker: &mut main.tracker,
+                config,
+                now_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                effects: vec![],
+            };
+            let handled = main.composer.on_key(
+                &s,
+                connected,
+                &main.thread,
+                &mut cx,
+                KeyInput {
+                    ctrl,
+                    shift,
+                    alt,
+                    preedit: preedit.as_str(),
+                },
+            );
+            let out = cx.effects;
+            effects(&c, out, config);
+            handled
+        });
+    let c = ctx.clone();
+    let weak = window.as_weak();
     window.global::<ComposerState>().on_signin(move || {
         let mut m = c.model.lock().unwrap_or_else(|e| e.into_inner());
-        m.main.modals.open = crate::modals::ModalKind::AiSignin;
+        let Some(pref) = session(&m).and_then(|s| m.config.chat_pref(&s).cloned()) else {
+            return;
+        };
+        let connected = m.conn.can_send();
+        let crate::app::AppModel { main, config, .. } = &mut *m;
+        let mut cx = Cx {
+            tracker: &mut main.tracker,
+            config,
+            now_ms: main.signin.now_ms,
+            effects: vec![],
+        };
+        Models::open_signin(&pref, &mut main.signin, connected, &mut cx);
+        effects(&c, cx.effects, config);
+        if let Some(w) = weak.upgrade() {
+            w.global::<crate::ui::AiSigninState>().set_visible(true);
+        }
     });
     let c = ctx.clone();
     window

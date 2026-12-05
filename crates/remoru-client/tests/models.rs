@@ -82,3 +82,41 @@ fn selection_saved_per_session() {
     assert!(cx.config.chat_pref("b").is_none());
     assert_eq!(cx.effects, vec![remoru_client::app::Effect::SaveConfig]);
 }
+
+#[test]
+fn composer_signin_opens_selected_provider_and_refreshes_status() {
+    use remoru_client::{
+        app::Effect,
+        config::{ChatPref, Config},
+        conn::IdGen,
+        main_model::Cx,
+        models::Models,
+        rpc::RequestTracker,
+        signin::Signin,
+    };
+    use remoru_protocol::HarnessKind;
+    let mut tracker = RequestTracker::new(IdGen::default());
+    let mut config = Config::default();
+    let mut cx = Cx {
+        tracker: &mut tracker,
+        config: &mut config,
+        now_ms: 0,
+        effects: vec![],
+    };
+    let mut signin = Signin::default();
+    let pref = ChatPref {
+        harness: HarnessKind::Pi,
+        model: "anthropic/claude".into(),
+        effort: None,
+    };
+    Models::open_signin(&pref, &mut signin, true, &mut cx);
+    assert_eq!(
+        signin.target,
+        Some((HarnessKind::Pi, Some("anthropic".into())))
+    );
+    assert!(
+        cx.effects
+            .iter()
+            .any(|e| matches!(e, Effect::Send { kind, .. } if kind == "ai.signin.status"))
+    );
+}

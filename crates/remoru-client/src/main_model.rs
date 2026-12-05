@@ -135,6 +135,8 @@ impl MainModel {
             effects: Vec::new(),
         };
         self.sidebar.reload(&mut cx);
+        self.composer
+            .on_active_runs(&welcome.active_runs, &self.thread);
         self.thread.on_active_runs(&welcome.active_runs, &mut cx);
         self.models.on_welcome(welcome, &mut cx);
         self.signin.on_welcome(welcome, &mut cx);
@@ -270,7 +272,9 @@ impl MainModel {
             effects: Vec::new(),
         };
         for res in list {
-            let Resolved { kind, result, .. } = res;
+            let Resolved {
+                id, kind, result, ..
+            } = res;
             match kind {
                 ReqKind::RepoList => {
                     self.sidebar
@@ -304,6 +308,7 @@ impl MainModel {
                         &repo_id,
                         parse_result::<WorktreeInfo>(result),
                         &mut self.sidebar,
+                        &mut self.thread,
                         &mut cx,
                     );
                 }
@@ -351,10 +356,11 @@ impl MainModel {
                 }
                 ReqKind::AiSigninBegin { harness, provider } => {
                     self.signin
-                        .on_begin_response(harness, provider, result, &mut cx);
+                        .on_begin_response(&id, harness, provider, result, &mut cx);
                 }
                 ReqKind::AiSigninToken { harness, provider } => {
                     self.signin.on_token(
+                        &id,
                         harness,
                         provider,
                         parse_result::<AiSigninStatusResponse>(result),

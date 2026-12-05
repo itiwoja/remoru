@@ -49,6 +49,27 @@ impl Sidebar {
         self.send_hist_load(cx);
     }
 
+    /// 選択変更時は前の履歴を消してから新しい履歴を要求する。
+    pub fn select_and_clear(
+        &mut self,
+        repo_id: &str,
+        session_id: &str,
+        thread: &mut crate::thread::Thread,
+        cx: &mut Cx<'_>,
+    ) {
+        thread.on_hist_load(
+            session_id,
+            true,
+            Ok(remoru_protocol::hist::HistLoadResponse {
+                messages: Vec::new(),
+                oldest_seq: None,
+                has_more: false,
+            }),
+            cx,
+        );
+        self.select_worktree(repo_id, session_id, cx);
+    }
+
     pub fn accepts_history(&self, session: &str, generation: u64) -> bool {
         self.load_gen == generation
             && self

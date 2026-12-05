@@ -1,12 +1,14 @@
 import { Theme } from "theme.slint";
 import { Tr } from "strings.slint";
-import { AppButton, ImeInput, ReadOnlyText } from "widgets.slint";
+import { AppButton, ReadOnlyText } from "widgets.slint";
 import { ScrollView } from "std-widgets.slint";
 
 export global AiSigninState {
     in-out property <bool> visible: false;
     in property <[string]> rows;
     in property <string> target;
+    in-out property <string> token;
+    in-out property <int> token-generation;
     in property <string> url;
     in property <string> code;
     in property <bool> expired;
@@ -14,7 +16,7 @@ export global AiSigninState {
     in property <string> error;
     callback select(int);
     callback begin();
-    callback submit(string);
+    callback submit(string, int);
     callback open-url();
     callback refresh();
 }
@@ -70,8 +72,25 @@ export component AiSigninPanel inherits Rectangle {
                     if AiSigninState.target != "" : VerticalLayout {
                         spacing: 8px;
                         Text { text: Tr.s.ai-signin-method-token; color: Theme.text; }
-                        token := ImeInput { height: 36px; placeholder: Tr.s.ai-signin-token-placeholder; }
-                        AppButton { label: Tr.s.ai-signin-submit-token; clicked => { AiSigninState.submit(token.text); token.text = ""; } }
+                        Rectangle {
+                            height: 36px;
+                            if AiSigninState.token == "" && token-input.preedit-text == "" : Text {
+                                text: Tr.s.ai-signin-token-placeholder;
+                                color: Theme.text-3;
+                                font-size: Theme.font-size;
+                                vertical-alignment: center;
+                            }
+                            token-input := TextInput {
+                                text <=> AiSigninState.token;
+                                input-type: InputType.password;
+                                single-line: true;
+                                color: Theme.text;
+                                font-size: Theme.font-size;
+                                selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
+                                selection-foreground-color: Theme.text;
+                            }
+                        }
+                        AppButton { label: Tr.s.ai-signin-submit-token; clicked => { AiSigninState.submit(AiSigninState.token, AiSigninState.token-generation); AiSigninState.token = ""; } }
                     }
                 }
             }

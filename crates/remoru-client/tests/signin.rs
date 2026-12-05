@@ -39,20 +39,23 @@ fn begin_already_signed_in_returns_statuses() {
 #[test]
 fn begin_already_signed_in_response_routes_through_main_model() {
     use remoru_client::main_model::MainModel;
-    use remoru_client::rpc::ReqKind;
     use remoru_protocol::{Envelope, PROTOCOL_VERSION};
     let mut config = Config::default();
     let mut model = MainModel::new(IdGen::new(), &config);
+    let mut cx = Cx {
+        tracker: &mut model.tracker,
+        config: &mut config,
+        now_ms: 0,
+        effects: vec![],
+    };
     model
         .signin
-        .select(HarnessKind::Pi, Some("anthropic".into()));
-    let id = model.tracker.issue(
-        ReqKind::AiSigninBegin {
-            harness: HarnessKind::Pi,
-            provider: Some("anthropic".into()),
-        },
-        0,
-    );
+        .begin(HarnessKind::Pi, Some("anthropic".into()), &mut cx);
+    let id = match &cx.effects[0] {
+        Effect::Send { id, .. } => id.clone(),
+        _ => unreachable!(),
+    };
+    drop(cx);
     let env = Envelope {
         v: PROTOCOL_VERSION,
         id: "h-1".into(),
@@ -140,4 +143,135 @@ fn status_event_marks_signed_in() {
         statuses: vec![status(Some("anthropic"), true)],
     });
     assert!(s.completed);
+}
+
+#[test]
+fn stale_begin_response_is_ignored_after_retry_and_reselection() {
+    use remoru_client::main_model::MainModel;
+    use remoru_protocol::{Envelope, PROTOCOL_VERSION};
+    let mut config = Config::default();
+    let mut model = MainModel::new(IdGen::new(), &config);
+    let mut cx = Cx {
+        tracker: &mut model.tracker,
+        config: &mut config,
+        now_ms: 0,
+        effects: vec![],
+    };
+    let a = Some("anthropic".to_owned());
+    model.signin.begin(HarnessKind::Pi, a.clone(), &mut cx);
+    let first = match &cx.effects[0] {
+        Effect::Send { id, .. } => id.clone(),
+        _ => unreachable!(),
+    };
+    model.signin.begin(HarnessKind::Pi, a.clone(), &mut cx);
+    let second = match &cx.effects[1] {
+        Effect::Send { id, .. } => id.clone(),
+        _ => unreachable!(),
+    };
+    drop(cx);
+    let response = |id: String, url: &str| Envelope {
+        v: PROTOCOL_VERSION,
+        id: "host".into(),
+        kind: "ai.signin.begin".into(),
+        r#ref: Some(id),
+        seq: None,
+        data: serde_json::json!({"authUrl": url, "expiresIn": 60}),
+        error: None,
+    };
+    model.on_message(&response(first, "https://old.example"), &mut config, 1);
+    assert!(model.signin.auth_url.is_none());
+    model.on_message(&response(second, "https://new.example"), &mut config, 2);
+    assert_eq!(
+        model.signin.auth_url.as_deref(),
+        Some("https://new.example")
+    );
+    let mut cx = Cx {
+        tracker: &mut model.tracker,
+        config: &mut config,
+        now_ms: 3,
+        effects: vec![],
+    };
+    model.signin.begin(HarnessKind::Pi, a.clone(), &mut cx);
+    let third = match &cx.effects[0] {
+        Effect::Send { id, .. } => id.clone(),
+        _ => unreachable!(),
+    };
+    model.signin.select(HarnessKind::Pi, Some("openai".into()));
+    model.signin.select(HarnessKind::Pi, a);
+    drop(cx);
+    model.on_message(&response(third, "https://stale.example"), &mut config, 4);
+    assert!(model.signin.auth_url.is_none());
+}
+
+#[test]
+fn changing_signin_target_clears_token_draft() {
+    use remoru_client::signin::token_for_target;
+    let mut signin = Signin::default();
+    signin.select(HarnessKind::Pi, Some("anthropic".into()));
+    let previous = signin.selection_generation;
+    assert_eq!(
+        token_for_target(previous, signin.selection_generation, "secret"),
+        "secret"
+    );
+    signin.select(HarnessKind::Pi, Some("openai".into()));
+    signin.select(HarnessKind::Pi, Some("anthropic".into()));
+    assert_eq!(
+        token_for_target(previous, signin.selection_generation, "secret"),
+        ""
+    );
+}
+
+#[test]
+fn stale_token_draft_cannot_be_sent_to_new_target() {
+    let mut signin = Signin::default();
+    signin.select(HarnessKind::Pi, Some("anthropic".into()));
+    let previous = signin.selection_generation;
+    signin.select(HarnessKind::Pi, Some("openai".into()));
+    let mut tracker = RequestTracker::new(IdGen::new());
+    let mut config = Config::default();
+    let mut cx = Cx {
+        tracker: &mut tracker,
+        config: &mut config,
+        now_ms: 0,
+        effects: vec![],
+    };
+    assert!(!signin.submit_token_for_generation(previous, "secret", &mut cx));
+    assert!(cx.effects.is_empty());
+}
+
+#[test]
+fn completed_status_rejects_pending_begin_response() {
+    use remoru_client::main_model::MainModel;
+    use remoru_protocol::{Envelope, PROTOCOL_VERSION};
+    let mut config = Config::default();
+    let mut model = MainModel::new(IdGen::new(), &config);
+    let mut cx = Cx {
+        tracker: &mut model.tracker,
+        config: &mut config,
+        now_ms: 0,
+        effects: vec![],
+    };
+    model
+        .signin
+        .begin(HarnessKind::Pi, Some("anthropic".into()), &mut cx);
+    let id = match &cx.effects[0] {
+        Effect::Send { id, .. } => id.clone(),
+        _ => unreachable!(),
+    };
+    drop(cx);
+    model.signin.apply_statuses(AiSigninStatusResponse {
+        statuses: vec![status(Some("anthropic"), true)],
+    });
+    let env = Envelope {
+        v: PROTOCOL_VERSION,
+        id: "h".into(),
+        kind: "ai.signin.begin".into(),
+        r#ref: Some(id),
+        seq: None,
+        data: serde_json::json!({"authUrl":"https://stale.example", "expiresIn":60}),
+        error: None,
+    };
+    model.on_message(&env, &mut config, 0);
+    assert!(model.signin.completed);
+    assert!(model.signin.auth_url.is_none());
 }

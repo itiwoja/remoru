@@ -18,6 +18,8 @@ pub struct Signin {
     pub completed: bool,
     pub error: Option<ErrorBody>,
     pub now_ms: u64,
+    pub selection_generation: i32,
+    latest_request: Option<String>,
 }
 
 /// 外部ブラウザに渡せる認証 URL。
@@ -39,6 +41,8 @@ impl Signin {
     pub fn select(&mut self, harness: HarnessKind, provider: Option<String>) {
         if self.target.as_ref() != Some(&(harness, provider.clone())) {
             self.target = Some((harness, provider));
+            self.selection_generation = self.selection_generation.wrapping_add(1);
+            self.latest_request = None;
             self.clear_flow();
         }
     }
@@ -76,6 +80,7 @@ impl Signin {
                 .iter()
                 .any(|s| s.harness == *h && s.provider == *p && s.signed_in)
         }) {
+            self.latest_request = None;
             self.clear_flow();
             self.completed = true;
         }
@@ -96,14 +101,14 @@ impl Signin {
     pub fn begin(&mut self, harness: HarnessKind, provider: Option<String>, cx: &mut Cx<'_>) {
         self.select(harness, provider.clone());
         self.clear_flow();
-        cx.send(
+        self.latest_request = Some(cx.send(
             ReqKind::AiSigninBegin {
                 harness,
                 provider: provider.clone(),
             },
             "ai.signin.begin",
             &AiSigninBegin { harness, provider },
-        );
+        ));
     }
     pub fn submit_token(
         &mut self,
@@ -117,12 +122,26 @@ impl Signin {
         };
         self.select(harness, provider.clone());
         self.clear_flow();
-        cx.send(
+        self.latest_request = Some(cx.send(
             ReqKind::AiSigninToken { harness, provider },
             "ai.signin.token",
             &req,
-        );
+        ));
         true
+    }
+    pub fn submit_token_for_generation(
+        &mut self,
+        generation: i32,
+        token: &str,
+        cx: &mut Cx<'_>,
+    ) -> bool {
+        if generation != self.selection_generation {
+            return false;
+        }
+        let Some((harness, provider)) = self.target.clone() else {
+            return false;
+        };
+        self.submit_token(harness, provider, token, cx)
     }
     pub fn request_status(&mut self, cx: &mut Cx<'_>) {
         cx.send(
@@ -138,11 +157,16 @@ impl Signin {
     }
     pub fn on_begin_response(
         &mut self,
+        id: &str,
         harness: HarnessKind,
         provider: Option<String>,
         result: Result<serde_json::Value, ErrorBody>,
         cx: &mut Cx<'_>,
     ) {
+        if self.latest_request.as_deref() != Some(id) {
+            return;
+        }
+        self.latest_request = None;
         match result {
             Ok(value) if value.get("statuses").is_some() => {
                 if self.target.as_ref() == Some(&(harness, provider)) {
@@ -192,13 +216,26 @@ impl Signin {
     }
     pub fn on_token(
         &mut self,
+        id: &str,
         harness: HarnessKind,
         provider: Option<String>,
         res: Result<AiSigninStatusResponse, ErrorBody>,
         cx: &mut Cx<'_>,
     ) {
-        if self.target.as_ref() == Some(&(harness, provider)) {
+        if self.latest_request.as_deref() == Some(id)
+            && self.target.as_ref() == Some(&(harness, provider))
+        {
+            self.latest_request = None;
             self.on_status(res, cx);
         }
+    }
+}
+
+/// Preserve the draft when the selected sign-in target is unchanged.
+pub fn token_for_target(previous: i32, current: i32, token: &str) -> String {
+    if previous == current {
+        token.to_owned()
+    } else {
+        String::new()
     }
 }
