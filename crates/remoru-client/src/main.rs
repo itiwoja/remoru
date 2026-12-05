@@ -220,6 +220,7 @@ fn main() -> Result<(), slint::PlatformError> {
     wire::layout::bind(&window, &ctx);
     wire::sidebar::bind(&window, &ctx);
     wire::thread::bind(&window, &ctx);
+    wire::files::bind(&window, &ctx);
     wire::composer::bind(&window, &ctx);
     wire::modals::bind(&window, &ctx);
     wire::signin::bind(&window, &ctx);

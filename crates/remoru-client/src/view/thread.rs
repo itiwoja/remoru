@@ -124,7 +124,7 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
             .collect::<Vec<_>>(),
     );
     let mut previous_file = false;
-    let new: Vec<ui::ThreadRowView> = rows
+    let mut new: Vec<ui::ThreadRowView> = rows
         .into_iter()
         .enumerate()
         .map(|(index, r)| {
@@ -192,6 +192,19 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
             }
         })
         .collect();
+    let notes = model.main.files.conflict_notes(session);
+    if !notes.is_empty() {
+        new.retain(|row| row.kind != "Empty");
+        new.extend(notes.iter().map(|note| {
+            ui::ThreadRowView {
+                kind: "ConflictNote".into(),
+                text: crate::i18n::text(model.language, note.resolution.message_key())
+                    .replace("{path}", &note.path)
+                    .into(),
+                ..Default::default()
+            }
+        }));
+    }
     if old.row_count() == new.len()
         && new.iter().enumerate().all(|(i, r)| {
             old.row_data(i).is_some_and(|v| {

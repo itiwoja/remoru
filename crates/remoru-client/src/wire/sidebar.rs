@@ -84,7 +84,10 @@ pub fn bind(window: &ui::AppWindow, ctx: &Ctx) {
                 }
                 _ => {}
             }
-            send(&c, cx.effects);
+            let effects = cx.effects;
+            send(&c, effects);
+            let crate::app::AppModel { main, config, .. } = &mut *m;
+            send(&c, main.sync_files(config, now_ms()));
         });
     let weak = window.as_weak();
     let c = ctx.clone();

@@ -40,6 +40,11 @@ pub fn bind(window: &ui::AppWindow, ctx: &Ctx) {
         } else {
             model.main.layout.files_open = !model.main.layout.files_open;
             state.set_files_open(model.main.layout.files_open);
+            let crate::app::AppModel { main, config, .. } = &mut *model;
+            super::sidebar::send(
+                &ctx_toggle,
+                main.sync_files(config, super::sidebar::now_ms()),
+            );
         }
     });
     let ctx_width = ctx.clone();

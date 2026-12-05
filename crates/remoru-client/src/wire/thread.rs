@@ -46,6 +46,30 @@ fn resend(model: &mut crate::app::AppModel, seq: u64, now_ms: u64) -> Vec<crate:
 
 pub fn bind(window: &AppWindow, ctx: &Ctx) {
     let c = ctx.clone();
+    let weak = window.as_weak();
+    window
+        .global::<crate::ui::ThreadState>()
+        .on_open_file(move |path| {
+            let Ok(mut model) = c.model.lock() else {
+                return;
+            };
+            model.main.layout.files_open = true;
+            let crate::app::AppModel { main, config, .. } = &mut *model;
+            super::sidebar::send(&c, main.sync_files(config, super::sidebar::now_ms()));
+            let mut cx = ModelCx {
+                tracker: &mut main.tracker,
+                config,
+                now_ms: super::sidebar::now_ms(),
+                effects: vec![],
+            };
+            main.files.open_file(path.as_str(), &mut cx);
+            super::sidebar::send(&c, cx.effects);
+            if let Some(window) = weak.upgrade() {
+                window.global::<crate::ui::MainState>().set_files_open(true);
+                crate::view::files::sync(&window, &mut model);
+            }
+        });
+    let c = ctx.clone();
     let started = std::time::Instant::now();
     window
         .global::<crate::ui::ThreadState>()

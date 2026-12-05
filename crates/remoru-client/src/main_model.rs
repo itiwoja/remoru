@@ -106,6 +106,7 @@ pub struct MainModel {
     pub signin: Signin,
     pub modals: Modals,
     pub files: Files,
+    pub file_editor: Option<(String, String, crate::file_editor::FileEditor)>,
 }
 
 impl MainModel {
@@ -121,6 +122,7 @@ impl MainModel {
             signin: Signin::default(),
             modals: Modals::default(),
             files: Files::default(),
+            file_editor: None,
         }
     }
 

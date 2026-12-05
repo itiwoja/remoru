@@ -532,7 +532,8 @@ fn char_width(c: char) -> usize {
 fn display_width(s: &str) -> usize {
     s.chars().map(char_width).sum()
 }
-fn col_at_width(s: &str, width: usize) -> usize {
+/// 表示上の列（半角 1・全角 2）から、行の中のバイト位置を求める。文字の途中は前の境界。
+pub fn col_at_width(s: &str, width: usize) -> usize {
     let mut col = 0;
     for (i, c) in s.char_indices() {
         let next = col + char_width(c);
