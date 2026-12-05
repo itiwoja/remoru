@@ -225,3 +225,49 @@ fn disconnect_while_the_tree_list_is_loading_refetches_it_on_reconnect() {
     }));
     assert_eq!(selected(&app).as_deref(), Some("s1"));
 }
+
+#[test]
+fn clicking_again_after_a_failed_tree_list_requests_it_again() {
+    let mut app = app();
+    app.switch_host("a").unwrap();
+    welcome(&mut app);
+    app.main.sidebar.repos = vec![RepoInfo {
+        repo_id: "repo".into(),
+        name: "p".into(),
+        default_branch: "main".into(),
+        harness: HarnessKind::Pi,
+        status: RepoStatus::Ready,
+    }];
+    let (effects, _) = app.open_notification_thread(Some("a"), "s1", 0);
+    let first = tree_requests(&effects);
+    assert_eq!(first.len(), 1);
+    // tree.list がエラーで失敗（接続は生きている）
+    app.on_event(&ConnEvent::Message(Envelope {
+        v: PROTOCOL_VERSION,
+        id: "h".into(),
+        kind: "tree.list".into(),
+        r#ref: Some(first[0].clone()),
+        seq: None,
+        data: serde_json::Value::Null,
+        error: Some(remoru_protocol::ErrorBody {
+            code: ErrorCode::Internal,
+            message: "failed".into(),
+            details: None,
+        }),
+    }));
+    assert_eq!(selected(&app), None);
+    // 同じ通知を押し直す → 再要求される
+    let (effects, _) = app.open_notification_thread(Some("a"), "s1", 0);
+    let second = tree_requests(&effects);
+    assert_eq!(second.len(), 1, "展開済みでも未取得なら取り直す");
+    app.on_event(&ConnEvent::Message(Envelope {
+        v: PROTOCOL_VERSION,
+        id: "h".into(),
+        kind: "tree.list".into(),
+        r#ref: Some(second[0].clone()),
+        seq: None,
+        data: serde_json::json!({"worktrees":[{"branch":"s1","isMain":false,"sessionId":"s1"}]}),
+        error: None,
+    }));
+    assert_eq!(selected(&app).as_deref(), Some("s1"));
+}

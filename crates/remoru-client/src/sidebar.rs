@@ -37,7 +37,9 @@ pub struct Sidebar {
 
 impl Sidebar {
     pub fn expand_repo(&mut self, repo_id: &str, cx: &mut Cx<'_>) {
-        if self.expanded.insert(repo_id.to_owned()) && !self.trees.contains_key(repo_id) {
+        self.expanded.insert(repo_id.to_owned());
+        // 展開済みでも中身が未取得（失敗・タイムアウト後）なら取り直す。要求待ちなら request_tree_list が見送る
+        if !self.trees.contains_key(repo_id) {
             self.request_tree_list(repo_id, cx);
         }
     }
