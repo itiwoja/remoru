@@ -9,6 +9,8 @@
 pub mod error;
 pub mod handle;
 mod keys;
+mod maintenance;
+pub use maintenance::{Frame, Sink};
 pub mod model;
 #[cfg(test)]
 mod tests;
@@ -34,6 +36,48 @@ use model::{
 /// 単一の KV テーブル定義。
 const KV_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("kv");
 
+type Migration = fn(&mut Table<'_, &[u8], &[u8]>) -> Result<()>;
+
+// docs/design/04_data.md「版の移行」。移行と版の更新は呼び出し元の同一トランザクションで行う。
+fn apply_schema_migrations(
+    table: &mut Table<'_, &[u8], &[u8]>,
+    current: u32,
+    migrations: &[(u32, Migration)],
+) -> Result<()> {
+    let found = table
+        .get(keys::KEY_SCHEMA_VERSION)?
+        .map(|raw| from_json_bytes::<u32>(raw.value()))
+        .transpose()?;
+    let Some(found) = found else {
+        table.insert(
+            keys::KEY_SCHEMA_VERSION,
+            to_json_bytes(&current)?.as_slice(),
+        )?;
+        return Ok(());
+    };
+    if found > current {
+        return Err(StoreError::UnsupportedSchemaVersion {
+            found,
+            expected: current,
+        });
+    }
+    if current - found > 1 {
+        return Err(StoreError::OldSchemaVersion);
+    }
+    if found < current {
+        let migration = migrations
+            .iter()
+            .find(|(version, _)| *version == found)
+            .ok_or(StoreError::OldSchemaVersion)?;
+        (migration.1)(table)?;
+        table.insert(
+            keys::KEY_SCHEMA_VERSION,
+            to_json_bytes(&current)?.as_slice(),
+        )?;
+    }
+    Ok(())
+}
+
 /// モジュール内部専用の同期 redb ストア。
 ///
 /// 書き込みタスクが複数作られないよう `Clone` を実装せず、外部へも公開しない。
@@ -49,33 +93,19 @@ impl std::fmt::Debug for Store {
 }
 
 impl Store {
-    /// DB ファイルを開く（無ければ作成する）。
+    /// DB ファイルを開く（無ければ 0600 で作成する）。
     ///
     /// - `meta/schema_version` が無ければ現在の版（1）を書き込む。
     /// - 異なる版なら [`StoreError::UnsupportedSchemaVersion`] を返す。
     /// - 起動時の修復として、`status: running` のメッセージを `interrupted` に直す。
     fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        create_private_file(path)?;
         let db = Database::create(path)?;
         let write_txn = db.begin_write()?;
         {
             let mut table = write_txn.open_table(KV_TABLE)?;
-            let existing_ver = table
-                .get(keys::KEY_SCHEMA_VERSION)?
-                .map(|raw| from_json_bytes::<u32>(raw.value()))
-                .transpose()?;
-            match existing_ver {
-                None => {
-                    let bytes = to_json_bytes(&CURRENT_SCHEMA_VERSION)?;
-                    table.insert(keys::KEY_SCHEMA_VERSION, bytes.as_slice())?;
-                }
-                Some(found) if found != CURRENT_SCHEMA_VERSION => {
-                    return Err(StoreError::UnsupportedSchemaVersion {
-                        found,
-                        expected: CURRENT_SCHEMA_VERSION,
-                    });
-                }
-                Some(_) => {}
-            }
+            apply_schema_migrations(&mut table, CURRENT_SCHEMA_VERSION, &[])?;
             let _recovered = recover_running_messages_in_table(&mut table)?;
         }
         write_txn.commit()?;
@@ -1724,5 +1754,27 @@ fn finalize_rev_message_page(mut rev_messages: Vec<MessageRecord>, limit: usize)
         messages: rev_messages,
         oldest_seq,
         has_more,
+    }
+}
+
+/// ホストが動いていないとき、DB を直接開いてフレームを逐次 `sink` に流す。
+pub fn maintenance_direct(path: &Path, command: &str, sink: Sink) -> Result<()> {
+    let db = Database::open(path)?;
+    maintenance::run(&db, command, sink)
+}
+
+/// DB ファイルが無ければ 0600 の空ファイルとして先に作る（docs/design/03_architecture.md「配置 > ホスト」）。
+/// redb は空のファイルを新しい DB として初期化する。既にあるファイルの権限は変えない。
+fn create_private_file(path: &Path) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(err) => Err(StoreError::CreateFile(err)),
     }
 }

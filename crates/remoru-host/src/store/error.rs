@@ -21,11 +21,17 @@ pub enum StoreError {
     #[error("コミットに失敗しました: {0}")]
     Commit(#[from] redb::CommitError),
 
+    #[error("DB ファイルを作れませんでした: {0}")]
+    CreateFile(std::io::Error),
+
     #[error("JSON の変換に失敗しました: {0}")]
     Json(#[from] serde_json::Error),
 
-    #[error("スキーマの版が一致しません（DB: {found}、対応版: {expected}）")]
+    #[error("新しい remoru で作られた DB です（DB: {found}、対応版: {expected}）")]
     UnsupportedSchemaVersion { found: u32, expected: u32 },
+
+    #[error("古い DB です。dump して入れ直してください")]
+    OldSchemaVersion,
 
     #[error("キーが不正です: {0}")]
     InvalidKey(String),
@@ -48,6 +54,12 @@ pub enum StoreError {
 
     #[error("連番が上限に達しました")]
     SeqOverflow,
+
+    #[error("不明なコマンドです: {0}")]
+    UnknownCommand(String),
+
+    #[error("出力の送り先で失敗しました: {0}")]
+    Output(String),
 
     #[error("ストアタスクが停止しています")]
     Closed,

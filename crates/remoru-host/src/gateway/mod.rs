@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod error;
+pub mod link;
 pub mod origin;
 pub mod token;
 pub mod web;
