@@ -307,13 +307,20 @@ impl Composer {
         }
     }
 
-    /// `chat.done` を `Thread` に渡した後に呼ぶ。認証エラーで終わったら、サインインで消せるように覚える。
-    pub fn on_chat_done(&mut self, session_id: &str, thread: &Thread) {
-        if thread.chat_runs.contains_key(session_id) {
-            // 今の run とは別の run の終わり（Thread が無視した）
+    /// `chat.done` を `Thread` に渡した後に呼ぶ（`accepted` はその戻り値）。
+    /// 認証エラーで終わったら、サインインで消せるように覚える。
+    /// 再接続で復元した run はハーネスを知らないので、`fallback`（セッションの設定）を使う。
+    pub fn on_chat_done(
+        &mut self,
+        session_id: &str,
+        accepted: bool,
+        fallback: Option<remoru_protocol::HarnessKind>,
+        thread: &Thread,
+    ) {
+        if !accepted {
             return;
         }
-        let Some(harness) = self.run_harnesses.remove(session_id) else {
+        let Some(harness) = self.run_harnesses.remove(session_id).or(fallback) else {
             return;
         };
         let auth_error = thread

@@ -297,3 +297,57 @@ fn signin_clears_auth_error_from_chat_done() {
     );
     assert!(!model.main.thread.chat_outcomes.contains_key("s"));
 }
+
+#[test]
+fn signin_clears_auth_error_from_restored_run() {
+    use remoru_protocol::conn::{ActiveRun, ConnWelcome, RunKind};
+    let mut config = Config::default();
+    config.set_chat_pref(
+        "s",
+        ChatPref {
+            harness: HarnessKind::Pi,
+            model: "anthropic/model".into(),
+            effort: None,
+        },
+    );
+    let mut model = AppModel::new(config, Language::En);
+    let welcome = ConnWelcome {
+        host_version: "0.1.0".into(),
+        current_seq: 0,
+        capabilities: vec![],
+        active_runs: vec![ActiveRun {
+            run_id: "r1".into(),
+            session_id: "s".into(),
+            kind: RunKind::Chat,
+        }],
+    };
+    model.main.on_welcome(&welcome, &mut model.config, 0);
+    assert_eq!(
+        model.main.thread.chat_runs.get("s").map(String::as_str),
+        Some("r1")
+    );
+    receive(
+        &mut model,
+        message(
+            "chat.done",
+            None,
+            json!({
+                "sessionId":"s","runId":"r1","status":"failed",
+                "error":{"code":"HARNESS_NOT_SIGNED_IN","message":"failed"},
+                "usage":null,"truncated":false
+            }),
+            None,
+        ),
+    );
+    assert!(model.main.thread.chat_outcomes.contains_key("s"));
+    receive(
+        &mut model,
+        message(
+            "ai.signin.status",
+            None,
+            json!({"statuses":[{"harness":"pi","provider":null,"signedIn":true}]}),
+            None,
+        ),
+    );
+    assert!(!model.main.thread.chat_outcomes.contains_key("s"));
+}

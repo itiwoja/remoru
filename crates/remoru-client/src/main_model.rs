@@ -231,8 +231,10 @@ impl MainModel {
                         self.composer.on_run_finished(&m.session_id);
                     }
                     let session_id = m.session_id.clone();
-                    self.thread.on_chat_done(m, &mut cx);
-                    self.composer.on_chat_done(&session_id, &self.thread);
+                    let accepted = self.thread.on_chat_done(m, &mut cx);
+                    let fallback = cx.config.chat_pref(&session_id).map(|p| p.harness);
+                    self.composer
+                        .on_chat_done(&session_id, accepted, fallback, &self.thread);
                 }
             }
             "shell.chunk" => {
