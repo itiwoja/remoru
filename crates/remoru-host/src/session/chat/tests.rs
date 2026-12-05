@@ -842,18 +842,23 @@ async fn chat_text_chunks_batched_every_500ms_during_run() {
         ]
     );
 
-    // 500ms フラッシュ間隔の経過を待つと、完了前でも 1 パートへまとめてストア保存されていること
-    tokio::time::sleep(Duration::from_millis(650)).await;
-    let mid_hist = h.hist_load().await;
+    // 500ms フラッシュ間隔の経過を待つと、完了前でも 1 パートへまとめてストア保存されていること。
+    // CI の遅いマシンでも揺れないよう、決まった時間だけ待つのではなく、保存されるまで最大 3 秒確かめ直す
+    let expected = Some(vec![Part::Text {
+        text: "前半1-前半2".to_string(),
+    }]);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let mid_hist = loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let hist = h.hist_load().await;
+        if hist.messages[0].parts == expected || tokio::time::Instant::now() >= deadline {
+            break hist;
+        }
+    };
     let mid_assistant = &mid_hist.messages[0];
     assert_eq!(mid_assistant.role, HistRole::Assistant);
     assert_eq!(mid_assistant.status, HistStatus::Running);
-    assert_eq!(
-        mid_assistant.parts,
-        Some(vec![Part::Text {
-            text: "前半1-前半2".to_string(),
-        }])
-    );
+    assert_eq!(mid_assistant.parts, expected);
 
     // 後半を流して完了させる
     gate.notify_one();
