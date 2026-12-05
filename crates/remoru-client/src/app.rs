@@ -467,6 +467,13 @@ impl AppModel {
         self.pending_target = Some((trimmed_addr.to_string(), trimmed_token.to_string()));
 
         let command = self.next_connect(trimmed_addr.to_string(), trimmed_token.to_string());
+        // 接続しようとしている先。未登録なら None（Welcome で保存名が決まる）。last_host は成功時だけ更新する
+        self.current_host = self
+            .config
+            .hosts
+            .iter()
+            .find(|h| h.address == trimmed_addr)
+            .map(|h| h.name.clone());
         if self.host_modal {
             // 2 台目以降の登録：別ホストの状態は引きずらない
             self.reset_host_state();

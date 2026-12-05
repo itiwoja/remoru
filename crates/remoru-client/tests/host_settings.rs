@@ -305,3 +305,31 @@ fn same_name_different_port_keeps_current_host_in_sync_with_saved_name() {
     };
     assert_eq!(address, "dev:4650");
 }
+
+#[test]
+fn notification_click_during_or_after_a_failed_add_connect_reconnects_to_its_host() {
+    use remoru_client::conn::{ConnCommand, ConnEvent};
+    let mut cfg = Config::default();
+    cfg.remember_host(host("a"));
+    let mut app = AppModel::new(cfg, Language::En);
+    app.switch_host("a").unwrap();
+    welcome_for(&mut app, false);
+    // 追加モーダルから B へ接続を始める（Welcome 前）
+    app.open_host_modal();
+    app.on_connect_clicked("b:4649", "tok").unwrap();
+    let (_, command) = app.open_notification_thread(Some("a"), "s", 0);
+    assert!(matches!(
+        command,
+        Some(ConnCommand::Connect { ref address, .. }) if address == "a:4649"
+    ));
+    // 別の接続を始め直し、B が認証に失敗したあと
+    app.open_host_modal();
+    app.on_connect_clicked("b:4649", "bad").unwrap();
+    app.on_event(&ConnEvent::Denied(remoru_protocol::ErrorCode::AuthFailed));
+    let (_, command) = app.open_notification_thread(Some("a"), "s", 0);
+    assert!(matches!(
+        command,
+        Some(ConnCommand::Connect { ref address, .. }) if address == "a:4649"
+    ));
+    assert_eq!(app.config.ui.last_host.as_deref(), Some("a"));
+}
