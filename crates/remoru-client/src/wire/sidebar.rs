@@ -114,7 +114,7 @@ pub(super) fn send(c: &Ctx, effects: Vec<Effect>) {
         }
     }
 }
-pub(super) fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     u64::try_from(
         START

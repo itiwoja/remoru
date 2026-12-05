@@ -201,5 +201,11 @@
   "chat.copyMessage": "Copy message",
   "sidebar.noRepos": "No repositories",
   "chat.disconnectedDraft": "Disconnected. Your draft is kept",
-  "chat.command": "Run command"
+  "chat.command": "Run command",
+  "hosts.title": "Hosts",
+  "hosts.add": "Add host",
+  "hosts.current": "Current host",
+  "hosts.remove": "Remove this host",
+  "hosts.deleteTitle": "Remove host",
+  "hosts.deleteWarning": "This removes the saved connection for {name} (including its token) from this device. Nothing on the host is deleted."
 }

@@ -5,7 +5,7 @@
 
 use remoru_protocol::ErrorCode;
 
-use crate::config::{Config, HostEntry, Language};
+use crate::config::{Config, FontSize, HostEntry, Language, SendKey, ThemePref};
 use crate::conn::{ConnCommand, ConnEnvelope, ConnEvent, IdGen};
 use crate::main_model::MainModel;
 use crate::rpc::LocalFailure;
@@ -116,6 +116,10 @@ pub struct AppModel {
     pending_target: Option<(String, String)>,
     /// 直近に出した `Connect` の世代（これと違う世代のイベントは捨てる）
     generation: u64,
+    /// 2 台目以降の登録（SCR-002 と同じ部品）をモーダルで出しているか
+    pub host_modal: bool,
+    /// 設定（SCR-014）を開いているか
+    pub settings_open: bool,
     /// 本体画面（SCR-001〜010）の状態
     pub main: MainModel,
     ids: IdGen,
@@ -155,6 +159,8 @@ impl AppModel {
         let ids = IdGen::new();
         let main = MainModel::new(ids.clone(), &config);
         Self {
+            host_modal: false,
+            settings_open: false,
             main,
             ids,
             now_ms: 0,
@@ -195,6 +201,78 @@ impl AppModel {
             (entry.address.clone(), entry.token.clone())
         };
         Some(self.next_connect(address, token))
+    }
+
+    /// 保存済みの接続先に切り替える。今の接続を閉じて（待っている要求はすべて失敗）、
+    /// スレッド一覧・開いているスレッド・ファイルペインを新しいホストのものに入れ替え、`ui.last_host` を更新する。
+    /// 呼び出し側は返した `Connect` を送り、設定を保存する。今つながっている接続先と同じ名前なら何もしない。
+    pub fn switch_host(&mut self, name: &str) -> Option<ConnCommand> {
+        if self.config.ui.last_host.as_deref() == Some(name) && self.conn.can_send() {
+            return None;
+        }
+        let host = self
+            .config
+            .hosts
+            .iter()
+            .find(|host| host.name == name)?
+            .clone();
+        let command = self.on_connect_clicked(&host.address, &host.token).ok()?;
+        self.reset_host_state();
+        self.config.ui.last_host = Some(host.name);
+        Some(command)
+    }
+
+    /// 一覧・開いているスレッド・ファイルペインなど、接続先ごとの状態を捨てる。
+    fn reset_host_state(&mut self) {
+        self.main = MainModel::new(self.ids.clone(), &self.config);
+        self.connected_host_name = None;
+        self.host_version = None;
+    }
+
+    /// 2 台目以降の登録モーダルを開く（入力欄と状態行は空にする）。
+    pub fn open_host_modal(&mut self) {
+        self.host_modal = true;
+        self.address.clear();
+        self.token.clear();
+        self.status_key = None;
+        self.status_is_error = false;
+    }
+
+    /// 登録済みの接続先を削除する。今の接続先（`ui.last_host`）は消さない。
+    pub fn remove_host(&mut self, name: &str) -> Vec<Effect> {
+        if self.config.ui.last_host.as_deref() == Some(name) || !self.config.remove_host(name) {
+            return Vec::new();
+        }
+        vec![Effect::SaveConfig]
+    }
+
+    /// 今のテーマ設定と OS の判定からダークテーマを使うか（`system` は OS に追従する）。
+    pub fn is_dark(&self, os_dark: Option<bool>) -> bool {
+        crate::theme::resolve_dark(self.config.ui.theme, os_dark)
+    }
+
+    pub fn set_theme(&mut self, theme: ThemePref) -> Vec<Effect> {
+        if self.config.ui.theme == theme {
+            return Vec::new();
+        }
+        self.config.ui.theme = theme;
+        vec![Effect::SaveConfig]
+    }
+
+    pub fn set_font_size(&mut self, size: FontSize) -> Vec<Effect> {
+        if self.config.ui.font_size == size {
+            return Vec::new();
+        }
+        self.config.ui.font_size = size;
+        vec![Effect::SaveConfig]
+    }
+
+    pub fn set_send_key(&mut self, key: SendKey) -> Vec<Effect> {
+        if self.config.ui.send_key == key {
+            return Vec::new();
+        }
+        self.config.ui.send_key = key;
+        vec![Effect::SaveConfig]
     }
 
     /// `Connect` を作る。出すたびに世代を 1 増やして覚える。
@@ -289,7 +367,13 @@ impl AppModel {
         self.status_is_error = false;
         self.pending_target = Some((trimmed_addr.to_string(), trimmed_token.to_string()));
 
-        Ok(self.next_connect(trimmed_addr.to_string(), trimmed_token.to_string()))
+        let command = self.next_connect(trimmed_addr.to_string(), trimmed_token.to_string());
+        if self.host_modal {
+            // 2 台目以降の登録：別ホストの状態は引きずらない
+            self.reset_host_state();
+            self.host_modal = false;
+        }
+        Ok(command)
     }
 
     /// SCR-015 の「この端末で再接続」ボタン押下。
@@ -372,13 +456,17 @@ impl AppModel {
         // 本体画面（応答待ちの失敗・一覧と履歴の取り直し・メッセージの振り分け）
         let now = self.now_ms;
         match event {
-            ConnEvent::Welcome { welcome, .. } => {
+            ConnEvent::Welcome { welcome, reconnect } => {
                 effects.extend(self.main.on_welcome(welcome, &mut self.config, now));
+                // 再接続のあとは resync が終わるまでに届く chat.done を再送として扱う
+                self.main.resyncing = *reconnect;
             }
             ConnEvent::ResyncDone { .. } | ConnEvent::SeqTooOld { .. } => {
+                self.main.resyncing = false;
                 effects.extend(self.main.on_resync(&mut self.config, now));
             }
             ConnEvent::Closed => {
+                self.main.resyncing = false;
                 effects.extend(self.main.on_connection_lost(
                     LocalFailure::Closed,
                     &mut self.config,

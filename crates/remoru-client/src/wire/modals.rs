@@ -23,6 +23,14 @@ pub fn bind(window: &ui::AppWindow, ctx: &Ctx) {
         let Ok(mut m) = c.model.lock() else {
             return;
         };
+        if let ModalKind::DeleteHost { name } = m.main.modals.open.clone() {
+            let effects = m.remove_host(&name);
+            m.main.modals.close();
+            if !effects.is_empty() {
+                super::save_config(&c, &m.config);
+            }
+            return;
+        }
         let crate::app::AppModel { main, config, .. } = &mut *m;
         let mut cx = Cx {
             tracker: &mut main.tracker,

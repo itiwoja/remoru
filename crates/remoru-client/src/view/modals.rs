@@ -37,6 +37,11 @@ pub fn sync(window: &ui::AppWindow, model: &AppModel) {
                 text("tree.deleteWarning").replace("{name}", name),
             )
         }
+        ModalKind::DeleteHost { name } => (
+            3,
+            text("hosts.deleteTitle"),
+            text("hosts.deleteWarning").replace("{name}", name),
+        ),
         _ => (0, String::new(), String::new()),
     };
     g.set_visible(kind != 0);

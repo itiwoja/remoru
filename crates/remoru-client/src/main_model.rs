@@ -107,6 +107,11 @@ pub struct MainModel {
     pub modals: Modals,
     pub files: Files,
     pub file_editor: Option<(String, String, crate::file_editor::FileEditor)>,
+    /// ウィンドウが前面で操作できる状態か（main.rs が更新する。非アクティブのときだけ OS 通知）
+    pub window_active: bool,
+    /// 再接続の `conn.resync` が終わるまで true（この間に届く `chat.done` は再送）
+    pub resyncing: bool,
+    notifier: crate::notification::Notifier,
 }
 
 impl MainModel {
@@ -123,7 +128,52 @@ impl MainModel {
             modals: Modals::default(),
             files: Files::default(),
             file_editor: None,
+            window_active: true,
+            resyncing: false,
+            notifier: crate::notification::Notifier::default(),
         }
+    }
+
+    /// 送る必要のある OS 通知を取り出す（`runId` ごとに 1 件。判定は `notification::should_notify`）。
+    pub fn take_notifications(&mut self) -> Vec<crate::notification::PendingNotification> {
+        self.notifier.take()
+    }
+
+    /// 通知に添えるスレッド名。分かれば main はリポジトリ名・それ以外はブランチ名、無ければ sessionId。
+    pub fn thread_label(&self, session_id: &str) -> String {
+        thread_label_in(&self.sidebar, session_id)
+    }
+
+    /// 通知のクリックなどで、sessionId のスレッドを選ぶ（リポジトリを開き、履歴を読み直す）。
+    /// 一覧に無い sessionId なら何もしない。
+    pub fn select_session(
+        &mut self,
+        session_id: &str,
+        config: &mut Config,
+        now_ms: u64,
+    ) -> Vec<Effect> {
+        let Some(repo_id) = self.sidebar.repos.iter().find_map(|repo| {
+            self.sidebar
+                .trees
+                .get(&repo.repo_id)?
+                .iter()
+                .any(|t| t.session_id.as_deref() == Some(session_id))
+                .then(|| repo.repo_id.clone())
+        }) else {
+            return Vec::new();
+        };
+        let mut cx = Cx {
+            tracker: &mut self.tracker,
+            config,
+            now_ms,
+            effects: Vec::new(),
+        };
+        self.sidebar.expanded.insert(repo_id.clone());
+        self.sidebar
+            .select_and_clear(&repo_id, session_id, &mut self.thread, &mut cx);
+        let mut effects = cx.effects;
+        effects.extend(self.sync_files(config, now_ms));
+        effects
     }
 
     /// `conn.welcome`（初回・再接続とも）。一覧を取り直す。
@@ -263,7 +313,22 @@ impl MainModel {
                     {
                         self.composer.on_run_finished(&m.session_id);
                     }
-                    self.thread.on_chat_done(m, &mut cx);
+                    let (session_id, run_id, status) =
+                        (m.session_id.clone(), m.run_id.clone(), m.status);
+                    let live_ai_run = self.thread.on_chat_done(m, &mut cx);
+                    let label = thread_label_in(&self.sidebar, &session_id);
+                    self.notifier.on_chat_done(
+                        crate::notification::NotificationCandidate {
+                            inactive: !self.window_active,
+                            replayed: self.resyncing,
+                            already_notified: false,
+                            live_ai_run,
+                            status,
+                        },
+                        &session_id,
+                        &run_id,
+                        label,
+                    );
                 }
             }
             "shell.chunk" => {
@@ -539,4 +604,22 @@ fn bad_data() -> ErrorBody {
         message: "invalid response data".to_string(),
         details: None,
     }
+}
+
+fn thread_label_in(sidebar: &Sidebar, session_id: &str) -> String {
+    for repo in &sidebar.repos {
+        let found = sidebar.trees.get(&repo.repo_id).and_then(|trees| {
+            trees
+                .iter()
+                .find(|t| t.session_id.as_deref() == Some(session_id))
+        });
+        if let Some(tree) = found {
+            return if tree.is_main {
+                repo.name.clone()
+            } else {
+                tree.branch.clone()
+            };
+        }
+    }
+    session_id.to_owned()
 }
