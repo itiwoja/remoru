@@ -1,4 +1,80 @@
-// ai-signin の部品と状態。#21 の担当が埋める（U1 は global の置き場だけ）。
+import { Theme } from "theme.slint";
+import { Tr } from "strings.slint";
+import { AppButton, ImeInput, ReadOnlyText } from "widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+
 export global AiSigninState {
-    in property <bool> visible: false;
+    in-out property <bool> visible: false;
+    in property <[string]> rows;
+    in property <string> target;
+    in property <string> url;
+    in property <string> code;
+    in property <bool> expired;
+    in property <bool> completed;
+    in property <string> error;
+    callback select(int);
+    callback begin();
+    callback submit(string);
+    callback open-url();
+    callback refresh();
+}
+
+export component AiSigninPanel inherits Rectangle {
+    background: #0009;
+    TouchArea { clicked => { AiSigninState.visible = false; } }
+    Rectangle {
+        width: min(parent.width - 32px, 620px);
+        height: min(parent.height - 32px, 700px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.panel;
+        border-radius: 12px;
+        TouchArea { }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 8px;
+            HorizontalLayout {
+                Text { text: Tr.s.ai-signin-title; color: Theme.text; font-size: 20px; horizontal-stretch: 1; }
+                AppButton { label: "×"; width: 36px; clicked => { AiSigninState.visible = false; } }
+            }
+            Text { text: Tr.s.ai-signin-desc; color: Theme.text-2; wrap: word-wrap; }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 8px;
+                    for row[i] in AiSigninState.rows : AppButton {
+                        label: row;
+                        clicked => { AiSigninState.select(i); }
+                    }
+                    if AiSigninState.rows.length == 0 : Text { text: Tr.s.ai-signin-empty; color: Theme.text-2; }
+                    if AiSigninState.target != "" : Text { text: AiSigninState.target; color: Theme.text; font-size: 18px; }
+                    if AiSigninState.completed : Text { text: Tr.s.ai-signin-completed; color: Theme.text; }
+                    if AiSigninState.error != "" : Text { text: AiSigninState.error; color: Theme.text; wrap: word-wrap; }
+                    if AiSigninState.target != "" : Text { text: Tr.s.ai-signin-method-browser; color: Theme.text; }
+                    if AiSigninState.target != "" : AppButton { label: Tr.s.ai-signin-begin-btn; clicked => { AiSigninState.begin(); } }
+                    if AiSigninState.url != "" : VerticalLayout {
+                        Text { text: Tr.s.ai-signin-auth-url-label; color: Theme.text-2; }
+                        url-text := ReadOnlyText { text: AiSigninState.url; height: 36px; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AppButton { label: Tr.s.ai-signin-open-browser; clicked => { AiSigninState.open-url(); } }
+                            AppButton { label: Tr.s.ai-signin-copy-url; clicked => { url-text.select-all(); url-text.copy(); } }
+                        }
+                        if AiSigninState.code != "" : HorizontalLayout {
+                            code-text := ReadOnlyText { text: AiSigninState.code; height: 36px; }
+                            AppButton { label: Tr.s.ai-signin-copy-code; clicked => { code-text.select-all(); code-text.copy(); } }
+                        }
+                        Text { text: Tr.s.ai-signin-waiting; color: Theme.text-2; wrap: word-wrap; }
+                    }
+                    if AiSigninState.expired : Text { text: Tr.s.ai-signin-expired; color: Theme.text; wrap: word-wrap; }
+                    if AiSigninState.target != "" : VerticalLayout {
+                        spacing: 8px;
+                        Text { text: Tr.s.ai-signin-method-token; color: Theme.text; }
+                        token := ImeInput { height: 36px; placeholder: Tr.s.ai-signin-token-placeholder; }
+                        AppButton { label: Tr.s.ai-signin-submit-token; clicked => { AiSigninState.submit(token.text); token.text = ""; } }
+                    }
+                }
+            }
+        }
+    }
 }
