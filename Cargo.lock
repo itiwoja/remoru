@@ -4171,6 +4171,7 @@ version = "0.1.0"
 dependencies = [
  "dirs 7.0.0",
  "futures-util",
+ "i-slint-backend-testing",
  "remoru-protocol",
  "serde",
  "serde_json",
