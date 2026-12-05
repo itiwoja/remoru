@@ -57,8 +57,7 @@ impl ExportRoot {
         }
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let tmp_name = format!(
-            ".{}.tmp.{}.{}",
-            file_name.to_string_lossy(),
+            ".remoru-tmp.{}.{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         );
@@ -249,7 +248,9 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert!(
-            names.iter().all(|n| !n.to_string_lossy().contains(".tmp.")),
+            names
+                .iter()
+                .all(|n| !n.to_string_lossy().contains(".remoru-tmp.")),
             "{names:?}"
         );
     }

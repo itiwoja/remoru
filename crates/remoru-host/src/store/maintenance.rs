@@ -284,6 +284,7 @@ pub(super) fn verify(db: &Database, sink: Sink) -> Result<()> {
         let size: u64 = cs.iter().map(|(_, len)| *len as u64).sum();
         let truncated = output_truncated.unwrap_or(false);
         let bad = (output_bytes.is_none() && !cs.is_empty())
+            || cs.iter().any(|(_, len)| *len == 0)
             || cs.len() > super::model::SHELL_MAX_CHUNKS
             || cs
                 .windows(2)

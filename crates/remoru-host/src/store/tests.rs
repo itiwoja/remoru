@@ -2903,3 +2903,13 @@ fn export_utf8_carry_does_not_cross_messages() {
     );
     assert!(files[0].1.contains('\u{fffd}'));
 }
+
+#[test]
+fn verify_empty_trailing_chunk() {
+    verify_chunks_case(&[(0, 65536), (1, 0)], 65536, false);
+}
+
+#[test]
+fn verify_empty_chunk_with_zero_output() {
+    verify_chunks_case(&[(0, 0)], 0, false);
+}

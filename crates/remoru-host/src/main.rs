@@ -495,14 +495,12 @@ impl DumpTarget {
                 "出力先がデータベース自身です。別のファイルを指定してください",
             ));
         }
-        let name = dest
-            .file_name()
-            .ok_or_else(|| std::io::Error::other("出力先が不正です"))?
-            .to_string_lossy();
+        dest.file_name()
+            .ok_or_else(|| std::io::Error::other("出力先が不正です"))?;
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let tmp = dest.with_file_name(format!(".{name}.tmp.{}.{nanos}", std::process::id()));
+        let tmp = dest.with_file_name(format!(".remoru-tmp.{}.{nanos}", std::process::id()));
         let file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -1223,7 +1221,7 @@ mod review_b_tests {
         let leftovers: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .filter(|e| e.file_name().to_string_lossy().contains(".remoru-tmp"))
             .collect();
         assert!(leftovers.is_empty());
     }
@@ -1355,5 +1353,46 @@ mod review_b_tests {
                 .unwrap()
                 .contains("# ")
         );
+    }
+
+    #[tokio::test]
+    async fn long_output_names_do_not_overflow_temp_file_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = "b".repeat(250);
+        let store = super::StoreHandle::open(dir.path().join(super::DB_FILE_NAME))
+            .await
+            .unwrap();
+        store
+            .put_repo("r".into(), Default::default())
+            .await
+            .unwrap();
+        store
+            .put_session(
+                "r".into(),
+                "s".into(),
+                super::store::model::SessionRecord {
+                    branch: long.clone(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        drop(store);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let out = dir.path().join("out");
+        assert!(
+            super::maintenance_command_in_dir(dir.path(), "export", Some(out.clone()))
+                .await
+                .unwrap()
+        );
+        assert!(out.join(format!("_/{long}.md")).exists());
+        // dump の長い --out（255 バイト以内）でも一時ファイルが作れる。
+        let dump = dir.path().join("d".repeat(254));
+        assert!(
+            super::maintenance_command_in_dir(dir.path(), "dump", Some(dump.clone()))
+                .await
+                .unwrap()
+        );
+        assert!(dump.exists());
     }
 }
