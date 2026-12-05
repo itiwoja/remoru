@@ -249,7 +249,11 @@ impl MainModel {
                 }
             }
             "ai.signin.status" => {
-                if let Ok(m) = parse::<AiSigninStatusResponse>(&env.data) {
+                if env.error.is_none()
+                    && let Ok(m) = parse::<AiSigninStatusResponse>(&env.data)
+                {
+                    self.composer
+                        .clear_signed_in_errors(&m.statuses, &mut self.thread);
                     self.signin.on_status(Ok(m), &mut cx);
                 }
             }
@@ -368,8 +372,12 @@ impl MainModel {
                     );
                 }
                 ReqKind::AiSigninStatus => {
-                    self.signin
-                        .on_status(parse_result::<AiSigninStatusResponse>(result), &mut cx);
+                    let status = parse_result::<AiSigninStatusResponse>(result);
+                    if let Ok(status) = &status {
+                        self.composer
+                            .clear_signed_in_errors(&status.statuses, &mut self.thread);
+                    }
+                    self.signin.on_status(status, &mut cx);
                 }
                 ReqKind::ChatSend { session_id } => {
                     self.composer.on_chat_send(

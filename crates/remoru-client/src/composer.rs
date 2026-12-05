@@ -60,6 +60,8 @@ pub struct Composer {
     pending: HashMap<String, AbortKind>,
     stopping: HashSet<String>,
     sent_drafts: HashMap<String, String>,
+    pending_harnesses: HashMap<String, remoru_protocol::HarnessKind>,
+    auth_error_harnesses: HashMap<String, remoru_protocol::HarnessKind>,
     shell_baselines: HashMap<String, u64>,
     pub abort_results: HashMap<(String, AbortKind), Result<(), ErrorBody>>,
 }
@@ -172,6 +174,7 @@ impl Composer {
             let Some(pref) = pref else {
                 return;
             };
+            self.pending_harnesses.insert(session.into(), pref.harness);
             cx.send(
                 ReqKind::ChatSend {
                     session_id: session.into(),
@@ -271,9 +274,11 @@ impl Composer {
         models: &mut Models,
         cx: &mut Cx<'_>,
     ) {
+        let harness = self.pending_harnesses.remove(session_id);
         thread.finish_rewind_for(session_id, res.is_ok());
         self.finish_request(session_id, res.is_err());
         if let Ok(ok) = res {
+            self.auth_error_harnesses.remove(session_id);
             thread.chat_outcomes.remove(session_id);
             if self.stopping.contains(session_id) {
                 Self::send_abort(AbortKind::Chat, session_id, &ok.run_id, cx);
@@ -281,12 +286,52 @@ impl Composer {
             models.set_context_fresh(session_id, ok.harness_context_fresh);
             thread.chat_runs.insert(session_id.to_string(), ok.run_id);
         } else if let Err(error) = res {
+            self.auth_error_harnesses.remove(session_id);
+            if matches!(
+                error.code,
+                remoru_protocol::ErrorCode::HarnessNotSignedIn
+                    | remoru_protocol::ErrorCode::HarnessUnavailable
+            ) && let Some(harness) = harness
+            {
+                self.auth_error_harnesses
+                    .insert(session_id.to_string(), harness);
+            }
             self.stopping.remove(session_id);
             thread.chat_outcomes.insert(
                 session_id.to_string(),
                 (remoru_protocol::chat::ChatStatus::Failed, Some(error)),
             );
         }
+    }
+
+    pub fn clear_signed_in_errors(
+        &mut self,
+        statuses: &[remoru_protocol::chat::HarnessStatus],
+        thread: &mut Thread,
+    ) {
+        self.auth_error_harnesses.retain(|session, harness| {
+            if !statuses
+                .iter()
+                .any(|status| status.harness == *harness && status.signed_in)
+            {
+                return true;
+            }
+            if thread
+                .chat_outcomes
+                .get(session)
+                .and_then(|(_, error)| error.as_ref())
+                .is_some_and(|error| {
+                    matches!(
+                        error.code,
+                        remoru_protocol::ErrorCode::HarnessNotSignedIn
+                            | remoru_protocol::ErrorCode::HarnessUnavailable
+                    )
+                })
+            {
+                thread.chat_outcomes.remove(session);
+            }
+            false
+        });
     }
 
     /// `shell.exec` の応答（`runId`）。
