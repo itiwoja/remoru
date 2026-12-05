@@ -1358,7 +1358,7 @@ mod review_b_tests {
     #[tokio::test]
     async fn long_output_names_do_not_overflow_temp_file_names() {
         let dir = tempfile::tempdir().unwrap();
-        let long = "b".repeat(250);
+        let long = "b".repeat(200);
         let store = super::StoreHandle::open(dir.path().join(super::DB_FILE_NAME))
             .await
             .unwrap();

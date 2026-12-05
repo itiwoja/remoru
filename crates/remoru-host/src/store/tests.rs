@@ -2913,3 +2913,89 @@ fn verify_empty_trailing_chunk() {
 fn verify_empty_chunk_with_zero_output() {
     verify_chunks_case(&[(0, 0)], 0, false);
 }
+
+fn export_paths_for(repo_name: &str, branches: &[String]) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let store = super::Store::open(dir.path().join("n.redb")).unwrap();
+    store
+        .put_repo(
+            "r",
+            &super::model::RepoRecord {
+                name: repo_name.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for (i, b) in branches.iter().enumerate() {
+        store
+            .put_session(
+                "r",
+                &format!("s{i}"),
+                &super::model::SessionRecord {
+                    branch: b.clone(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    m_export(&store.db)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.0)
+        .collect()
+}
+
+fn assert_names_fit(paths: &[String]) {
+    for p in paths {
+        for seg in p.split('/') {
+            assert!(
+                !seg.is_empty() && seg.len() <= 255,
+                "{} bytes: {seg}",
+                seg.len()
+            );
+        }
+        // 保存時の一時名や衝突回避の接尾辞（-数字）を足しても収まる余裕がある
+        assert!(p.rsplit('/').next().unwrap().len() <= 255 - 12 + 3);
+    }
+}
+
+#[test]
+fn export_long_hierarchical_branch_name_fits_file_name_limit() {
+    let b = format!("{}/{}", "a".repeat(130), "b".repeat(130));
+    let paths = export_paths_for("repo", &[b]);
+    assert_names_fit(&paths);
+}
+
+#[test]
+fn export_long_repo_name_fits_directory_limit() {
+    let paths = export_paths_for(&"r".repeat(400), &["main".into()]);
+    assert_names_fit(&paths);
+}
+
+#[test]
+fn export_truncated_names_that_collide_stay_distinct() {
+    let base = "x".repeat(300);
+    let paths = export_paths_for("repo", &[format!("{base}1"), format!("{base}2")]);
+    assert_eq!(paths.len(), 2);
+    assert_ne!(paths[0], paths[1]);
+    assert_names_fit(&paths);
+}
+
+#[test]
+fn export_truncation_respects_multibyte_boundaries() {
+    for n in [84, 85, 86, 100] {
+        let b = "あ".repeat(n);
+        let paths = export_paths_for(&"い".repeat(n), &[b]);
+        assert_names_fit(&paths);
+    }
+    // 4 バイト文字でも境界で切れる
+    assert_names_fit(&export_paths_for("repo", &["😀".repeat(100)]));
+}
+
+#[test]
+fn export_short_names_are_unchanged() {
+    assert_eq!(
+        export_paths_for("repo", &["feature/a".into()]),
+        vec!["repo/feature_a.md"]
+    );
+}

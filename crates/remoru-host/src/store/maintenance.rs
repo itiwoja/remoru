@@ -308,7 +308,27 @@ pub(super) fn verify(db: &Database, sink: Sink) -> Result<()> {
     Ok(())
 }
 
-fn safe_segment(s: &str) -> String {
+/// ファイル名（拡張子 `.md` と衝突回避の `-数字` を足す前）の最大バイト数。
+const EXPORT_STEM_MAX: usize = 255 - ".md".len() - 12;
+/// ディレクトリ名の最大バイト数。
+const EXPORT_DIR_MAX: usize = 255;
+
+/// 上限を超える名前は、UTF-8 の境界で切り詰め、元の名前の短いハッシュ（8 桁）を付ける。
+fn shorten(name: String, original: &str, max: usize) -> String {
+    use sha2::{Digest, Sha256};
+    if name.len() <= max {
+        return name;
+    }
+    let digest = Sha256::digest(original.as_bytes());
+    let hash: String = digest[..4].iter().map(|b| format!("{b:02x}")).collect();
+    let mut cut = max - hash.len() - 1;
+    while !name.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}-{hash}", &name[..cut])
+}
+
+fn safe_segment(s: &str, max: usize) -> String {
     let x: String = s
         .chars()
         .map(|c| {
@@ -322,7 +342,7 @@ fn safe_segment(s: &str) -> String {
     if x.is_empty() || x == "." || x == ".." {
         "_".into()
     } else {
-        x
+        shorten(x, s, max)
     }
 }
 
@@ -453,8 +473,8 @@ pub(super) fn export(db: &Database, sink: Sink) -> Result<()> {
             .unwrap_or_default();
         let base = format!(
             "{}/{}",
-            safe_segment(&repo.name),
-            safe_segment(&sess.branch)
+            safe_segment(&repo.name, EXPORT_DIR_MAX),
+            safe_segment(&sess.branch, EXPORT_STEM_MAX)
         );
         let mut path = format!("{base}.md");
         let mut i = 1;
