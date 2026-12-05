@@ -337,7 +337,7 @@ impl MainModel {
                 }
                 ReqKind::AiSigninBegin { harness, provider } => {
                     self.signin
-                        .on_begin(harness, provider, parse_result(result), &mut cx);
+                        .on_begin_response(harness, provider, result, &mut cx);
                 }
                 ReqKind::AiSigninToken { harness, provider } => {
                     self.signin.on_token(
