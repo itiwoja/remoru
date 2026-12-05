@@ -268,3 +268,164 @@ fn rewind_hides_rows_from_seq_until_response() {
     t.finish_rewind(false);
     assert_eq!(flatten(&t, "s").len(), 2);
 }
+
+#[test]
+fn welcome_discards_live_buffers_for_finished_or_replaced_runs() {
+    with_cx(|cx| {
+        let mut t = Thread::default();
+        t.on_chat_chunk(
+            ChatChunk {
+                session_id: "s".into(),
+                run_id: "old".into(),
+                part: Part::Text {
+                    text: "stale".into(),
+                },
+            },
+            cx,
+        );
+        t.on_active_runs(
+            &[ActiveRun {
+                session_id: "s".into(),
+                run_id: "new".into(),
+                kind: RunKind::Chat,
+            }],
+            cx,
+        );
+        t.on_chat_chunk(
+            ChatChunk {
+                session_id: "s".into(),
+                run_id: "new".into(),
+                part: Part::Text {
+                    text: "fresh".into(),
+                },
+            },
+            cx,
+        );
+        assert_eq!(
+            t.live_chats["s"].parts,
+            vec![Part::Text {
+                text: "fresh".into()
+            }]
+        );
+        t.on_active_runs(&[], cx);
+        assert!(!t.live_chats.contains_key("s"));
+    });
+}
+
+#[test]
+fn failed_chat_done_is_visible_in_thread_rows() {
+    with_cx(|cx| {
+        let mut t = Thread::default();
+        t.chat_runs.insert("s".into(), "r".into());
+        let mut result = done(false);
+        result.status = ChatStatus::Failed;
+        result.error = Some(
+            serde_json::from_value(
+                serde_json::json!({"code":"AUTH_FAILED","message":"sign in required"}),
+            )
+            .unwrap(),
+        );
+        t.on_chat_done(result, cx);
+        assert!(
+            flatten(&t, "s")
+                .iter()
+                .any(|r| r.text.contains("sign in required"))
+        );
+    });
+}
+
+#[test]
+fn shell_output_is_placed_at_its_history_command() {
+    let mut shell: HistMessage = serde_json::from_value(serde_json::json!({"seq":1,"role":"user","kind":"shell","content":"ls","status":"complete","exitCode":0,"createdAt":""})).unwrap();
+    shell.exit_code = Some(0);
+    let mut run = ShellRun::default();
+    run.command = "ls".into();
+    run.append("listing\n");
+    run.status = Some((ShellExitStatus::Exited, Some(0)));
+    let mut t = Thread {
+        history: vec![shell, message(2, "later")],
+        ..Thread::default()
+    };
+    t.completed_shells.insert("s".into(), vec![run]);
+    let rows = flatten(&t, "s");
+    let output = rows.iter().position(|r| r.text == "listing").unwrap();
+    let later = rows.iter().position(|r| r.text == "later").unwrap();
+    assert!(output < later);
+    assert_eq!(
+        rows.iter().filter(|r| r.kind == RowKind::ShellHead).count(),
+        1
+    );
+}
+
+#[test]
+fn composer_submission_includes_pending_rewind_sequence() {
+    use remoru_client::{composer::Composer, config::ChatPref};
+    with_cx(|cx| {
+        cx.config.set_chat_pref(
+            "s",
+            ChatPref {
+                harness: remoru_protocol::HarnessKind::Pi,
+                model: "m".into(),
+                effort: None,
+            },
+        );
+        let mut t = Thread {
+            history: vec![message(1, "original")],
+            ..Thread::default()
+        };
+        assert_eq!(t.edit("s", 1).as_deref(), Some("original"));
+        let mut composer = Composer::default();
+        composer.set_draft("s", "edited");
+        composer.submit("s", true, &t, cx);
+        let data = cx
+            .effects
+            .iter()
+            .find_map(|e| match e {
+                remoru_client::app::Effect::Send { kind, data, .. } if kind == "chat.send" => {
+                    Some(data)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(data["rewindFromSeq"], 1);
+    });
+}
+
+#[test]
+fn follow_only_when_rows_append_near_bottom() {
+    use remoru_client::thread::rows::should_follow;
+    assert!(should_follow(3, 4, 3, -92.0, 200.0, 100.0));
+    assert!(!should_follow(3, 4, 3, -50.0, 200.0, 100.0));
+    assert!(!should_follow(3, 4, 0, -100.0, 200.0, 100.0));
+    assert!(!should_follow(3, 3, 3, -100.0, 200.0, 100.0));
+}
+
+#[test]
+fn edit_failed_send_restores_history_and_draft() {
+    use remoru_client::{composer::Composer, config::ChatPref, models::Models};
+    with_cx(|cx| {
+        cx.config.set_chat_pref(
+            "s",
+            ChatPref {
+                harness: remoru_protocol::HarnessKind::Pi,
+                model: "m".into(),
+                effort: None,
+            },
+        );
+        let mut t = Thread {
+            history: vec![message(1, "original"), message(2, "later")],
+            ..Thread::default()
+        };
+        let mut composer = Composer::default();
+        let edited = t.edit("s", 1).unwrap();
+        composer.set_draft("s", &edited);
+        composer.submit("s", true, &t, cx);
+        assert!(flatten(&t, "s").iter().all(|r| r.text != "later"));
+        let error =
+            serde_json::from_value(serde_json::json!({"code":"INTERNAL","message":"failed"}))
+                .unwrap();
+        composer.on_chat_send("s", Err(error), &mut t, &mut Models::default(), cx);
+        assert_eq!(composer.draft("s"), "original");
+        assert!(flatten(&t, "s").iter().any(|r| r.text == "later"));
+    });
+}

@@ -1,17 +1,26 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Tr } from "strings.slint";
-import { ReadOnlyText } from "widgets.slint";
+import { ReadOnlyText, AppButton } from "widgets.slint";
 
-export struct ThreadRowView { kind: string, text: string }
+export struct ThreadRowView { kind: string, text: string, seq: string }
 export global ThreadState {
     in property <bool> visible: false;
     in property <[ThreadRowView]> rows;
+    in property <bool> editing;
+    in-out property <length> scroll-y;
+    in-out property <length> scroll-height;
+    in-out property <length> visible-height;
     callback load-more();
+    callback edit(string);
+    callback cancel-edit();
 }
 export component ThreadView inherits Rectangle {
     background: Theme.bg;
     ListView {
+        content-y <=> ThreadState.scroll-y;
+        content-height <=> ThreadState.scroll-height;
+        changed visible-height => { ThreadState.visible-height = self.visible-height; }
         width: parent.width;
         height: parent.height;
         for row in ThreadState.rows : Rectangle {
@@ -26,6 +35,15 @@ export component ThreadView inherits Rectangle {
                 color: row.kind == "ShellOk" ? Theme.ok : row.kind == "ShellErr" ? Theme.del : Theme.text;
             }
             if row.kind == "LoadMore" : TouchArea { clicked => { ThreadState.load-more(); } }
+            if row.kind == "User" : Text {
+                x: parent.width - 75px; y: 4px; text: Tr.s.chat-edit; color: Theme.text-2;
+                TouchArea { clicked => { ThreadState.edit(row.seq); } }
+            }
         }
+    }
+    if ThreadState.editing : AppButton {
+        x: parent.width - 110px; y: 4px; width: 100px;
+        label: Tr.s.chat-cancel;
+        clicked => { ThreadState.cancel-edit(); }
     }
 }

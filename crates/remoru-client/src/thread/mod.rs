@@ -8,7 +8,7 @@ use remoru_protocol::hist::HistLoad;
 use std::collections::{HashMap, HashSet};
 
 use remoru_protocol::ErrorBody;
-use remoru_protocol::chat::{ChatChunk, ChatDone, ShellChunk, ShellExit};
+use remoru_protocol::chat::{ChatChunk, ChatDone, ChatStatus, ShellChunk, ShellExit};
 use remoru_protocol::conn::{ActiveRun, RunKind};
 use remoru_protocol::hist::{HistLoadResponse, HistMessage};
 
@@ -23,6 +23,7 @@ pub mod shell_run;
 pub struct Thread {
     /// 表示中のセッションの履歴（seq 昇順）
     pub history: Vec<HistMessage>,
+    pub history_session: Option<String>,
     pub has_more: bool,
     /// セッション → 走っている AI の `runId`
     pub chat_runs: HashMap<String, String>,
@@ -32,8 +33,10 @@ pub struct Thread {
     pub live_shells: HashMap<String, shell_run::ShellRun>,
     pub completed_shells: HashMap<String, Vec<shell_run::ShellRun>>,
     pub truncated_sessions: HashSet<String>,
+    pub chat_outcomes: HashMap<String, (ChatStatus, Option<ErrorBody>)>,
     pub generation: u64,
     pub rewind_from: Option<u64>,
+    pub rewind_session: Option<String>,
 }
 
 /// そのセッションで走っている AI の `runId`。1 スレッドで同時に走る AI は 1 つだけ。
@@ -47,8 +50,28 @@ pub fn active_shell_run<'a>(thread: &'a Thread, session_id: &str) -> Option<&'a 
 }
 
 impl Thread {
+    pub fn start_shell(&mut self, session: &str, run_id: &str, command: &str, baseline_seq: u64) {
+        let run = self.live_shells.entry(session.to_string()).or_default();
+        run.run_id = run_id.to_string();
+        run.command = command.to_string();
+        run.baseline_seq = baseline_seq;
+    }
     /// `conn.welcome` の `activeRuns`（切断中も動いていた実行）。
     pub fn on_active_runs(&mut self, runs: &[ActiveRun], _cx: &mut Cx<'_>) {
+        self.live_chats.retain(|session, _| {
+            runs.iter().any(|run| {
+                run.kind == RunKind::Chat
+                    && &run.session_id == session
+                    && self.chat_runs.get(session) == Some(&run.run_id)
+            })
+        });
+        self.live_shells.retain(|session, _| {
+            runs.iter().any(|run| {
+                run.kind == RunKind::Shell
+                    && &run.session_id == session
+                    && self.shell_runs.get(session) == Some(&run.run_id)
+            })
+        });
         self.chat_runs.clear();
         self.shell_runs.clear();
         for run in runs {
@@ -63,12 +86,13 @@ impl Thread {
     /// `hist.load` の応答。`fresh` が false（古い世代）なら捨てる。
     pub fn on_hist_load(
         &mut self,
-        _session_id: &str,
+        session_id: &str,
         fresh: bool,
         res: Result<HistLoadResponse, ErrorBody>,
         _cx: &mut Cx<'_>,
     ) {
         if let (true, Ok(loaded)) = (fresh, res) {
+            self.history_session = Some(session_id.to_string());
             self.history = loaded.messages;
             self.history.sort_by_key(|m| m.seq);
             self.history.dedup_by_key(|m| m.seq);
@@ -103,6 +127,7 @@ impl Thread {
             return;
         }
         self.chat_runs.insert(msg.session_id.clone(), msg.run_id);
+        self.chat_outcomes.remove(&msg.session_id);
         self.live_chats
             .entry(msg.session_id)
             .or_default()
@@ -115,6 +140,12 @@ impl Thread {
         }
         self.chat_runs.remove(&msg.session_id);
         self.live_chats.remove(&msg.session_id);
+        if msg.status == ChatStatus::Completed {
+            self.chat_outcomes.remove(&msg.session_id);
+        } else {
+            self.chat_outcomes
+                .insert(msg.session_id.clone(), (msg.status, msg.error));
+        }
         if msg.truncated {
             self.truncated_sessions.insert(msg.session_id.clone());
         }
@@ -138,11 +169,11 @@ impl Thread {
         {
             return;
         }
-        self.shell_runs.insert(msg.session_id.clone(), msg.run_id);
-        self.live_shells
-            .entry(msg.session_id)
-            .or_default()
-            .append(&msg.data);
+        self.shell_runs
+            .insert(msg.session_id.clone(), msg.run_id.clone());
+        let run = self.live_shells.entry(msg.session_id).or_default();
+        run.run_id = msg.run_id;
+        run.append(&msg.data);
     }
 
     pub fn on_shell_exit(&mut self, msg: ShellExit, cx: &mut Cx<'_>) {
@@ -151,6 +182,7 @@ impl Thread {
         }
         self.shell_runs.remove(&msg.session_id);
         let mut run = self.live_shells.remove(&msg.session_id).unwrap_or_default();
+        run.run_id = msg.run_id;
         run.status = Some((msg.status, msg.exit_code));
         run.truncated |= msg.truncated;
         self.completed_shells
@@ -172,10 +204,35 @@ impl Thread {
     pub fn begin_rewind(&mut self, seq: u64) {
         self.rewind_from = Some(seq);
     }
+    pub fn edit(&mut self, session: &str, seq: u64) -> Option<String> {
+        let msg = self.history.iter().find(|m| {
+            m.seq == seq
+                && m.role == remoru_protocol::hist::HistRole::User
+                && m.kind == remoru_protocol::hist::HistKind::Chat
+        })?;
+        let text = msg.content.clone();
+        self.begin_rewind(seq);
+        self.rewind_session = Some(session.to_string());
+        Some(text)
+    }
+    pub fn rewind_for(&self, session: &str) -> Option<u64> {
+        if self.rewind_session.as_deref().is_none_or(|s| s == session) {
+            self.rewind_from
+        } else {
+            None
+        }
+    }
+    pub fn finish_rewind_for(&mut self, session: &str, success: bool) {
+        if self.rewind_for(session).is_some() {
+            let same_history = self.history_session.as_deref().is_none_or(|s| s == session);
+            self.finish_rewind(success && same_history);
+        }
+    }
     pub fn finish_rewind(&mut self, success: bool) {
         if success && let Some(seq) = self.rewind_from {
             self.history.retain(|m| m.seq < seq);
         }
         self.rewind_from = None;
+        self.rewind_session = None;
     }
 }

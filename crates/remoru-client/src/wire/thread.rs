@@ -8,6 +8,53 @@ use std::{sync::Arc, time::Duration};
 mod view;
 
 pub fn bind(window: &AppWindow, ctx: &Ctx) {
+    let model = Arc::clone(&ctx.model);
+    window
+        .global::<crate::ui::ThreadState>()
+        .on_cancel_edit(move || {
+            let mut guard = model.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(session) = guard
+                .main
+                .sidebar
+                .selected
+                .as_ref()
+                .map(|s| s.session_id.clone())
+                && guard
+                    .main
+                    .composer
+                    .button_state(&session, &guard.main.thread)
+                    == crate::composer::ButtonState::Send
+            {
+                guard.main.thread.finish_rewind(false);
+            }
+        });
+    let model = Arc::clone(&ctx.model);
+    window
+        .global::<crate::ui::ThreadState>()
+        .on_edit(move |seq| {
+            let Ok(seq) = seq.parse::<u64>() else { return };
+            let mut guard = model.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(session) = guard
+                .main
+                .sidebar
+                .selected
+                .as_ref()
+                .map(|s| s.session_id.clone())
+            else {
+                return;
+            };
+            if guard
+                .main
+                .composer
+                .button_state(&session, &guard.main.thread)
+                != crate::composer::ButtonState::Send
+            {
+                return;
+            }
+            if let Some(text) = guard.main.thread.edit(&session, seq) {
+                guard.main.composer.set_draft(&session, &text);
+            }
+        });
     let weak = window.as_weak();
     let model = Arc::clone(&ctx.model);
     let timer = Box::new(slint::Timer::default());

@@ -52,6 +52,7 @@ pub struct Composer {
     pending: HashMap<String, AbortKind>,
     stopping: HashSet<String>,
     sent_drafts: HashMap<String, String>,
+    shell_baselines: HashMap<String, u64>,
     pub abort_results: HashMap<(String, AbortKind), Result<(), ErrorBody>>,
 }
 
@@ -81,10 +82,14 @@ impl Composer {
             return;
         }
         let sent_text = text.clone();
-        let kind = if let Some(command) = text.strip_prefix('!') {
+        let kind = if let Some(command) = text.strip_prefix('!')
+            && thread.rewind_for(session).is_none()
+        {
             if command.trim().is_empty() {
                 return;
             }
+            self.shell_baselines
+                .insert(session.into(), thread.history.last().map_or(0, |m| m.seq));
             cx.send(
                 ReqKind::ShellExec {
                     session_id: session.into(),
@@ -111,7 +116,7 @@ impl Composer {
                     model: pref.model,
                     effort: pref.effort,
                     text,
-                    rewind_from_seq: None,
+                    rewind_from_seq: thread.rewind_for(session),
                 },
             );
             AbortKind::Chat
@@ -199,8 +204,10 @@ impl Composer {
         models: &mut Models,
         cx: &mut Cx<'_>,
     ) {
+        thread.finish_rewind_for(session_id, res.is_ok());
         self.finish_request(session_id, res.is_err());
         if let Ok(ok) = res {
+            thread.chat_outcomes.remove(session_id);
             if self.stopping.contains(session_id) {
                 Self::send_abort(AbortKind::Chat, session_id, &ok.run_id, cx);
             }
@@ -219,6 +226,15 @@ impl Composer {
         thread: &mut Thread,
         cx: &mut Cx<'_>,
     ) {
+        let baseline = self.shell_baselines.remove(session_id).unwrap_or(0);
+        if let Ok(ok) = &res {
+            let command = self
+                .sent_drafts
+                .get(session_id)
+                .and_then(|s| s.strip_prefix('!'))
+                .unwrap_or("");
+            thread.start_shell(session_id, &ok.run_id, command, baseline);
+        }
         self.finish_request(session_id, res.is_err());
         if let Ok(ok) = res {
             if self.stopping.contains(session_id) {

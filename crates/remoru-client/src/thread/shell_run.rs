@@ -5,6 +5,9 @@ const LIMIT: usize = 10 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default)]
 pub struct ShellRun {
+    pub run_id: String,
+    pub command: String,
+    pub baseline_seq: u64,
     pub lines: VecDeque<String>,
     pub partial: String,
     pub truncated: bool,

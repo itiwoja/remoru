@@ -5,6 +5,17 @@ use remoru_protocol::{
     part::Part,
 };
 
+pub fn should_follow(
+    old_len: usize,
+    new_len: usize,
+    prefix: usize,
+    y: f32,
+    height: f32,
+    visible: f32,
+) -> bool {
+    new_len > old_len && (old_len == 0 || prefix > 0) && -y >= height - visible - 8.0
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowKind {
     Empty,
@@ -21,6 +32,8 @@ pub enum RowKind {
     ShellAborted,
     Thinking,
     Notice,
+    ChatFailed,
+    ChatAborted,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadRow {
@@ -61,15 +74,67 @@ fn parts(rows: &mut Vec<ThreadRow>, parts: &[Part], seq: Option<u64>) {
 }
 pub fn flatten(thread: &Thread, session: &str) -> Vec<ThreadRow> {
     let mut rows = Vec::new();
+    let completed = thread
+        .completed_shells
+        .get(session)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let live = thread.live_shells.get(session);
+    let mut used = vec![false; completed.len()];
+    let mut live_used = false;
     if thread.has_more {
         add(&mut rows, RowKind::LoadMore, "", None);
     }
     for msg in &thread.history {
-        if thread.rewind_from.is_some_and(|s| msg.seq >= s) {
+        if thread.rewind_for(session).is_some_and(|s| msg.seq >= s) {
             continue;
         }
         if msg.kind == HistKind::Shell {
-            add(&mut rows, RowKind::ShellHead, &msg.content, Some(msg.seq));
+            let matched = completed.iter().enumerate().find(|(i, run)| {
+                !used[*i]
+                    && !run.command.is_empty()
+                    && run.command == msg.content
+                    && msg.seq > run.baseline_seq
+                    && match run.status {
+                        Some((remoru_protocol::chat::ShellExitStatus::Exited, code)) => {
+                            matches!(
+                                msg.status,
+                                remoru_protocol::hist::HistStatus::Complete
+                                    | remoru_protocol::hist::HistStatus::Failed
+                            ) && code == msg.exit_code
+                        }
+                        Some((remoru_protocol::chat::ShellExitStatus::Aborted, _)) => {
+                            msg.status == remoru_protocol::hist::HistStatus::Interrupted
+                        }
+                        None => false,
+                    }
+            });
+            if let Some((i, run)) = matched {
+                used[i] = true;
+                shell_rows(&mut rows, run);
+            } else if let Some(run) = live.filter(|run| {
+                !live_used
+                    && !run.command.is_empty()
+                    && run.command == msg.content
+                    && msg.seq > run.baseline_seq
+                    && msg.status == remoru_protocol::hist::HistStatus::Running
+                    && thread
+                        .history
+                        .iter()
+                        .filter(|candidate| {
+                            candidate.kind == HistKind::Shell
+                                && candidate.status == remoru_protocol::hist::HistStatus::Running
+                                && candidate.seq > run.baseline_seq
+                                && candidate.content == run.command
+                        })
+                        .count()
+                        == 1
+            }) {
+                live_used = true;
+                shell_rows(&mut rows, run);
+            } else {
+                add(&mut rows, RowKind::ShellHead, &msg.content, Some(msg.seq));
+            }
         } else if msg.role == HistRole::User {
             add(&mut rows, RowKind::User, &msg.content, Some(msg.seq));
         } else if let Some(p) = &msg.parts {
@@ -84,8 +149,8 @@ pub fn flatten(thread: &Thread, session: &str) -> Vec<ThreadRow> {
             );
         }
     }
-    if let Some(completed) = thread.completed_shells.get(session) {
-        for run in completed {
+    for (i, run) in completed.iter().enumerate() {
+        if !used[i] {
             shell_rows(&mut rows, run);
         }
     }
@@ -95,7 +160,20 @@ pub fn flatten(thread: &Thread, session: &str) -> Vec<ThreadRow> {
     if thread.chat_runs.contains_key(session) {
         add(&mut rows, RowKind::Thinking, "", None);
     }
-    if let Some(run) = thread.live_shells.get(session) {
+    if let Some((status, error)) = thread.chat_outcomes.get(session) {
+        use remoru_protocol::chat::ChatStatus;
+        match status {
+            ChatStatus::Failed => add(
+                &mut rows,
+                RowKind::ChatFailed,
+                error.as_ref().map(|e| e.message.as_str()).unwrap_or(""),
+                None,
+            ),
+            ChatStatus::Aborted => add(&mut rows, RowKind::ChatAborted, "", None),
+            ChatStatus::Completed => {}
+        }
+    }
+    if let Some(run) = live.filter(|_| !live_used) {
         shell_rows(&mut rows, run);
     }
     if thread.truncated_sessions.contains(session) {
@@ -107,7 +185,7 @@ pub fn flatten(thread: &Thread, session: &str) -> Vec<ThreadRow> {
     rows
 }
 fn shell_rows(rows: &mut Vec<ThreadRow>, run: &super::shell_run::ShellRun) {
-    add(rows, RowKind::ShellHead, "", None);
+    add(rows, RowKind::ShellHead, &run.command, None);
     for line in &run.lines {
         add(rows, RowKind::ShellLine, line, None);
     }
