@@ -114,6 +114,9 @@ describe("M2 の起動結線", () => {
     });
 
     expect(mod.historyView).not.toBeNull();
+    // 接続UIは body の横並びに追加せず、メイン欄内でスレッドの上に置く。
+    expect(document.querySelector("#main > #connectOutlet > .conn-shell")).not.toBeNull();
+    expect(document.querySelector("body > .conn-shell")).toBeNull();
     expect(BootstrapFakeWebSocket.instances).toHaveLength(1);
     const ws = BootstrapFakeWebSocket.instances[0];
     ws.emitOpen();

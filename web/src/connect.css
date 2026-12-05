@@ -59,6 +59,20 @@ body {
   width: 100%;
 }
 
+#connectOutlet {
+  flex: none;
+}
+
+#connectOutlet:has(.connect-screen:not([hidden])) {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+#main:has(.connect-screen:not([hidden])) > :is(.thread, .composer-wrap) {
+  display: none !important;
+}
+
 /* 平文 HTTP の案内バー */
 .http-warning {
   padding: 8px 16px;
