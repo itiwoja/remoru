@@ -58,6 +58,17 @@ fn submit(model: &mut AppModel, session: &str, harness: HarnessKind, text: &str)
         _ => unreachable!(),
     }
 }
+/// 画面の入力欄と同じく、そのセッションで選んだハーネスを設定に保存する。
+fn save_pref(model: &mut AppModel, session: &str, harness: HarnessKind) {
+    model.config.set_chat_pref(
+        session,
+        ChatPref {
+            harness,
+            model: "anthropic/model".into(),
+            effort: None,
+        },
+    );
+}
 fn receive(model: &mut AppModel, env: Envelope) {
     model.main.on_message(&env, &mut model.config, 1);
 }
@@ -78,6 +89,8 @@ fn failed_history_and_signin_recover_through_screen_message_path() {
         repo_id: "repo".into(),
         session_id: "s".into(),
     });
+    save_pref(&mut model, "s", HarnessKind::Pi);
+    save_pref(&mut model, "other", HarnessKind::Opencode);
     let mut cleared = Vec::new();
     for event in [true, false] {
         let id = submit(&mut model, "s", HarnessKind::Pi, "hello");
@@ -252,6 +265,7 @@ fn failed_history_and_signin_recover_through_screen_message_path() {
 #[test]
 fn signin_clears_auth_error_from_chat_done() {
     let mut model = AppModel::new(Config::default(), Language::En);
+    save_pref(&mut model, "s", HarnessKind::Pi);
     let id = submit(&mut model, "s", HarnessKind::Pi, "hello");
     receive(
         &mut model,
@@ -379,6 +393,80 @@ fn signin_clears_auth_error_from_restored_run_without_saved_pref() {
     model.main.sidebar.selected = Some(Selection {
         repo_id: "repo".into(),
         session_id: "s".into(),
+    });
+    receive(
+        &mut model,
+        message(
+            "chat.done",
+            None,
+            json!({
+                "sessionId":"s","runId":"r1","status":"failed",
+                "error":{"code":"HARNESS_NOT_SIGNED_IN","message":"failed"},
+                "usage":null,"truncated":false
+            }),
+            None,
+        ),
+    );
+    assert!(model.main.thread.chat_outcomes.contains_key("s"));
+    receive(
+        &mut model,
+        message(
+            "ai.signin.status",
+            None,
+            json!({"statuses":[{"harness":"pi","provider":null,"signedIn":true}]}),
+            None,
+        ),
+    );
+    assert!(model.main.thread.chat_outcomes.contains_key("s"));
+    receive(
+        &mut model,
+        message(
+            "ai.signin.status",
+            None,
+            json!({"statuses":[{"harness":"opencode","provider":null,"signedIn":true}]}),
+            None,
+        ),
+    );
+    assert!(!model.main.thread.chat_outcomes.contains_key("s"));
+}
+
+#[test]
+fn signin_clears_auth_error_of_unselected_session_by_its_repo_harness() {
+    use remoru_protocol::conn::{ActiveRun, ConnWelcome, RunKind};
+    use remoru_protocol::repo::{RepoInfo, RepoStatus, WorktreeInfo};
+    let mut model = AppModel::new(Config::default(), Language::En);
+    let welcome = ConnWelcome {
+        host_version: "0.1.0".into(),
+        current_seq: 0,
+        capabilities: vec![HarnessKind::Pi, HarnessKind::Opencode],
+        active_runs: vec![ActiveRun {
+            run_id: "r1".into(),
+            session_id: "s".into(),
+            kind: RunKind::Chat,
+        }],
+    };
+    model.main.on_welcome(&welcome, &mut model.config, 0);
+    for (repo, harness) in [("a", HarnessKind::Pi), ("b", HarnessKind::Opencode)] {
+        model.main.sidebar.repos.push(RepoInfo {
+            repo_id: repo.into(),
+            name: repo.into(),
+            default_branch: "main".into(),
+            harness,
+            status: RepoStatus::Ready,
+        });
+    }
+    // s はリポジトリ b（既定 OpenCode）のセッション。表示中なのは a の別セッション
+    model.main.sidebar.trees.insert(
+        "b".into(),
+        vec![WorktreeInfo {
+            branch: "feature".into(),
+            is_main: false,
+            session_id: Some("s".into()),
+        }],
+    );
+    model.main.sidebar.selected = Some(Selection {
+        repo_id: "a".into(),
+        session_id: "shown".into(),
     });
     receive(
         &mut model,

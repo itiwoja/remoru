@@ -60,10 +60,6 @@ pub struct Composer {
     pending: HashMap<String, AbortKind>,
     stopping: HashSet<String>,
     sent_drafts: HashMap<String, String>,
-    pending_harnesses: HashMap<String, remoru_protocol::HarnessKind>,
-    auth_error_harnesses: HashMap<String, remoru_protocol::HarnessKind>,
-    /// 実行中のチャットのハーネス。`chat.done` の認証エラーを、サインインで消せるようにする
-    run_harnesses: HashMap<String, remoru_protocol::HarnessKind>,
     shell_baselines: HashMap<String, u64>,
     pub abort_results: HashMap<(String, AbortKind), Result<(), ErrorBody>>,
 }
@@ -176,7 +172,6 @@ impl Composer {
             let Some(pref) = pref else {
                 return;
             };
-            self.pending_harnesses.insert(session.into(), pref.harness);
             cx.send(
                 ReqKind::ChatSend {
                     session_id: session.into(),
@@ -276,15 +271,9 @@ impl Composer {
         models: &mut Models,
         cx: &mut Cx<'_>,
     ) {
-        let harness = self.pending_harnesses.remove(session_id);
         thread.finish_rewind_for(session_id, res.is_ok());
         self.finish_request(session_id, res.is_err());
         if let Ok(ok) = res {
-            self.auth_error_harnesses.remove(session_id);
-            match harness {
-                Some(harness) => self.run_harnesses.insert(session_id.to_string(), harness),
-                None => self.run_harnesses.remove(session_id),
-            };
             thread.chat_outcomes.remove(session_id);
             if self.stopping.contains(session_id) {
                 Self::send_abort(AbortKind::Chat, session_id, &ok.run_id, cx);
@@ -292,70 +281,12 @@ impl Composer {
             models.set_context_fresh(session_id, ok.harness_context_fresh);
             thread.chat_runs.insert(session_id.to_string(), ok.run_id);
         } else if let Err(error) = res {
-            self.auth_error_harnesses.remove(session_id);
-            if is_auth_error(error.code)
-                && let Some(harness) = harness
-            {
-                self.auth_error_harnesses
-                    .insert(session_id.to_string(), harness);
-            }
             self.stopping.remove(session_id);
             thread.chat_outcomes.insert(
                 session_id.to_string(),
                 (remoru_protocol::chat::ChatStatus::Failed, Some(error)),
             );
         }
-    }
-
-    /// `chat.done` を `Thread` に渡した後に呼ぶ（`accepted` はその戻り値）。
-    /// 認証エラーで終わったら、サインインで消せるように覚える。
-    /// 再接続で復元した run はハーネスを知らないので、`fallback`（画面と同じ決め方）を使う。
-    pub fn on_chat_done(
-        &mut self,
-        session_id: &str,
-        accepted: bool,
-        fallback: Option<remoru_protocol::HarnessKind>,
-        thread: &Thread,
-    ) {
-        if !accepted {
-            return;
-        }
-        let Some(harness) = self.run_harnesses.remove(session_id).or(fallback) else {
-            return;
-        };
-        let auth_error = thread
-            .chat_outcomes
-            .get(session_id)
-            .and_then(|(_, error)| error.as_ref())
-            .is_some_and(|error| is_auth_error(error.code));
-        if auth_error {
-            self.auth_error_harnesses
-                .insert(session_id.to_string(), harness);
-        }
-    }
-
-    pub fn clear_signed_in_errors(
-        &mut self,
-        statuses: &[remoru_protocol::chat::HarnessStatus],
-        thread: &mut Thread,
-    ) {
-        self.auth_error_harnesses.retain(|session, harness| {
-            if !statuses
-                .iter()
-                .any(|status| status.harness == *harness && status.signed_in)
-            {
-                return true;
-            }
-            if thread
-                .chat_outcomes
-                .get(session)
-                .and_then(|(_, error)| error.as_ref())
-                .is_some_and(|error| is_auth_error(error.code))
-            {
-                thread.chat_outcomes.remove(session);
-            }
-            false
-        });
     }
 
     /// `shell.exec` の応答（`runId`）。
@@ -387,16 +318,8 @@ impl Composer {
     }
 }
 
-fn is_auth_error(code: remoru_protocol::ErrorCode) -> bool {
-    matches!(
-        code,
-        remoru_protocol::ErrorCode::HarnessNotSignedIn
-            | remoru_protocol::ErrorCode::HarnessUnavailable
-    )
-}
-
 /// 入力欄が使うハーネスを決める（Web の selectedHarness と同じ順）。
-/// 保存した設定 → 選択中のリポジトリの既定 → ホストが使える先頭。使えないハーネスは飛ばす。
+/// 保存した設定 → セッションが属するリポジトリの既定 → ホストが使える先頭。使えないハーネスは飛ばす。
 pub fn resolve_harness(
     saved: Option<&crate::config::ChatPref>,
     capabilities: &[remoru_protocol::HarnessKind],
@@ -405,15 +328,58 @@ pub fn resolve_harness(
 ) -> Option<remoru_protocol::HarnessKind> {
     let valid =
         |h: &remoru_protocol::HarnessKind| capabilities.is_empty() || capabilities.contains(h);
-    let repo_harness = sidebar
+    let repo_id = sidebar
         .selected
         .as_ref()
         .filter(|s| s.session_id == session)
-        .and_then(|s| sidebar.repos.iter().find(|r| r.repo_id == s.repo_id))
+        .map(|s| s.repo_id.as_str())
+        .or_else(|| {
+            sidebar.trees.iter().find_map(|(repo_id, trees)| {
+                trees
+                    .iter()
+                    .any(|t| t.session_id.as_deref() == Some(session))
+                    .then_some(repo_id.as_str())
+            })
+        });
+    let repo_harness = repo_id
+        .and_then(|id| sidebar.repos.iter().find(|r| r.repo_id == id))
         .map(|r| r.harness);
     saved
         .map(|p| p.harness)
         .filter(valid)
         .or_else(|| repo_harness.filter(valid))
         .or_else(|| capabilities.first().copied())
+}
+
+/// `ai.signin.status` を受けたら、認証エラーで止まっているセッションのうち、
+/// 入力欄で選ばれているハーネス（`resolve_harness`）がサインイン済みになったものの表示を消す
+/// （Web の `getHarnessSignedInState(selectedHarness) === true` で `signinError` を消すのと同じ）。
+pub fn clear_signed_in_errors(
+    statuses: &[remoru_protocol::chat::HarnessStatus],
+    thread: &mut Thread,
+    config: &crate::config::Config,
+    capabilities: &[remoru_protocol::HarnessKind],
+    sidebar: &crate::sidebar::Sidebar,
+) {
+    thread.chat_outcomes.retain(|session, (_, error)| {
+        if !error.as_ref().is_some_and(|e| is_auth_error(e.code)) {
+            return true;
+        }
+        let Some(harness) =
+            resolve_harness(config.chat_pref(session), capabilities, sidebar, session)
+        else {
+            return true;
+        };
+        !statuses
+            .iter()
+            .any(|status| status.harness == harness && status.signed_in)
+    });
+}
+
+fn is_auth_error(code: remoru_protocol::ErrorCode) -> bool {
+    matches!(
+        code,
+        remoru_protocol::ErrorCode::HarnessNotSignedIn
+            | remoru_protocol::ErrorCode::HarnessUnavailable
+    )
 }

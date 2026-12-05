@@ -230,16 +230,7 @@ impl MainModel {
                     {
                         self.composer.on_run_finished(&m.session_id);
                     }
-                    let session_id = m.session_id.clone();
-                    let accepted = self.thread.on_chat_done(m, &mut cx);
-                    let fallback = crate::composer::resolve_harness(
-                        cx.config.chat_pref(&session_id),
-                        &self.capabilities,
-                        &self.sidebar,
-                        &session_id,
-                    );
-                    self.composer
-                        .on_chat_done(&session_id, accepted, fallback, &self.thread);
+                    self.thread.on_chat_done(m, &mut cx);
                 }
             }
             "shell.chunk" => {
@@ -261,8 +252,13 @@ impl MainModel {
                 if env.error.is_none()
                     && let Ok(m) = parse::<AiSigninStatusResponse>(&env.data)
                 {
-                    self.composer
-                        .clear_signed_in_errors(&m.statuses, &mut self.thread);
+                    crate::composer::clear_signed_in_errors(
+                        &m.statuses,
+                        &mut self.thread,
+                        cx.config,
+                        &self.capabilities,
+                        &self.sidebar,
+                    );
                     self.signin.on_status(Ok(m), &mut cx);
                 }
             }
@@ -383,8 +379,13 @@ impl MainModel {
                 ReqKind::AiSigninStatus => {
                     let status = parse_result::<AiSigninStatusResponse>(result);
                     if let Ok(status) = &status {
-                        self.composer
-                            .clear_signed_in_errors(&status.statuses, &mut self.thread);
+                        crate::composer::clear_signed_in_errors(
+                            &status.statuses,
+                            &mut self.thread,
+                            cx.config,
+                            &self.capabilities,
+                            &self.sidebar,
+                        );
                     }
                     self.signin.on_status(status, &mut cx);
                 }
