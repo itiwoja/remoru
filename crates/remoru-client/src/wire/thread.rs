@@ -17,8 +17,9 @@ fn resend(model: &mut crate::app::AppModel, seq: u64, now_ms: u64) -> Vec<crate:
         return vec![];
     };
     let connected = model.conn.can_send();
+    let pref = super::composer::view::selection(model, &session);
     if !connected
-        || model.config.chat_pref(&session).is_none()
+        || pref.is_none()
         || model
             .main
             .composer
@@ -39,7 +40,7 @@ fn resend(model: &mut crate::app::AppModel, seq: u64, now_ms: u64) -> Vec<crate:
         effects: vec![],
     };
     main.composer
-        .submit(&session, connected, &main.thread, &mut cx);
+        .submit_with_pref(&session, connected, &main.thread, &mut cx, pref);
     cx.effects
 }
 
@@ -192,9 +193,66 @@ mod tests {
                 effort: None,
             },
         );
+        model.main.capabilities = vec![remoru_protocol::HarnessKind::Pi];
+        model.main.models.by_harness.insert(
+            "pi".into(),
+            vec![remoru_protocol::chat::AiModel {
+                id: "m".into(),
+                efforts: vec![],
+                default_effort: None,
+            }],
+        );
         model.main.thread.history_session = Some("s".into());
         model.main.thread.history = vec![serde_json::from_value(serde_json::json!({"seq":1,"role":"user","kind":"chat","content":"original","status":"complete","createdAt":""})).unwrap()];
         model
+    }
+
+    #[test]
+    fn resend_without_saved_pref_uses_repo_default() {
+        let mut model = model();
+        model.config = Config::default();
+        model.main.capabilities = vec![
+            remoru_protocol::HarnessKind::Pi,
+            remoru_protocol::HarnessKind::Opencode,
+        ];
+        model.main.sidebar.repos.push(serde_json::from_value(serde_json::json!({"repoId":"repo","name":"repo","defaultBranch":"main","harness":"opencode","status":"ready"})).unwrap());
+        model.main.models.by_harness.insert(
+            "opencode".into(),
+            vec![remoru_protocol::chat::AiModel {
+                id: "first".into(),
+                efforts: vec!["high".into()],
+                default_effort: Some("high".into()),
+            }],
+        );
+        let effects = resend(&mut model, 1, 0);
+        assert!(effects.iter().any(|effect| matches!(effect, crate::app::Effect::Send { kind, data, .. } if kind == "chat.send" && data["model"] == "first" && data["harness"] == "opencode")));
+        assert!(model.config.chat_pref("s").is_none());
+    }
+
+    #[test]
+    fn resend_prefers_saved_harness_and_falls_back_to_available_harness() {
+        let mut saved = model();
+        saved
+            .main
+            .capabilities
+            .push(remoru_protocol::HarnessKind::Opencode);
+        saved.main.sidebar.repos.push(serde_json::from_value(serde_json::json!({"repoId":"repo","name":"repo","defaultBranch":"main","harness":"opencode","status":"ready"})).unwrap());
+        saved.main.models.by_harness.insert(
+            "opencode".into(),
+            vec![remoru_protocol::chat::AiModel {
+                id: "repo-model".into(),
+                efforts: vec![],
+                default_effort: None,
+            }],
+        );
+        let effects = resend(&mut saved, 1, 0);
+        assert!(effects.iter().any(|e| matches!(e, crate::app::Effect::Send { kind, data, .. } if kind == "chat.send" && data["harness"] == "pi" && data["model"] == "m")));
+
+        let mut fallback = model();
+        fallback.config = Config::default();
+        fallback.main.sidebar.repos.clear();
+        let effects = resend(&mut fallback, 1, 0);
+        assert!(effects.iter().any(|e| matches!(e, crate::app::Effect::Send { kind, data, .. } if kind == "chat.send" && data["harness"] == "pi" && data["model"] == "m")));
     }
 
     #[test]

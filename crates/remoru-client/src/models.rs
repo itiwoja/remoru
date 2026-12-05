@@ -91,9 +91,10 @@ impl Models {
         res: Result<AiModelsResponse, ErrorBody>,
         _cx: &mut Cx<'_>,
     ) {
-        if let Ok(ok) = res {
-            self.by_harness.insert(harness_key(harness), ok.models);
-        }
+        self.by_harness.insert(
+            harness_key(harness),
+            res.map(|ok| ok.models).unwrap_or_default(),
+        );
     }
 
     /// `chat.send` の応答の `harnessContextFresh`。

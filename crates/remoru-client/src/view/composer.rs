@@ -23,6 +23,56 @@ fn index(values: &[String], value: &str) -> i32 {
         .and_then(|n| i32::try_from(n).ok())
         .unwrap_or(-1)
 }
+/// Resolve the same transient selection used by the Web composer.
+pub fn selection(model: &AppModel, session: &str) -> Option<crate::config::ChatPref> {
+    let saved = model.config.chat_pref(session);
+    let available = &model.main.capabilities;
+    let valid = |h| available.is_empty() || available.contains(&h);
+    let repo_harness = model
+        .main
+        .sidebar
+        .selected
+        .as_ref()
+        .filter(|s| s.session_id == session)
+        .and_then(|s| {
+            model
+                .main
+                .sidebar
+                .repos
+                .iter()
+                .find(|r| r.repo_id == s.repo_id)
+        })
+        .map(|r| r.harness);
+    let harness = saved
+        .map(|p| p.harness)
+        .filter(|h| valid(*h))
+        .or_else(|| repo_harness.filter(|h| valid(*h)))
+        .or_else(|| available.first().copied())?;
+    let models = model.main.models.by_harness.get(&harness_key(harness))?;
+    let chosen = saved
+        .filter(|p| p.harness == harness)
+        .and_then(|p| models.iter().find(|m| m.id == p.model))
+        .or_else(|| models.first())?;
+    let effort = saved
+        .filter(|p| p.harness == harness && p.model == chosen.id)
+        .and_then(|p| p.effort.as_ref())
+        .filter(|e| chosen.efforts.contains(e))
+        .cloned()
+        .or_else(|| {
+            chosen
+                .default_effort
+                .as_ref()
+                .filter(|e| chosen.efforts.contains(e))
+                .cloned()
+        })
+        .or_else(|| chosen.efforts.first().cloned());
+    Some(crate::config::ChatPref {
+        harness,
+        model: chosen.id.clone(),
+        effort,
+    })
+}
+
 pub fn sync(window: &AppWindow, model: &AppModel) {
     let ui = window.global::<ComposerState>();
     let menu = window.global::<ModelMenuState>();
@@ -38,6 +88,7 @@ pub fn sync(window: &AppWindow, model: &AppModel) {
         ui.set_draft("".into());
         ui.set_fresh(false);
         ui.set_signin_required(false);
+        ui.set_signin_error("".into());
         return;
     };
     ui.set_visible(true);
@@ -67,7 +118,8 @@ pub fn sync(window: &AppWindow, model: &AppModel) {
         .copied()
         .map(harness_key)
         .collect();
-    let pref = model.config.chat_pref(session);
+    let pref = selection(model, session);
+    let pref = pref.as_ref();
     let h = pref.map(|p| harness_key(p.harness)).unwrap_or_default();
     let models: Vec<String> = model
         .main
@@ -94,9 +146,29 @@ pub fn sync(window: &AppWindow, model: &AppModel) {
     menu.set_harnesses(list(&harnesses));
     menu.set_models(list(&models));
     menu.set_efforts(list(&efforts));
+    let signin_error = model
+        .main
+        .thread
+        .chat_outcomes
+        .get(session)
+        .and_then(|(_, e)| e.as_ref())
+        .filter(|e| {
+            matches!(
+                e.code,
+                remoru_protocol::ErrorCode::HarnessNotSignedIn
+                    | remoru_protocol::ErrorCode::HarnessUnavailable
+            )
+        });
+    ui.set_signin_error(
+        signin_error
+            .map(|e| i18n::text(model.language, crate::view::thread::error_key(e.code)))
+            .unwrap_or_default()
+            .into(),
+    );
     ui.set_signin_required(
-        pref.is_some_and(|p| {
-            Models::needs_signin(&model.main.signin.statuses, p.harness, &p.model)
-        }),
+        signin_error.is_some()
+            || pref.is_some_and(|p| {
+                Models::needs_signin(&model.main.signin.statuses, p.harness, &p.model)
+            }),
     );
 }

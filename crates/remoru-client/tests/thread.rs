@@ -719,3 +719,23 @@ fn rewind_success_prunes_shells_after_switching_session() {
         assert_eq!(t.history[0].content, "other");
     });
 }
+
+#[test]
+fn failed_history_load_clears_old_history() {
+    with_cx(|cx| {
+        let mut t = Thread::default();
+        t.on_hist_load("s", true, Ok(loaded(vec![message(1, "old")])), cx);
+        t.on_hist_load(
+            "s",
+            true,
+            Err(remoru_protocol::ErrorBody {
+                code: remoru_protocol::ErrorCode::Internal,
+                message: "failed".into(),
+                details: None,
+            }),
+            cx,
+        );
+        assert!(t.history.is_empty());
+        assert!(!t.has_more);
+    });
+}

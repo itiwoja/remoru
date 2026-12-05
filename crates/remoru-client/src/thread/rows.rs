@@ -20,6 +20,8 @@ pub fn should_follow(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowKind {
     Empty,
+    Loading,
+    HistoryError,
     LoadMore,
     User,
     AiText,
@@ -129,14 +131,24 @@ pub fn flatten(thread: &Thread, session: &str) -> Vec<ThreadRow> {
     if let Some((status, error)) = thread.chat_outcomes.get(session) {
         use remoru_protocol::chat::ChatStatus;
         match status {
-            ChatStatus::Failed => add(
-                &mut rows,
-                RowKind::ChatFailed,
-                error.as_ref().map(|e| e.message.as_str()).unwrap_or(""),
-                None,
-            ),
+            ChatStatus::Failed
+                if !error.as_ref().is_some_and(|e| {
+                    matches!(
+                        e.code,
+                        remoru_protocol::ErrorCode::HarnessNotSignedIn
+                            | remoru_protocol::ErrorCode::HarnessUnavailable
+                    )
+                }) =>
+            {
+                add(
+                    &mut rows,
+                    RowKind::ChatFailed,
+                    error.as_ref().map(|e| e.message.as_str()).unwrap_or(""),
+                    None,
+                )
+            }
             ChatStatus::Aborted => add(&mut rows, RowKind::ChatAborted, "", None),
-            ChatStatus::Completed => {}
+            ChatStatus::Completed | ChatStatus::Failed => {}
         }
     }
     if let Some(run) = live.filter(|run| {

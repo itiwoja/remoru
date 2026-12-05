@@ -6,6 +6,24 @@ use crate::{
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::rc::Rc;
 
+pub fn error_key(code: remoru_protocol::ErrorCode) -> &'static str {
+    use remoru_protocol::ErrorCode::*;
+    match code {
+        AuthFailed => "error.authFailed",
+        ProtocolVersionMismatch => "error.protocolMismatch",
+        Superseded => "error.superseded",
+        InvalidParam => "error.invalidParam",
+        NotFound => "error.notFound",
+        CloneFailed => "error.cloneFailed",
+        HarnessNotSignedIn => "error.harnessNotSignedIn",
+        HarnessUnavailable => "error.harnessUnavailable",
+        FileConflict => "error.fileConflict",
+        SessionExists => "error.sessionExists",
+        SeqTooOld => "error.seqTooOld",
+        Internal => "error.internal",
+    }
+}
+
 pub fn is_command_tool(text: &str) -> bool {
     let text = text.trim_start();
     text.starts_with('$')
@@ -60,7 +78,29 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
         .as_ref()
         .map(|s| s.session_id.as_str())
         .unwrap_or("");
-    let rows = flatten(&model.main.thread, session);
+    let loading = !session.is_empty()
+        && model
+            .main
+            .tracker
+            .is_pending(&crate::rpc::ReqKind::HistLoad {
+                session_id: session.to_owned(),
+                generation: model.main.sidebar.load_gen(),
+            });
+    let rows = if loading {
+        vec![crate::thread::rows::ThreadRow {
+            kind: RowKind::Loading,
+            text: String::new(),
+            seq: None,
+        }]
+    } else if model.main.thread.history_error_session.as_deref() == Some(session) {
+        vec![crate::thread::rows::ThreadRow {
+            kind: RowKind::HistoryError,
+            text: String::new(),
+            seq: None,
+        }]
+    } else {
+        flatten(&model.main.thread, session)
+    };
     let state = window.global::<ui::ThreadState>();
     state.set_editing(
         model.main.thread.rewind_for(session).is_some()
@@ -107,17 +147,27 @@ pub fn sync(window: &ui::AppWindow, model: &crate::app::AppModel) {
                     format!("{:?}", r.kind).into()
                 },
                 seq: r.seq.map(|s| s.to_string()).unwrap_or_default().into(),
-                text: if r.kind == RowKind::LoadMore {
+                text: if r.kind == RowKind::Loading {
+                    crate::i18n::text(model.language, "hist.loading").into()
+                } else if r.kind == RowKind::HistoryError {
+                    crate::i18n::text(model.language, "hist.loadFailed").into()
+                } else if r.kind == RowKind::LoadMore {
                     crate::i18n::text(model.language, "hist.loadMore").into()
                 } else if r.kind == RowKind::ChatFailed {
                     format!(
                         "{}{}",
                         crate::i18n::text(model.language, "chat.statusFailed"),
-                        if r.text.is_empty() {
-                            String::new()
-                        } else {
-                            format!(": {}", r.text)
-                        }
+                        model
+                            .main
+                            .thread
+                            .chat_outcomes
+                            .get(session)
+                            .and_then(|(_, error)| error.as_ref())
+                            .map(|error| format!(
+                                ": {}",
+                                crate::i18n::text(model.language, error_key(error.code))
+                            ))
+                            .unwrap_or_default()
                     )
                     .into()
                 } else if r.kind == RowKind::ChatAborted {

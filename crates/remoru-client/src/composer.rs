@@ -104,6 +104,18 @@ impl Composer {
         cx: &mut Cx<'_>,
         key: KeyInput<'_>,
     ) -> bool {
+        let pref = cx.config.chat_pref(session).cloned();
+        self.on_key_with_pref(session, connected, thread, cx, key, pref)
+    }
+    pub fn on_key_with_pref(
+        &mut self,
+        session: &str,
+        connected: bool,
+        thread: &Thread,
+        cx: &mut Cx<'_>,
+        key: KeyInput<'_>,
+        pref: Option<crate::config::ChatPref>,
+    ) -> bool {
         if key.alt
             || !should_send_key(
                 cx.config.ui.send_key,
@@ -114,10 +126,21 @@ impl Composer {
         {
             return false;
         }
-        self.submit(session, connected, thread, cx);
+        self.submit_with_pref(session, connected, thread, cx, pref);
         true
     }
     pub fn submit(&mut self, session: &str, connected: bool, thread: &Thread, cx: &mut Cx<'_>) {
+        let pref = cx.config.chat_pref(session).cloned();
+        self.submit_with_pref(session, connected, thread, cx, pref);
+    }
+    pub fn submit_with_pref(
+        &mut self,
+        session: &str,
+        connected: bool,
+        thread: &Thread,
+        cx: &mut Cx<'_>,
+        pref: Option<crate::config::ChatPref>,
+    ) {
         if !connected || self.button_state(session, thread) != ButtonState::Send {
             return;
         }
@@ -146,7 +169,7 @@ impl Composer {
             );
             AbortKind::Shell
         } else {
-            let Some(pref) = cx.config.chat_pref(session).cloned() else {
+            let Some(pref) = pref else {
                 return;
             };
             cx.send(
@@ -257,8 +280,12 @@ impl Composer {
             }
             models.set_context_fresh(session_id, ok.harness_context_fresh);
             thread.chat_runs.insert(session_id.to_string(), ok.run_id);
-        } else {
+        } else if let Err(error) = res {
             self.stopping.remove(session_id);
+            thread.chat_outcomes.insert(
+                session_id.to_string(),
+                (remoru_protocol::chat::ChatStatus::Failed, Some(error)),
+            );
         }
     }
 

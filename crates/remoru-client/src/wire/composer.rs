@@ -12,7 +12,7 @@ use crate::{
 use slint::ComponentHandle;
 use std::time::Duration;
 #[path = "../view/composer.rs"]
-mod view;
+pub(super) mod view;
 
 fn session(model: &crate::app::AppModel) -> Option<String> {
     model
@@ -45,7 +45,7 @@ fn choose(ctx: &WireCtx, kind: u8, index: i32) {
     };
     let mut m = ctx.model.lock().unwrap_or_else(|e| e.into_inner());
     let Some(session) = session(&m) else { return };
-    let old = m.config.chat_pref(&session).cloned();
+    let old = view::selection(&m, &session);
     let pref = match kind {
         0 => {
             let Some(&harness) = m.main.capabilities.get(index) else {
@@ -62,7 +62,7 @@ fn choose(ctx: &WireCtx, kind: u8, index: i32) {
             }
         }
         1 => {
-            let Some(mut p) = old else { return };
+            let Some(mut p) = old.clone() else { return };
             let Some(model) = m
                 .main
                 .models
@@ -77,7 +77,7 @@ fn choose(ctx: &WireCtx, kind: u8, index: i32) {
             p
         }
         _ => {
-            let Some(mut p) = old else { return };
+            let Some(mut p) = old.clone() else { return };
             let Some(effort) = m
                 .main
                 .models
@@ -92,6 +92,25 @@ fn choose(ctx: &WireCtx, kind: u8, index: i32) {
             p
         }
     };
+    if kind == 0
+        && old
+            .as_ref()
+            .is_some_and(|previous| previous.harness != pref.harness)
+        && m.main
+            .thread
+            .chat_outcomes
+            .get(&session)
+            .and_then(|(_, e)| e.as_ref())
+            .is_some_and(|e| {
+                matches!(
+                    e.code,
+                    remoru_protocol::ErrorCode::HarnessNotSignedIn
+                        | remoru_protocol::ErrorCode::HarnessUnavailable
+                )
+            })
+    {
+        m.main.thread.chat_outcomes.remove(&session);
+    }
     let crate::app::AppModel { main, config, .. } = &mut *m;
     let mut cx = Cx {
         tracker: &mut main.tracker,
@@ -119,6 +138,7 @@ pub fn bind(window: &AppWindow, ctx: &WireCtx) {
         let mut m = c.model.lock().unwrap_or_else(|e| e.into_inner());
         let Some(s) = session(&m) else { return };
         let connected = m.conn.can_send();
+        let pref = view::selection(&m, &s);
         let crate::app::AppModel { main, config, .. } = &mut *m;
         let mut cx = Cx {
             tracker: &mut main.tracker,
@@ -127,7 +147,8 @@ pub fn bind(window: &AppWindow, ctx: &WireCtx) {
             effects: vec![],
         };
         if main.composer.button_state(&s, &main.thread) == ButtonState::Send {
-            main.composer.submit(&s, connected, &main.thread, &mut cx);
+            main.composer
+                .submit_with_pref(&s, connected, &main.thread, &mut cx, pref);
         } else {
             main.composer.abort(&s, connected, &main.thread, &mut cx);
         }
@@ -141,6 +162,7 @@ pub fn bind(window: &AppWindow, ctx: &WireCtx) {
             let mut m = c.model.lock().unwrap_or_else(|e| e.into_inner());
             let Some(s) = session(&m) else { return false };
             let connected = m.conn.can_send();
+            let pref = view::selection(&m, &s);
             let crate::app::AppModel { main, config, .. } = &mut *m;
             let mut cx = Cx {
                 tracker: &mut main.tracker,
@@ -148,7 +170,7 @@ pub fn bind(window: &AppWindow, ctx: &WireCtx) {
                 now_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 effects: vec![],
             };
-            let handled = main.composer.on_key(
+            let handled = main.composer.on_key_with_pref(
                 &s,
                 connected,
                 &main.thread,
@@ -159,6 +181,7 @@ pub fn bind(window: &AppWindow, ctx: &WireCtx) {
                     alt,
                     preedit: preedit.as_str(),
                 },
+                pref,
             );
             let out = cx.effects;
             effects(&c, out, config);
@@ -168,7 +191,7 @@ pub fn bind(window: &AppWindow, ctx: &WireCtx) {
     let weak = window.as_weak();
     window.global::<ComposerState>().on_signin(move || {
         let mut m = c.model.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(pref) = session(&m).and_then(|s| m.config.chat_pref(&s).cloned()) else {
+        let Some(pref) = session(&m).and_then(|s| view::selection(&m, &s)) else {
             return;
         };
         let connected = m.conn.can_send();
@@ -210,4 +233,74 @@ pub fn bind(window: &AppWindow, ctx: &WireCtx) {
             }
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{app::AppModel, config::Language, sidebar::Selection, state::ConnPhase};
+    use remoru_protocol::{ErrorBody, ErrorCode, HarnessKind, chat::AiModel};
+
+    #[test]
+    fn default_send_and_signin_error_reach_composer_view() {
+        slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+            i_slint_backend_testing::TestingBackendOptions {
+                mock_time: true,
+                threading: false,
+                renderer_name: Some("software".into()),
+            },
+        )))
+        .unwrap();
+        let window = AppWindow::new().unwrap();
+        let mut m = AppModel::new(config::Config::default(), Language::En);
+        m.conn.phase = ConnPhase::Connected;
+        m.main.sidebar.selected = Some(Selection {
+            repo_id: "repo".into(),
+            session_id: "s".into(),
+        });
+        m.main.capabilities = vec![HarnessKind::Pi];
+        m.main.models.by_harness.insert(
+            "pi".into(),
+            vec![AiModel {
+                id: "provider/model".into(),
+                efforts: vec![],
+                default_effort: None,
+            }],
+        );
+        view::sync(&window, &m);
+        let menu = window.global::<ModelMenuState>();
+        assert_eq!(menu.get_model_index(), 0);
+        let pref = view::selection(&m, "s");
+        m.main.composer.set_draft("s", "hello");
+        let AppModel { main, config, .. } = &mut m;
+        let mut cx = Cx {
+            tracker: &mut main.tracker,
+            config,
+            now_ms: 0,
+            effects: vec![],
+        };
+        main.composer
+            .submit_with_pref("s", true, &main.thread, &mut cx, pref);
+        assert!(cx.effects.iter().any(|e| matches!(e, Effect::Send {kind, data, ..} if kind == "chat.send" && data["model"] == "provider/model")));
+        main.composer.on_chat_send(
+            "s",
+            Err(ErrorBody {
+                code: ErrorCode::HarnessNotSignedIn,
+                message: "missing".into(),
+                details: None,
+            }),
+            &mut main.thread,
+            &mut main.models,
+            &mut cx,
+        );
+        assert!(cx.config.chat_pref("s").is_none());
+        view::sync(&window, &m);
+        let composer = window.global::<ComposerState>();
+        assert!(composer.get_signin_required());
+        assert_eq!(
+            composer.get_signin_error().as_str(),
+            "Not signed in to the AI tool"
+        );
+        assert_eq!(composer.get_draft().as_str(), "hello");
+    }
 }

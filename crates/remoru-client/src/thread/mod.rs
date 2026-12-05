@@ -24,6 +24,7 @@ pub struct Thread {
     /// 表示中のセッションの履歴（seq 昇順）
     pub history: Vec<HistMessage>,
     pub history_session: Option<String>,
+    pub history_error_session: Option<String>,
     pub has_more: bool,
     /// セッション → 走っている AI の `runId`
     pub chat_runs: HashMap<String, String>,
@@ -110,12 +111,22 @@ impl Thread {
         res: Result<HistLoadResponse, ErrorBody>,
         _cx: &mut Cx<'_>,
     ) {
-        if let (true, Ok(loaded)) = (fresh, res) {
+        if fresh {
             self.history_session = Some(session_id.to_string());
-            self.history = loaded.messages;
-            self.history.sort_by_key(|m| m.seq);
-            self.history.dedup_by_key(|m| m.seq);
-            self.has_more = loaded.has_more;
+            match res {
+                Ok(loaded) => {
+                    self.history_error_session = None;
+                    self.history = loaded.messages;
+                    self.history.sort_by_key(|m| m.seq);
+                    self.history.dedup_by_key(|m| m.seq);
+                    self.has_more = loaded.has_more;
+                }
+                Err(_) => {
+                    self.history_error_session = Some(session_id.to_string());
+                    self.history.clear();
+                    self.has_more = false;
+                }
+            }
         }
     }
 

@@ -110,6 +110,7 @@
   "shell.aborted": "Aborted",
   "shell.truncated": "Output exceeded 10 MB; earlier output was discarded",
   "hist.loadMore": "Load older messages",
+  "hist.loadFailed": "Could not load history",
   "hist.loading": "Loading…",
   "hist.reloading": "Reloading history…",
   "hist.noMore": "No older messages",

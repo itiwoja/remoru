@@ -276,3 +276,30 @@ fn key_callback_obeys_setting_and_preedit() {
         });
     }
 }
+
+#[test]
+fn chat_send_failure_is_visible_in_thread() {
+    with_cx(|c, t, cx| {
+        c.set_draft("s", "hello");
+        c.submit("s", true, t, cx);
+        c.on_chat_send(
+            "s",
+            Err(remoru_protocol::ErrorBody {
+                code: remoru_protocol::ErrorCode::Internal,
+                message: "failed".into(),
+                details: None,
+            }),
+            t,
+            &mut Default::default(),
+            cx,
+        );
+        assert_eq!(c.draft("s"), "hello");
+        assert_eq!(
+            t.chat_outcomes
+                .get("s")
+                .and_then(|(_, e)| e.as_ref())
+                .map(|e| e.message.as_str()),
+            Some("failed")
+        );
+    });
+}

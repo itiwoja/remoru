@@ -35,3 +35,53 @@ fn file_edit_totals_cover_each_contiguous_group() {
         vec![Some((2, 3)), None]
     );
 }
+
+#[test]
+fn pending_history_load_displays_loading() {
+    use remoru_client::{
+        app::AppModel,
+        config::{Config, Language},
+        rpc::ReqKind,
+        sidebar::Selection,
+        ui::{AppWindow, ThreadState},
+        view::thread,
+    };
+    use slint::{ComponentHandle, Model};
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
+    )))
+    .unwrap();
+    let window = AppWindow::new().unwrap();
+    let mut model = AppModel::new(Config::default(), Language::En);
+    model.main.sidebar.selected = Some(Selection {
+        repo_id: "repo".into(),
+        session_id: "s".into(),
+    });
+    model.main.tracker.track(
+        "id".into(),
+        ReqKind::HistLoad {
+            session_id: "s".into(),
+            generation: model.main.sidebar.load_gen(),
+        },
+        0,
+    );
+    thread::sync(&window, &model);
+    let row = window
+        .global::<ThreadState>()
+        .get_rows()
+        .row_data(0)
+        .unwrap();
+    assert_eq!(row.text.as_str(), "Loading…");
+    model.main.tick(&mut model.config, 31_000);
+    thread::sync(&window, &model);
+    let row = window
+        .global::<ThreadState>()
+        .get_rows()
+        .row_data(0)
+        .unwrap();
+    assert_eq!(row.text.as_str(), "Could not load history");
+}

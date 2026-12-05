@@ -120,3 +120,34 @@ fn composer_signin_opens_selected_provider_and_refreshes_status() {
             .any(|e| matches!(e, Effect::Send { kind, .. } if kind == "ai.signin.status"))
     );
 }
+
+#[test]
+fn failed_models_response_clears_previous_models() {
+    let mut models = Models::default();
+    models.by_harness.insert(
+        "pi".into(),
+        vec![AiModel {
+            id: "old".into(),
+            efforts: vec![],
+            default_effort: None,
+        }],
+    );
+    let mut config = Config::default();
+    let mut tracker = RequestTracker::new(IdGen::new());
+    let mut cx = Cx {
+        tracker: &mut tracker,
+        config: &mut config,
+        now_ms: 0,
+        effects: vec![],
+    };
+    models.on_ai_models(
+        HarnessKind::Pi,
+        Err(remoru_protocol::ErrorBody {
+            code: remoru_protocol::ErrorCode::Internal,
+            message: "failed".into(),
+            details: None,
+        }),
+        &mut cx,
+    );
+    assert!(models.model_ids("pi").is_empty());
+}
