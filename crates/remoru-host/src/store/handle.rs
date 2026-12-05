@@ -524,3 +524,12 @@ impl StoreHandle {
         self.write(|_| Ok(std::thread::current().id())).await
     }
 }
+
+impl StoreHandle {
+    pub async fn maintenance(&self, command: String) -> Result<serde_json::Value> {
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || super::maintenance::handle(&store.db, &command))
+            .await
+            .map_err(|e| StoreError::Join(e.to_string()))?
+    }
+}

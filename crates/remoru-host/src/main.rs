@@ -44,6 +44,18 @@ enum Top {
 enum HostCmd {
     /// 本体。systemd から起動する
     Serve,
+    /// DB を JSON Lines で出力する
+    Dump {
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// スレッドを Markdown に出力する
+    Export {
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// DB の整合性を検査する
+    Verify,
     /// ペアリングトークンの表示・再発行・失効・リンク出力
     Token {
         /// トークンを表示する（無ければ新規作成する）
@@ -70,6 +82,15 @@ async fn main() -> ExitCode {
         )
         .init();
     match Cli::parse().command {
+        Top::Host {
+            command: HostCmd::Dump { out },
+        } => return run_maintenance("dump", out).await,
+        Top::Host {
+            command: HostCmd::Export { out },
+        } => return run_maintenance("export", out).await,
+        Top::Host {
+            command: HostCmd::Verify,
+        } => return run_maintenance("verify", None).await,
         Top::Host {
             command: HostCmd::Serve,
         } => {
@@ -117,6 +138,7 @@ async fn run_serve() -> std::result::Result<(), Box<dyn std::error::Error>> {
     // 稼働中の token --reissue / --revoke が即座に効く（docs/design/03_architecture.md「CLI」）
     let db_path = data_dir.join(DB_FILE_NAME);
     let store = StoreHandle::open(&db_path).await?;
+    let _admin = admin_start(&data_dir, store.clone()).await?;
     match gitops::GitOps::new(store.clone())
         .recover_interrupted_clones()
         .await
@@ -160,7 +182,12 @@ async fn run_serve() -> std::result::Result<(), Box<dyn std::error::Error>> {
         "待ち受けを開始しました"
     );
     let web: SharedWebSource = Arc::new(WebAssets);
-    serve(listeners, state, web).await?;
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        result = serve(listeners, state, web) => result?,
+        result = tokio::signal::ctrl_c() => result?,
+        _ = term.recv() => {},
+    }
     Ok(())
 }
 
@@ -310,6 +337,121 @@ fn build_serve_runtime(
     );
     let dispatcher = session::build_dispatcher_with_host_info(store, state.sender(), &host_info);
     (state, dispatcher, inbound_rx)
+}
+
+// docs/design/03_architecture.md「CLI」。ソケットの寿命を serve に合わせる。
+struct AdminSocket {
+    path: std::path::PathBuf,
+    task: tokio::task::JoinHandle<()>,
+}
+impl Drop for AdminSocket {
+    fn drop(&mut self) {
+        self.task.abort();
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+async fn admin_start(dir: &Path, store: StoreHandle) -> std::io::Result<AdminSocket> {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let path = dir.join("admin.sock");
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let listener = tokio::net::UnixListener::bind(&path)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    let task = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let store = store.clone();
+            tokio::spawn(async move {
+                let (read, mut write) = stream.into_split();
+                let mut line = String::new();
+                if BufReader::new(read).read_line(&mut line).await.is_ok() {
+                    let result = store.maintenance(line.trim().to_string()).await;
+                    let value =
+                        result.unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}));
+                    if let Ok(mut bytes) = serde_json::to_vec(&value) {
+                        bytes.push(b'\n');
+                        let _ = write.write_all(&bytes).await;
+                    }
+                }
+            });
+        }
+    });
+    Ok(AdminSocket { path, task })
+}
+
+async fn run_maintenance(command: &str, out: Option<std::path::PathBuf>) -> ExitCode {
+    match maintenance_command(command, out).await {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn maintenance_command(
+    command: &str,
+    out: Option<std::path::PathBuf>,
+) -> std::result::Result<bool, Box<dyn std::error::Error>> {
+    let dir = data_dir_from_env()?;
+    maintenance_command_in_dir(&dir, command, out).await
+}
+
+async fn maintenance_command_in_dir(
+    dir: &Path,
+    command: &str,
+    out: Option<std::path::PathBuf>,
+) -> std::result::Result<bool, Box<dyn std::error::Error>> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let response = match store::maintenance_direct(&dir.join(DB_FILE_NAME), command) {
+        Ok(v) => v,
+        Err(store::error::StoreError::Database(redb::DatabaseError::DatabaseAlreadyOpen)) => {
+            let mut socket = tokio::net::UnixStream::connect(dir.join("admin.sock")).await?;
+            socket.write_all(format!("{command}\n").as_bytes()).await?;
+            let mut line = String::new();
+            BufReader::new(socket).read_line(&mut line).await?;
+            serde_json::from_str(&line)?
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if let Some(error) = response.get("error").and_then(|v| v.as_str()) {
+        return Err(error.to_string().into());
+    }
+    match command {
+        "dump" => {
+            let text = response["dump"].as_str().ok_or("dump 応答が不正です")?;
+            if let Some(path) = out {
+                std::fs::write(path, text)?;
+            } else {
+                print!("{text}");
+            }
+        }
+        "export" => {
+            let files: Vec<(String, String)> = serde_json::from_value(response["files"].clone())?;
+            let dir = out.unwrap_or_else(|| "remoru-export".into());
+            for (path, content) in files {
+                let path = dir.join(path);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(path, content)?;
+            }
+        }
+        "verify" => {
+            let problems: Vec<String> = serde_json::from_value(response["problems"].clone())?;
+            for problem in &problems {
+                println!("{problem}");
+            }
+            return Ok(problems.is_empty());
+        }
+        _ => return Err("不明なコマンドです".into()),
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -585,5 +727,63 @@ mod tests {
 
         server_handle.abort();
         dispatcher_handle.abort();
+    }
+}
+
+#[cfg(test)]
+mod admin_socket_roundtrip_tests {
+    #[tokio::test]
+    async fn dump_verify_export_through_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::StoreHandle::open(dir.path().join(super::DB_FILE_NAME))
+            .await
+            .unwrap();
+        store
+            .put_repo(
+                "r".into(),
+                super::store::model::RepoRecord {
+                    name: "repo".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        store
+            .put_session(
+                "r".into(),
+                "s".into(),
+                super::store::model::SessionRecord {
+                    branch: "main".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let socket = super::admin_start(dir.path(), store).await.unwrap();
+        let dump = dir.path().join("dump.jsonl");
+        assert!(
+            super::maintenance_command_in_dir(dir.path(), "dump", Some(dump.clone()))
+                .await
+                .unwrap()
+        );
+        assert!(std::fs::read_to_string(dump).unwrap().contains("repo/r"));
+        assert!(
+            super::maintenance_command_in_dir(dir.path(), "verify", None)
+                .await
+                .unwrap()
+        );
+        let export = dir.path().join("export");
+        assert!(
+            super::maintenance_command_in_dir(dir.path(), "export", Some(export.clone()))
+                .await
+                .unwrap()
+        );
+        assert!(
+            std::fs::read_to_string(export.join("repo/main.md"))
+                .unwrap()
+                .contains("repo / main")
+        );
+        drop(socket);
+        assert!(!dir.path().join("admin.sock").exists());
     }
 }

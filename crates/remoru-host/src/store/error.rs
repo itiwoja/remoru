@@ -24,8 +24,11 @@ pub enum StoreError {
     #[error("JSON の変換に失敗しました: {0}")]
     Json(#[from] serde_json::Error),
 
-    #[error("スキーマの版が一致しません（DB: {found}、対応版: {expected}）")]
+    #[error("新しい remoru で作られた DB です（DB: {found}、対応版: {expected}）")]
     UnsupportedSchemaVersion { found: u32, expected: u32 },
+
+    #[error("古い DB です。dump して入れ直してください")]
+    OldSchemaVersion,
 
     #[error("キーが不正です: {0}")]
     InvalidKey(String),
