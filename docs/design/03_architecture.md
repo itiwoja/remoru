@@ -157,6 +157,10 @@ effort = "medium"    # 無ければ省く
 | `remoru host export` | スレッドごとに人が読める形で出す |
 | `remoru host verify` | DB の整合性（参照切れ・チャンク数・壊れた JSON）を調べる |
 
+- `dump` / `export` / `verify` はまず DB を直接開く。redb は 1 プロセスしか開けないので、`serve` が稼働中で開けなければ、`serve` がデータディレクトリに作る `admin.sock`（Unix ドメインソケット、0600）に 1 行のコマンド（`dump` / `export` / `verify`）を送り、結果を受け取る。DB は読み取りトランザクションで読むので、稼働中でも一貫した内容になる
+- `dump` は 1 行に 1 キー。`{"key": "<キー。数値の部分は 10 進>", "raw_key": "<base64>", "value": <JSON>}`、シェル出力は `value` の代わりに `"bytes": "<base64>"`。`raw_key` で元のキーに戻せる（入れ直しに使う）
+- `export [--out DIR]` はスレッドごとに `DIR/<リポジトリ名>/<ブランチ>.md` を書く。既定の `DIR` は `./remoru-export`
+- `verify` は問題を 1 件 1 行で出し、問題があれば終了コード 1 で終わる
 - トークンの認証は `conn.hello` ごとにトークンファイルを読み直す（書き込みは一時ファイル＋`rename`）。`serve` の稼働中でも `--reissue` / `--revoke` が即座に効く
 - `--revoke` はトークンファイルを空にして `conn.hello` を全拒否する。復帰は `--reissue`（ファイルが無ければ勝手に生成し直すので、失効に削除は使わない）
 - `token --link` は `tailscale status --json` の自分の DNS 名から `https://<マシン名>.<tailnet>.ts.net/#t=<token>` を出す。tailscale が使えない環境では `http://127.0.0.1:<port>/#t=<token>` に戻す
