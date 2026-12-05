@@ -13,6 +13,7 @@ export global ThreadState {
     in-out property <length> scroll-height;
     in-out property <length> visible-height;
     callback load-more();
+    callback open-file(string);
     callback edit(string);
     callback resend(string);
     callback cancel-edit();
@@ -60,6 +61,7 @@ export component ThreadView inherits Rectangle {
                 if row.first-file : Text { x: parent.width - 37px; y: 6px; width: 32px; text: row.total-removed; color: Theme.del; font-family: Theme.mono; font-size: 12px; }
                 if row.first-file : Rectangle { x: 1px; y: 37px; width: parent.width - 2px; height: 1px; background: Theme.border; }
                 ReadOnlyText { x: 12px; y: row.first-file ? 41px : 7px; width: parent.width - 110px; text: row.path; font-family: Theme.mono; font-size: 12.5px; }
+                TouchArea { x: 8px; y: row.first-file ? 38px : 2px; width: parent.width - 110px; height: 26px; clicked => { ThreadState.open-file(row.path); } }
                 Text { x: parent.width - 76px; y: row.first-file ? 41px : 7px; width: 34px; text: row.added; color: Theme.add; font-family: Theme.mono; font-size: 12px; }
                 Text { x: parent.width - 37px; y: row.first-file ? 41px : 7px; width: 32px; text: row.removed; color: Theme.del; font-family: Theme.mono; font-size: 12px; }
             }

@@ -31,6 +31,8 @@ pub struct Sidebar {
     pub selected: Option<Selection>,
     /// 読み込みの世代。選択を変えるたびに進め、古い `hist.load` の応答を捨てる
     load_gen: u64,
+    /// `select_worktree` を呼んだ回数（同じワークツリーの選び直しも数える）
+    select_gen: u64,
 }
 
 impl Sidebar {
@@ -45,8 +47,14 @@ impl Sidebar {
             repo_id: repo_id.to_owned(),
             session_id: session_id.to_owned(),
         });
+        self.select_gen = self.select_gen.saturating_add(1);
         self.bump_load_gen();
         self.send_hist_load(cx);
+    }
+
+    /// 選択の回数（`Files` が同じワークツリーの選び直しを見分ける）。
+    pub fn select_gen(&self) -> u64 {
+        self.select_gen
     }
 
     /// 選択変更時は前の履歴を消してから新しい履歴を要求する。

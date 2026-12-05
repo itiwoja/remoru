@@ -65,6 +65,25 @@ pub enum ReqKind {
     ShellAbort {
         session_id: String,
     },
+    /// `generation` は要求時の `Files` のセッション世代（古い応答を捨てる）
+    FileList {
+        session_id: String,
+        path: String,
+        generation: u64,
+    },
+    /// `reload` は開いているファイルの自動の読み直し
+    FileRead {
+        session_id: String,
+        path: String,
+        generation: u64,
+        reload: bool,
+    },
+    /// `overwrite` は衝突確認からの上書き
+    FileSave {
+        session_id: String,
+        path: String,
+        overwrite: bool,
+    },
 }
 
 impl ReqKind {

@@ -1,4 +1,6 @@
 // SCR-001 本体：タブレール・サイドバー・チャット・ファイルペインの 4 列。
+import { ListView } from "std-widgets.slint";
+import { AppButton } from "widgets.slint";
 import { Theme } from "theme.slint";
 import { ComposerPanel, ComposerState } from "composer.slint";
 import { Tr } from "strings.slint";
@@ -8,18 +10,10 @@ import { ThreadView } from "thread.slint";
 import { AiSigninState, AiSigninPanel } from "ai-signin.slint";
 
 
-export global MainState {
-    in property <length> sidebar-width: 264px;
-    in property <length> file-pane-width: 400px;
-    in property <bool> sidebar-open: true;
-    in property <bool> files-open: true;
-    in property <string> host-label;
-    in property <bool> connected;
-    callback toggle(int);
-    callback resize(int, float, float, float, bool);
-    callback width-key(int, string, float, float) -> bool;
-    callback shortcut(string, bool, bool, bool) -> bool;
-}
+export { MainState, FileTreeRow, FileEditorRow } from "editor.slint";
+import { MainState, EditorPanel } from "editor.slint";
+import { FilesPanel } from "files.slint";
+import { ConflictDialog } from "conflict.slint";
 
 component RailButton inherits FocusScope {
     in property <image> icon;
@@ -110,22 +104,19 @@ export component MainScreen inherits Rectangle {
                 if ComposerState.visible : ComposerPanel { }
             }
         }
-        // ファイルペイン（枠だけ。中身は #22）
         if MainState.files-open : Rectangle {
             width: MainState.file-pane-width;
             background: Theme.panel;
+            VerticalLayout {
+                FilesPanel { vertical-stretch: MainState.file_tree ? 1 : 0; }
+                if !MainState.file_tree : EditorPanel { vertical-stretch: 1; }
+            }
             Rectangle { x: 0px; width: 1px; background: Theme.border; }
             PaneHandle { x: 0px; height: parent.height; pane: 1; pane-width: MainState.file-pane-width; window-width: root.width; other-width: MainState.sidebar-open ? MainState.sidebar-width : 0px; }
-            Text {
-                text: Tr.s.files-title;
-                x: 16px;
-                y: 14px;
-                color: Theme.text-2;
-                font-size: Theme.font-size;
-            }
         }
     }
     }
+    if MainState.file_conflict : ConflictDialog { }
     if ModalState.visible : ModalOverlay { }
     if AiSigninState.visible : AiSigninPanel { }
 }

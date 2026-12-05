@@ -55,8 +55,11 @@ pub const DEFAULT_MAX_PENDING_AUTH: usize = 16;
 /// WebSocket で受け取る 1 メッセージの上限（4MB）。
 pub const MAX_MESSAGE_SIZE: usize = 4 * 1024 * 1024;
 
-/// WebSocket で受け取る 1 フレームの上限（1MB）。
-pub const MAX_FRAME_SIZE: usize = 1024 * 1024;
+/// WebSocket で受け取る 1 フレームの上限。メッセージ上限と同じにする。
+///
+/// クライアントは `file.save` の 2MB の内容を 1 フレームで送るので、これが小さいと
+/// 届く前に切断されて保存できない（エラーも残らない）。
+pub const MAX_FRAME_SIZE: usize = MAX_MESSAGE_SIZE;
 
 /// ゲートウェイの動作設定。
 ///

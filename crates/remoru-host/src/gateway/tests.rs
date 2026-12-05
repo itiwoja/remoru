@@ -2424,6 +2424,45 @@ async fn ws_rejects_oversized_message() {
     assert_ws_closed(&mut ws).await;
 }
 
+#[tokio::test]
+async fn ws_accepts_single_frame_as_large_as_file_limit() {
+    // file.save は 2MB までのファイル内容を 1 フレームで送る。フレーム上限がメッセージ上限より
+    // 小さいと、届く前に切断されて保存できない（#22 の実機確認で発生）
+    let mut srv = TestServer::start(GatewayConfig::default(), Arc::new(DefaultHostInfo)).await;
+    let mut ws = connect_ws(&srv.ws_url(), None).await.unwrap();
+    send_client_envelope(
+        &mut ws,
+        &hello_envelope("c-000001", PROTOCOL_VERSION, srv.token.as_str()),
+    )
+    .await;
+    let welcome = recv_client_envelope(&mut ws).await;
+    assert_eq!(welcome.kind, "conn.welcome");
+    let status = recv_client_envelope(&mut ws).await;
+    assert_eq!(status.kind, "host.status");
+
+    let content = "x".repeat(crate::filesvc::MAX_FILE_SIZE as usize);
+    let save = Envelope {
+        v: PROTOCOL_VERSION,
+        id: "c-000002".to_string(),
+        kind: "file.save".to_string(),
+        r#ref: None,
+        seq: None,
+        data: serde_json::json!({ "sessionId": "s", "path": "big.txt", "baseRev": "", "content": content }),
+        error: None,
+    };
+    send_client_envelope(&mut ws, &save).await;
+
+    let received = tokio::time::timeout(Duration::from_secs(5), srv.inbound_rx.recv())
+        .await
+        .expect("2MB の file.save が届く前にタイムアウトしました（フレーム上限で切られた）")
+        .expect("inbound チャネルが閉じています");
+    assert_eq!(received.kind, "file.save");
+    assert_eq!(
+        received.data["content"].as_str().unwrap().len(),
+        content.len()
+    );
+}
+
 #[test]
 fn limit_kind_truncates_to_128_chars() {
     let mut env = Envelope {

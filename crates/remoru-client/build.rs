@@ -40,7 +40,12 @@ fn main() {
     write_if_changed(&out_dir.join("strings.slint"), &generate_slint(&pairs));
     write_if_changed(&out_dir.join("strings_gen.rs"), &generate_rust(&pairs));
 
-    let config = slint_build::CompilerConfiguration::new().with_include_paths(vec![out_dir]);
+    // i_slint_backend_testing の ElementHandle（表示要素の検索）にはデバッグ情報が要る。
+    // release ビルド（配布する exe）には付けない。
+    let debug_info = env::var("PROFILE").is_ok_and(|p| p != "release");
+    let config = slint_build::CompilerConfiguration::new()
+        .with_include_paths(vec![out_dir])
+        .with_debug_info(debug_info);
     slint_build::compile_with_config("ui/app.slint", config).expect("Slint のコンパイルに失敗");
 }
 
