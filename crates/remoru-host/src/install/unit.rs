@@ -3,6 +3,11 @@
 pub const UNIT_PATH: &str = "/etc/systemd/system/remoru.service";
 pub const UNIT_NAME: &str = "remoru.service";
 
+/// 改行などの制御文字を含むか。unit の行を増やして設定を注入できてしまうので、埋め込む値は事前に弾く。
+pub fn has_control_chars(value: &str) -> bool {
+    value.chars().any(char::is_control)
+}
+
 /// systemd の引用規則に合わせて `"` と `\` をエスケープし、`%`（specifier）を `%%` にする。
 fn quote(value: &str) -> String {
     value

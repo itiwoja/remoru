@@ -11,8 +11,8 @@ use super::plan::{
     TailscaleState, login_path_from_output, parse_passwd_entry, resolve_paths, schtasks_args,
     schtasks_manual_command, tailscale_state, tool_notices,
 };
-use super::system::{CmdOutput, Owner, System};
-use super::unit::{UNIT_NAME, UNIT_PATH, unit_text};
+use super::system::{CmdOutput, ConfigError, Owner, System};
+use super::unit::{UNIT_NAME, UNIT_PATH, has_control_chars, unit_text};
 
 #[derive(Debug, Clone, Default)]
 pub struct InstallOptions {
@@ -58,6 +58,22 @@ fn systemctl(sys: &dyn System, args: &[&str]) -> Result<(), InstallError> {
     }
 }
 
+/// unit を systemd に読ませ、起動する。
+fn apply_unit(
+    sys: &dyn System,
+    unit_changed: bool,
+    out: &mut Vec<String>,
+) -> Result<(), InstallError> {
+    systemctl(sys, &["daemon-reload"])?;
+    systemctl(sys, &["enable", "--now", UNIT_NAME])?;
+    if unit_changed {
+        // 稼働中のサービスは unit が変わっても自分では再読み込みしない
+        systemctl(sys, &["restart", UNIT_NAME])?;
+    }
+    out.push(format!("サービス {UNIT_NAME} を起動しました"));
+    Ok(())
+}
+
 /// 設計書「導入」の手順 1〜6 を行い、利用者に見せる行を返す。
 pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>, InstallError> {
     let mut out: Vec<String> = Vec::new();
@@ -92,9 +108,39 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
         ("--repos-root", paths.repos_root.as_path()),
     ])
     .map_err(InstallError::Env)?;
+    // unit に埋め込む値に改行などがあると設定を注入できるので、副作用の前に弾く
+    for (label, value) in [
+        ("--data-dir", paths.data_dir.to_string_lossy()),
+        ("--repos-root", paths.repos_root.to_string_lossy()),
+    ] {
+        if has_control_chars(&value) {
+            return Err(other(format!("{label} に改行などの制御文字は使えません")));
+        }
+    }
+    let exe = sys
+        .current_exe()
+        .map_err(|e| other(format!("実行ファイルのパスを取れません: {e}")))?;
+    if has_control_chars(&exe.to_string_lossy()) {
+        return Err(other("実行ファイルのパスに改行などの制御文字があります"));
+    }
     let port = opts.port.unwrap_or(DEFAULT_PORT);
     if port == 0 {
         return Err(other("--port には 1 以上を指定してください"));
+    }
+
+    // 稼働中の serve は DB を開いたままなので、保存先（cfg/repos_root）を後から書き換えられない。
+    // 何かを変える前に止める
+    let running = matches!(
+        sys.run(
+            "systemctl",
+            &["is-active", "--quiet", UNIT_NAME].map(String::from)
+        ),
+        Ok(CmdOutput { success: true, .. })
+    );
+    if running && opts.repos_root.is_some() {
+        return Err(other(
+            "サービスが稼働中のため --repos-root を変えられません（DB を serve が開いています）。`sudo systemctl stop remoru` してからやり直してください",
+        ));
     }
 
     // 実行者のログインシェルの PATH（nvm や ~/.local/bin の CLI を systemd からも見つけるため）
@@ -102,7 +148,9 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
         "sudo",
         &["-u", &user.name, "-i", "printenv", "PATH"].map(String::from),
     ) {
-        Ok(output) if output.success => login_path_from_output(&output.stdout),
+        Ok(output) if output.success => {
+            login_path_from_output(&output.stdout).filter(|p| !has_control_chars(p))
+        }
         _ => None,
     };
     let login_path = match login_path {
@@ -127,26 +175,17 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
     sys.create_dir(&paths.repos_root, 0o755, owner)
         .map_err(|e| io_err(&paths.repos_root, e))?;
     let repos_root = paths.repos_root.to_string_lossy().into_owned();
-    if let Err(err) = sys.save_host_config(&paths.db, &repos_root, owner).await {
-        // 稼働中の serve が DB を開いていると書けない。2 回目以降の実行ならそのまま続けてよい
-        let running = matches!(
-            sys.run(
-                "systemctl",
-                &["is-active", "--quiet", UNIT_NAME].map(String::from)
-            ),
-            Ok(CmdOutput { success: true, .. })
-        );
-        if running {
-            out.push(format!(
-                "警告: DB に設定を書けませんでした（{err}）。サービスが DB を開いているためです。--repos-root を変えたいときは `sudo systemctl stop remoru` してからやり直してください"
-            ));
-        } else {
-            return Err(other(format!("DB に設定を書けませんでした: {err}")));
-        }
+    match sys.save_host_config(&paths.db, &repos_root, owner).await {
+        Ok(()) => {}
+        // 稼働中の serve が DB を開いているだけなら、設定は前回のまま続けてよい（--repos-root は上で弾いた）
+        Err(ConfigError::Locked) if running => out.push(
+            "警告: サービスが DB を開いているため、DB の設定は更新していません（前回の設定のままです）。更新したいときは `sudo systemctl stop remoru` してからやり直してください".to_string(),
+        ),
+        Err(err) => return Err(other(format!("DB に設定を書けませんでした: {err}"))),
     }
 
     // 3. トークン。あれば使い回す（2 回目の実行で作り直さない）
-    let token = match sys.read_file(&paths.token) {
+    let token = match sys.read_private_file(&paths.token, owner) {
         Ok(raw) if raw.trim().is_empty() => TokenState::Revoked,
         Ok(raw) => TokenState::Ready(raw.trim().to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -159,9 +198,6 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
     };
 
     // 4. unit を書き、systemd に読ませる
-    let exe = sys
-        .current_exe()
-        .map_err(|e| other(format!("実行ファイルのパスを取れません: {e}")))?;
     let unit = unit_text(
         &user.name,
         &exe.to_string_lossy(),
@@ -177,13 +213,19 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
         sys.write_file(Path::new(UNIT_PATH), &unit, 0o644, Owner::ROOT)
             .map_err(|e| io_err(Path::new(UNIT_PATH), e))?;
     }
-    systemctl(sys, &["daemon-reload"])?;
-    systemctl(sys, &["enable", "--now", UNIT_NAME])?;
-    if unit_changed {
-        // 稼働中のサービスは unit が変わっても自分では再読み込みしない
-        systemctl(sys, &["restart", UNIT_NAME])?;
+    let applied = apply_unit(sys, unit_changed, &mut out);
+    if let Err(err) = applied {
+        // 新しい unit が systemd に反映できなかったら旧 unit に戻す。戻さないと、同じ指定で再実行しても
+        // 「unit は変わっていない」とみなされ、稼働中のサービスが再起動されないまま成功してしまう
+        if let Some(prev) = previous_unit.as_deref().filter(|p| *p != unit)
+            && sys
+                .write_file(Path::new(UNIT_PATH), prev, 0o644, Owner::ROOT)
+                .is_ok()
+        {
+            let _ = systemctl(sys, &["daemon-reload"]);
+        }
+        return Err(err);
     }
-    out.push(format!("サービス {UNIT_NAME} を起動しました"));
 
     match &token {
         TokenState::Ready(t) => out.push(format!("トークン: {t}")),
@@ -291,7 +333,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::super::fake::{ALICE, FakeSystem, Rule, TS_LOGGED_OUT};
-    use super::super::system::Owner;
+    use super::super::system::{ConfigError, Owner};
     use super::*;
 
     fn opts() -> InstallOptions {
@@ -778,7 +820,7 @@ mod tests {
     #[tokio::test]
     async fn config_failure_is_fatal_when_service_is_not_running() {
         let fake = FakeSystem::linux();
-        fake.with(|s| s.config_error = Some("boom".into()));
+        fake.with(|s| s.config_error = Some(ConfigError::Other("boom".into())));
         let e = err(&fake, &opts()).await;
         assert!(e.to_string().contains("boom"));
         assert!(!fake.ran("systemctl enable"));
@@ -787,7 +829,7 @@ mod tests {
     #[tokio::test]
     async fn config_failure_while_service_is_running_warns_and_continues() {
         let fake = FakeSystem::linux();
-        fake.with(|s| s.config_error = Some("database already open".into()));
+        fake.with(|s| s.config_error = Some(ConfigError::Locked));
         fake.set_rule("systemctl is-active", Rule::Ok("active\n".into()));
         let out = ok(&fake, &opts()).await;
         assert!(out.contains("systemctl stop remoru"));
@@ -809,5 +851,143 @@ mod tests {
         fake.set_rule("systemctl enable", Rule::Fail("denied".into()));
         let e = err(&fake, &opts()).await;
         assert!(!e.to_string().contains("TOKEN1"));
+    }
+
+    // ---- レビュー指摘の修正 ----
+
+    #[tokio::test]
+    async fn control_characters_in_values_are_rejected_before_any_change() {
+        // 改行を含む --data-dir で unit に `User=root` を注入されない
+        let o = InstallOptions {
+            data_dir: Some("/home/alice/data\nUser=root\n#".into()),
+            ..opts()
+        };
+        let fake = FakeSystem::linux();
+        let e = err(&fake, &o).await;
+        assert!(matches!(e, InstallError::Other(_)), "{e}");
+        assert!(fake.nothing_changed());
+        assert!(fake.file("/etc/systemd/system/remoru.service").is_none());
+
+        let o = InstallOptions {
+            repos_root: Some("/home/alice/r\rx".into()),
+            ..opts()
+        };
+        let fake = FakeSystem::linux();
+        err(&fake, &o).await;
+        assert!(fake.nothing_changed());
+
+        // 実行ファイルのパス
+        let fake = FakeSystem::linux();
+        fake.with(|s| s.exe = PathBuf::from("/opt/re\nmoru"));
+        err(&fake, &opts()).await;
+        assert!(fake.nothing_changed());
+    }
+
+    #[tokio::test]
+    async fn login_path_with_control_characters_falls_back() {
+        let fake = FakeSystem::linux();
+        fake.set_rule(
+            "sudo -u alice -i printenv PATH",
+            Rule::Ok("/a:/b\x07\n".into()),
+        );
+        let out = ok(&fake, &opts()).await;
+        let unit = fake.file("/etc/systemd/system/remoru.service").unwrap();
+        assert!(unit.contains("PATH=/usr/sbin:/usr/bin"));
+        assert!(out.contains("警告"));
+    }
+
+    #[tokio::test]
+    async fn failed_restart_restores_previous_unit_so_rerun_applies_it() {
+        let fake = FakeSystem::linux();
+        ok(&fake, &opts()).await;
+        let before = fake.file("/etc/systemd/system/remoru.service").unwrap();
+        fake.with(|s| s.commands.clear());
+
+        let o = InstallOptions {
+            port: Some(5000),
+            ..opts()
+        };
+        fake.set_rule("systemctl restart", Rule::Fail("busy".into()));
+        err(&fake, &o).await;
+        assert_eq!(
+            fake.file("/etc/systemd/system/remoru.service").unwrap(),
+            before,
+            "反映に失敗したら旧 unit に戻す"
+        );
+        // 旧 unit を systemd に読み直させる
+        let cmds = fake.commands();
+        assert!(
+            cmds.iter()
+                .filter(|c| *c == "systemctl daemon-reload")
+                .count()
+                >= 2
+        );
+
+        // 直ったあとの再実行で restart まで進む
+        fake.with(|s| {
+            s.rules.remove(0);
+            s.commands.clear();
+        });
+        ok(&fake, &o).await;
+        assert!(fake.ran("systemctl restart remoru.service"));
+        assert!(
+            fake.file("/etc/systemd/system/remoru.service")
+                .unwrap()
+                .contains("REMORU_PORT=5000")
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_daemon_reload_restores_previous_unit() {
+        let fake = FakeSystem::linux();
+        ok(&fake, &opts()).await;
+        let before = fake.file("/etc/systemd/system/remoru.service").unwrap();
+        let o = InstallOptions {
+            port: Some(5000),
+            ..opts()
+        };
+        fake.set_rule("systemctl daemon-reload", Rule::Fail("x".into()));
+        err(&fake, &o).await;
+        assert_eq!(
+            fake.file("/etc/systemd/system/remoru.service").unwrap(),
+            before
+        );
+    }
+
+    #[tokio::test]
+    async fn changing_repos_root_while_running_aborts_before_any_change() {
+        let fake = FakeSystem::linux();
+        fake.set_rule("systemctl is-active", Rule::Ok("active\n".into()));
+        let o = InstallOptions {
+            repos_root: Some("/srv/new-repos".into()),
+            ..opts()
+        };
+        let e = err(&fake, &o).await;
+        assert!(e.to_string().contains("systemctl stop remoru"));
+        assert!(fake.nothing_changed());
+    }
+
+    #[tokio::test]
+    async fn non_lock_config_error_while_running_aborts() {
+        let fake = FakeSystem::linux();
+        fake.with(|s| s.config_error = Some(ConfigError::Other("corrupt".into())));
+        fake.set_rule("systemctl is-active", Rule::Ok("active\n".into()));
+        let e = err(&fake, &opts()).await;
+        assert!(e.to_string().contains("corrupt"));
+        assert!(!fake.ran("systemctl enable"));
+    }
+
+    #[tokio::test]
+    async fn wsl2_requires_pid1_systemd_even_if_run_systemd_exists() {
+        let fake = FakeSystem::wsl2();
+        fake.with(|s| {
+            // /run/systemd/system は残っているが PID 1 は init
+            s.existing.insert(PathBuf::from("/run/systemd/system"));
+            s.files
+                .insert(PathBuf::from("/proc/1/comm"), "init\n".into());
+        });
+        let e = err(&fake, &opts()).await;
+        assert!(matches!(e, InstallError::Env(EnvProblem::Wsl2NoSystemd)));
+        assert!(fake.nothing_changed());
     }
 }

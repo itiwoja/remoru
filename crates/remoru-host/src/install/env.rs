@@ -30,9 +30,22 @@ pub fn detect_platform(
     }
 }
 
-/// systemd が動いているか。PID 1 が systemd か、`/run/systemd/system` がある（`sd_booted` と同じ見方）。
-pub fn systemd_running(pid1_comm: Option<&str>, run_systemd_exists: bool) -> bool {
-    run_systemd_exists || pid1_comm.is_some_and(|c| c.trim() == "systemd")
+/// systemd が動いているか。
+///
+/// - WSL2 は PID 1 が systemd であることを必須にする（設計書「導入」）。`/run/systemd/system` だけでは
+///   起動途中や残骸のことがあり、systemctl が失敗するため
+/// - それ以外は PID 1 が systemd か `/run/systemd/system` がある（`sd_booted` と同じ見方）
+pub fn systemd_running(
+    platform: Platform,
+    pid1_comm: Option<&str>,
+    run_systemd_exists: bool,
+) -> bool {
+    let pid1_systemd = pid1_comm.is_some_and(|c| c.trim() == "systemd");
+    if platform == Platform::Wsl2 {
+        pid1_systemd
+    } else {
+        run_systemd_exists || pid1_systemd
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,10 +92,11 @@ pub fn collect_facts(sys: &dyn System) -> EnvFacts {
     let interop = sys.path_exists(Path::new("/proc/sys/fs/binfmt_misc/WSLInterop"));
     let pid1 = sys.read_file(Path::new("/proc/1/comm")).ok();
     let run_systemd = sys.path_exists(Path::new("/run/systemd/system"));
+    let platform = detect_platform(version.as_deref(), interop, distro.as_deref());
     EnvFacts {
-        platform: detect_platform(version.as_deref(), interop, distro.as_deref()),
+        platform: platform.clone(),
         distro,
-        systemd_running: systemd_running(pid1.as_deref(), run_systemd),
+        systemd_running: systemd_running(platform, pid1.as_deref(), run_systemd),
         is_root: sys.is_root(),
         sudo_user: sys.env_var("SUDO_USER"),
     }
@@ -178,10 +192,15 @@ mod tests {
 
     #[test]
     fn systemd_detection() {
-        assert!(systemd_running(Some("systemd\n"), false));
-        assert!(systemd_running(Some("init"), true));
-        assert!(!systemd_running(Some("init\n"), false));
-        assert!(!systemd_running(None, false));
+        use Platform::{Linux, Wsl2};
+        assert!(systemd_running(Linux, Some("systemd\n"), false));
+        assert!(systemd_running(Linux, Some("init"), true));
+        assert!(!systemd_running(Linux, Some("init\n"), false));
+        assert!(!systemd_running(Linux, None, false));
+        // WSL2 は PID 1 が systemd であることが必須（/run/systemd/system だけでは足りない）
+        assert!(systemd_running(Wsl2, Some("systemd\n"), false));
+        assert!(!systemd_running(Wsl2, Some("init\n"), true));
+        assert!(!systemd_running(Wsl2, None, true));
     }
 
     #[test]

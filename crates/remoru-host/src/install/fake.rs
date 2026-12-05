@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 
-use super::system::{CmdOutput, Owner, System};
+use super::system::{CmdOutput, ConfigError, Owner, System};
 
 #[derive(Clone)]
 pub enum Rule {
@@ -40,7 +40,7 @@ pub struct State {
     pub commands: Vec<String>,
     pub rules: Vec<(String, Rule)>,
     pub configs: Vec<(PathBuf, String, Owner)>,
-    pub config_error: Option<String>,
+    pub config_error: Option<ConfigError>,
     pub tokens_generated: u32,
 }
 
@@ -129,9 +129,11 @@ impl FakeSystem {
             s.dirs.is_empty()
                 && s.writes.is_empty()
                 && s.configs.is_empty()
-                && s.commands
-                    .iter()
-                    .all(|c| c.starts_with("sudo -u") || c.starts_with("tailscale status"))
+                && s.commands.iter().all(|c| {
+                    c.starts_with("sudo -u")
+                        || c.starts_with("tailscale status")
+                        || c.starts_with("systemctl is-active")
+                })
         })
     }
 }
@@ -145,6 +147,10 @@ impl System for FakeSystem {
     fn read_file(&self, path: &Path) -> io::Result<String> {
         self.with(|s| s.files.get(path).cloned())
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+    }
+
+    fn read_private_file(&self, path: &Path, _owner: Owner) -> io::Result<String> {
+        self.read_file(path)
     }
 
     fn path_exists(&self, path: &Path) -> bool {
@@ -220,7 +226,7 @@ impl System for FakeSystem {
         db_path: &Path,
         repos_root: &str,
         owner: Owner,
-    ) -> Result<(), String> {
+    ) -> Result<(), ConfigError> {
         self.with(|s| {
             if let Some(err) = &s.config_error {
                 return Err(err.clone());
