@@ -122,7 +122,8 @@ pub struct AppModel {
     /// 今つないでいる（つなごうとしている）接続先の `hosts.name`
     current_host: Option<String>,
     /// 接続先を変えたあと、一覧が読めたら選ぶスレッド（通知のクリック）
-    pending_select: Option<String>,
+    /// （ホスト名, スレッド, 接続の世代）。一致する接続でだけ適用する
+    pending_select: Option<(String, String, u64)>,
     pending_select_expanded: bool,
     /// address・token を画面の入力欄へ反映し直す必要があるか
     form_dirty: bool,
@@ -229,6 +230,7 @@ impl AppModel {
             .find(|host| host.name == name)?
             .clone();
         let command = self.on_connect_clicked(&host.address, &host.token).ok()?;
+        self.pending_select = None;
         self.reset_host_state();
         // last_host は「最後に接続できた」先。保存は Welcome を受けたときに行う
         self.current_host = Some(host.name);
@@ -285,7 +287,8 @@ impl AppModel {
         {
             return match self.switch_host(host) {
                 Some(command) => {
-                    self.pending_select = Some(session_id.to_owned());
+                    self.pending_select =
+                        Some((host.to_owned(), session_id.to_owned(), self.generation));
                     self.pending_select_expanded = false;
                     (Vec::new(), Some(command))
                 }
@@ -301,9 +304,13 @@ impl AppModel {
 
     /// 切り替え先の一覧が読めたら、待っていたスレッドを選ぶ。
     fn try_pending_select(&mut self) -> Vec<Effect> {
-        let Some(session) = self.pending_select.clone() else {
+        let Some((host, session, generation)) = self.pending_select.clone() else {
             return Vec::new();
         };
+        if generation != self.generation || self.current_host.as_deref() != Some(host.as_str()) {
+            self.pending_select = None;
+            return Vec::new();
+        }
         if !self.conn.can_send() {
             return Vec::new();
         }
@@ -549,13 +556,16 @@ impl AppModel {
         // 本体画面（応答待ちの失敗・一覧と履歴の取り直し・メッセージの振り分け）
         let now = self.now_ms;
         match event {
-            ConnEvent::Welcome { welcome, .. } => {
+            ConnEvent::Welcome { welcome, reconnect } => {
                 effects.extend(self.main.on_welcome(welcome, &mut self.config, now));
+                self.main.resyncing = *reconnect;
             }
             ConnEvent::ResyncDone { .. } | ConnEvent::SeqTooOld { .. } => {
+                self.main.resyncing = false;
                 effects.extend(self.main.on_resync(&mut self.config, now));
             }
             ConnEvent::Closed => {
+                self.main.resyncing = false;
                 effects.extend(self.main.on_connection_lost(
                     LocalFailure::Closed,
                     &mut self.config,

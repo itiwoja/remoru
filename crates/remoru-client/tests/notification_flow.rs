@@ -176,3 +176,21 @@ fn run_still_active_at_welcome_notifies_when_it_finishes_before_resync_ends() {
     done(&mut app, "r1", "completed");
     assert_eq!(app.main.take_notifications().len(), 1);
 }
+
+#[test]
+fn run_first_seen_during_resync_and_not_active_at_welcome_is_a_replay() {
+    let mut app = model_with_thread();
+    app.main.window_active = false;
+    // chat.send が届いた直後に切断。切断中に完了した実行 R は追跡表にも welcome にも無い
+    app.on_event(&ConnEvent::Welcome {
+        welcome: welcome(),
+        reconnect: true,
+    });
+    run_chunk(&mut app, "r9");
+    done(&mut app, "r9", "completed");
+    assert!(app.main.take_notifications().is_empty());
+    app.on_event(&ConnEvent::ResyncDone { last_seq: 1 });
+    run_chunk(&mut app, "r10");
+    done(&mut app, "r10", "completed");
+    assert_eq!(app.main.take_notifications().len(), 1);
+}

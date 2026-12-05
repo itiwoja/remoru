@@ -111,6 +111,9 @@ pub struct MainModel {
     pub window_active: bool,
     /// 再接続の welcome の時点で終わっていた実行の `runId`（あとで届く `chat.done` は再送。Web と同じ判定）
     replayed_runs: std::collections::HashSet<String>,
+    /// 再接続の welcome から resync 完了まで true。この間に初めて見る `runId`（welcome で実行中でないもの）は再送
+    pub resyncing: bool,
+    welcome_active_runs: std::collections::HashSet<String>,
     notifier: crate::notification::Notifier,
 }
 
@@ -130,6 +133,8 @@ impl MainModel {
             file_editor: None,
             window_active: true,
             replayed_runs: std::collections::HashSet::new(),
+            resyncing: false,
+            welcome_active_runs: std::collections::HashSet::new(),
             notifier: crate::notification::Notifier::default(),
         }
     }
@@ -214,6 +219,11 @@ impl MainModel {
         now_ms: u64,
     ) -> Vec<Effect> {
         self.capabilities = welcome.capabilities.clone();
+        self.welcome_active_runs = welcome
+            .active_runs
+            .iter()
+            .map(|r| r.run_id.clone())
+            .collect();
         // welcome の時点で実行中でない（追っていたのに終わっていた）実行は、あとで届く完了が再送
         for (session, run_id) in self
             .thread
@@ -366,7 +376,8 @@ impl MainModel {
                     self.notifier.on_chat_done(
                         crate::notification::NotificationCandidate {
                             inactive: !self.window_active,
-                            replayed: self.replayed_runs.contains(&run_id),
+                            replayed: self.replayed_runs.contains(&run_id)
+                                || (self.resyncing && !self.welcome_active_runs.contains(&run_id)),
                             already_notified: false,
                             live_ai_run,
                             status,

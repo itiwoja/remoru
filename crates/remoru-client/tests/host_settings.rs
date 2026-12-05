@@ -229,3 +229,44 @@ fn notification_click_on_another_host_switches_then_selects_after_the_list_loads
     let (_, command) = app.open_notification_thread(Some("a"), "s-a", 0);
     assert!(command.is_none());
 }
+
+#[test]
+fn pending_notification_selection_does_not_carry_over_to_another_host() {
+    use remoru_client::conn::ConnEvent;
+    use remoru_protocol::repo::{RepoInfo, RepoStatus, WorktreeInfo};
+    let mut cfg = Config::default();
+    cfg.remember_host(host("a"));
+    cfg.remember_host(host("b"));
+    let mut app = AppModel::new(cfg, Language::En);
+    app.switch_host("b").unwrap();
+    welcome_for(&mut app, false);
+    app.open_notification_thread(Some("a"), "same", 0);
+    // A の一覧が届く前に B へ切り替える
+    app.switch_host("b").unwrap();
+    welcome_for(&mut app, false);
+    app.main.sidebar.repos.push(RepoInfo {
+        repo_id: "repo".into(),
+        name: "p".into(),
+        default_branch: "main".into(),
+        harness: remoru_protocol::HarnessKind::Pi,
+        status: RepoStatus::Ready,
+    });
+    app.main.sidebar.trees.insert(
+        "repo".into(),
+        vec![WorktreeInfo {
+            session_id: Some("same".into()),
+            branch: "x".into(),
+            is_main: false,
+        }],
+    );
+    app.on_event(&ConnEvent::Message(remoru_protocol::Envelope {
+        v: remoru_protocol::PROTOCOL_VERSION,
+        id: "h".into(),
+        kind: "unknown".into(),
+        r#ref: None,
+        seq: None,
+        data: serde_json::Value::Null,
+        error: None,
+    }));
+    assert!(app.main.sidebar.selected.is_none());
+}
