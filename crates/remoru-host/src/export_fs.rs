@@ -2,15 +2,16 @@
 //! 出力先ルートを開いたディレクトリ FD から 1 段ずつ `O_NOFOLLOW | O_DIRECTORY` で開くので、
 //! 確認と作成のあいだにパスを差し替えられても、出力先の外へ書かれない。
 use std::fs::File;
-#[cfg(test)]
 use std::io::Write as _;
-use std::io::{Error, ErrorKind, Result};
+use std::io::{Error, Result};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Component, Path};
 
 use nix::errno::Errno;
-use nix::fcntl::{OFlag, openat};
+use nix::fcntl::{OFlag, openat, renameat};
 use nix::sys::stat::{Mode, mkdirat};
+use nix::unistd::{UnlinkatFlags, unlinkat};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub struct ExportRoot {
     fd: OwnedFd,
@@ -32,11 +33,14 @@ impl ExportRoot {
     /// 途中や最後にシンボリックリンクがあれば書かずに失敗する。
     #[cfg(test)]
     pub fn write(&self, relative: &Path, content: &[u8]) -> Result<()> {
-        self.create(relative)?.write_all(content)
+        let mut file = self.create(relative)?;
+        file.write_all(content)?;
+        file.commit()
     }
 
-    /// 書き込み用に開く（既存なら空にする）。リンクはたどらない。
-    pub fn create(&self, relative: &Path) -> Result<File> {
+    /// 同じディレクトリに新しい一時ファイルを作って書き、`commit` で置き換える。
+    /// 既存のファイル（別名やハードリンクを含む）は切り詰めない。
+    pub fn create(&self, relative: &Path) -> Result<ExportFile> {
         let mut names = Vec::new();
         for component in relative.components() {
             match component {
@@ -47,33 +51,68 @@ impl ExportRoot {
         let (file_name, dirs) = names
             .split_last()
             .ok_or_else(|| Error::other("出力先が不正です"))?;
-        let mut current: Option<OwnedFd> = None;
+        let mut dir = self.fd.try_clone()?;
         for name in dirs {
-            let parent = current.as_ref().map_or(self.fd.as_fd(), |fd| fd.as_fd());
-            let next = open_dir_nofollow(parent, name)?;
-            current = Some(next);
+            dir = open_dir_nofollow(dir.as_fd(), name)?;
         }
-        let parent = current.as_ref().map_or(self.fd.as_fd(), |fd| fd.as_fd());
-        // O_NONBLOCK は FIFO などで open が止まらないようにするため。普通のファイルだけを切り詰めて書く。
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let tmp_name = format!(
+            ".{}.tmp.{}.{}",
+            file_name.to_string_lossy(),
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        );
         let fd = openat(
-            parent,
-            *file_name,
-            OFlag::O_WRONLY
-                | OFlag::O_CREAT
-                | OFlag::O_NOFOLLOW
-                | OFlag::O_NONBLOCK
-                | OFlag::O_CLOEXEC,
+            dir.as_fd(),
+            tmp_name.as_str(),
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
             Mode::from_bits_truncate(0o644),
         )?;
-        let file = File::from(fd);
-        if !file.metadata()?.is_file() {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "出力先が普通のファイルではありません",
-            ));
+        Ok(ExportFile {
+            file: File::from(fd),
+            dir,
+            tmp_name,
+            final_name: file_name.to_os_string(),
+            committed: false,
+        })
+    }
+}
+
+/// 書き込み中の一時ファイル。`commit` するまでは出力先に現れず、捨てると消える。
+pub struct ExportFile {
+    file: File,
+    dir: OwnedFd,
+    tmp_name: String,
+    final_name: std::ffi::OsString,
+    committed: bool,
+}
+
+impl ExportFile {
+    pub fn write_all(&mut self, data: &[u8]) -> Result<()> {
+        self.file.write_all(data)
+    }
+
+    pub fn commit(mut self) -> Result<()> {
+        renameat(
+            self.dir.as_fd(),
+            self.tmp_name.as_str(),
+            self.dir.as_fd(),
+            self.final_name.as_os_str(),
+        )?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for ExportFile {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = unlinkat(
+                self.dir.as_fd(),
+                self.tmp_name.as_str(),
+                UnlinkatFlags::NoRemoveDir,
+            );
         }
-        file.set_len(0)?;
-        Ok(file)
     }
 }
 
@@ -133,8 +172,14 @@ mod tests {
         std::fs::write(&target, "keep").unwrap();
         std::fs::create_dir(dir.path().join("d")).unwrap();
         symlink(&target, dir.path().join("d/f.md")).unwrap();
-        assert!(root.write(Path::new("d/f.md"), b"x").is_err());
+        // リンクの先は触らず、リンク自体が普通のファイルに置き換わる。
+        root.write(Path::new("d/f.md"), b"x").unwrap();
         assert_eq!(std::fs::read_to_string(target).unwrap(), "keep");
+        assert!(
+            !std::fs::symlink_metadata(dir.path().join("d/f.md"))
+                .unwrap()
+                .is_symlink()
+        );
     }
 
     /// 開いたあとにルートのパスをリンクへ差し替えられても、書き込みは元のディレクトリに入る。
@@ -166,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_fifo_without_blocking() {
+    fn replaces_fifo_without_blocking() {
         let dir = tempfile::tempdir().unwrap();
         nix::unistd::mkfifo(
             &dir.path().join("p.md"),
@@ -174,6 +219,38 @@ mod tests {
         )
         .unwrap();
         let root = ExportRoot::open(dir.path()).unwrap();
-        assert!(root.write(Path::new("p.md"), b"x").is_err());
+        root.write(Path::new("p.md"), b"x").unwrap();
+        assert_eq!(std::fs::read(dir.path().join("p.md")).unwrap(), b"x");
+    }
+
+    #[test]
+    fn hardlink_target_is_not_truncated_and_failed_write_leaves_no_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "precious").unwrap();
+        std::fs::hard_link(&victim, dir.path().join("a.md")).unwrap();
+        let root = ExportRoot::open(dir.path()).unwrap();
+        root.write(Path::new("a.md"), b"new").unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "new"
+        );
+        // commit せずに捨てると、一時ファイルも出力先の変更も残らない。
+        let mut f = root.create(Path::new("a.md")).unwrap();
+        f.write_all(b"half").unwrap();
+        drop(f);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "new"
+        );
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(
+            names.iter().all(|n| !n.to_string_lossy().contains(".tmp.")),
+            "{names:?}"
+        );
     }
 }

@@ -409,6 +409,15 @@ impl FileWriter<'_> {
         Ok(())
     }
 
+    /// 持ち越した未完のバイトを置換文字にして出す。
+    fn end_bytes(&mut self) -> Result<()> {
+        let carry = std::mem::take(&mut self.carry);
+        if !carry.is_empty() {
+            self.push_str(&String::from_utf8_lossy(&carry))?;
+        }
+        Ok(())
+    }
+
     fn finish(mut self) -> Result<()> {
         let carry = std::mem::take(&mut self.carry);
         if !carry.is_empty() {
@@ -503,6 +512,8 @@ pub(super) fn export(db: &Database, sink: Sink) -> Result<()> {
                     out.push_bytes(sv.value())?;
                 }
             }
+            // 持ち越しはメッセージの中だけ。別のメッセージのバイトとはつなげない。
+            out.end_bytes()?;
             if msg.output_truncated == Some(true) {
                 out.push_str("\n古い出力は消えています\n")?;
             }

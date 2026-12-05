@@ -9,7 +9,6 @@ mod id;
 mod session;
 mod store;
 
-use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -575,7 +574,7 @@ struct MaintenanceOutput<'a> {
     writer: &'a mut dyn std::io::Write,
     export_dir: Option<std::path::PathBuf>,
     export_root: Option<export_fs::ExportRoot>,
-    export_file: Option<std::fs::File>,
+    export_file: Option<export_fs::ExportFile>,
     problems: usize,
     done: bool,
 }
@@ -600,10 +599,10 @@ impl MaintenanceOutput<'_> {
                 Some(file) => file.write_all(data.as_bytes()),
                 None => Err(std::io::Error::other("ファイルの開始前に本文が届きました")),
             },
-            store::Frame::FileEnd => {
-                self.export_file = None;
-                Ok(())
-            }
+            store::Frame::FileEnd => match self.export_file.take() {
+                Some(file) => file.commit(),
+                None => Ok(()),
+            },
             store::Frame::Problem { message } => {
                 self.problems += 1;
                 writeln!(self.writer, "{message}")
@@ -1031,12 +1030,18 @@ mod export_symlink_regression {
         std::fs::remove_file(out.join("repo")).unwrap();
         std::fs::create_dir(out.join("repo")).unwrap();
         symlink(&target, out.join("repo/main.md")).unwrap();
+        // 最後のファイルがリンクでも、リンク先は触らず、リンク自体が置き換わる。
         assert!(
-            super::maintenance_command_in_dir(dir.path(), "export", Some(out))
+            super::maintenance_command_in_dir(dir.path(), "export", Some(out.clone()))
                 .await
-                .is_err()
+                .unwrap()
         );
         assert_eq!(std::fs::read_to_string(target).unwrap(), "unchanged");
+        assert!(
+            !std::fs::symlink_metadata(out.join("repo/main.md"))
+                .unwrap()
+                .is_symlink()
+        );
     }
 }
 
@@ -1312,5 +1317,43 @@ mod review_b_tests {
             .unwrap();
         c.write_all(b"dum").await.unwrap();
         read_to_end_within(&mut c, 2).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn export_to_hardlink_of_db_leaves_db_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::StoreHandle::open(dir.path().join(super::DB_FILE_NAME))
+            .await
+            .unwrap();
+        store
+            .put_repo("r".into(), Default::default())
+            .await
+            .unwrap();
+        store
+            .put_session("r".into(), "s".into(), Default::default())
+            .await
+            .unwrap();
+        drop(store);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let db = dir.path().join(super::DB_FILE_NAME);
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        // export の出力先 repo/main.md を DB へのハードリンクにしておく
+        std::fs::create_dir(out.join("_")).unwrap();
+        std::fs::hard_link(&db, out.join("_/_.md")).unwrap();
+        let _ = super::maintenance_command_in_dir(dir.path(), "export", Some(out.clone())).await;
+        // redb は開くだけでファイルの大きさを変えることがあるので、DB として読めて中身が残るかで見る。
+        let reopened = redb::Database::open(&db).unwrap();
+        use redb::{ReadableDatabase as _, ReadableTable as _};
+        let read = reopened.begin_read().unwrap();
+        let table = read
+            .open_table(redb::TableDefinition::<&[u8], &[u8]>::new("kv"))
+            .unwrap();
+        assert!(table.get(b"repo/r".as_slice()).unwrap().is_some());
+        assert!(
+            std::fs::read_to_string(out.join("_/_.md"))
+                .unwrap()
+                .contains("# ")
+        );
     }
 }

@@ -2872,3 +2872,34 @@ fn export_frames_stay_small_for_a_huge_thread() {
     assert!(total > 3 * 160 * chunk * 9 / 10);
     assert!(!text.contains('\u{fffd}'), "切れ目で文字が壊れた");
 }
+
+#[test]
+fn export_utf8_carry_does_not_cross_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = super::Store::open(dir.path().join("x.redb")).unwrap();
+    store.put_repo("r", &Default::default()).unwrap();
+    store.put_session("r", "s", &Default::default()).unwrap();
+    let tx = store.db.begin_write().unwrap();
+    {
+        let mut t = tx.open_table(super::KV_TABLE).unwrap();
+        for (seq, bytes) in [(1u64, [0xe3u8, 0x81].as_slice()), (2, [0x82u8].as_slice())] {
+            t.insert(
+                super::keys::msg_key("s", seq).unwrap().as_slice(),
+                br#"{"kind":"shell"}"#.as_slice(),
+            )
+            .unwrap();
+            t.insert(
+                super::keys::shout_key("s", seq, 0).unwrap().as_slice(),
+                bytes,
+            )
+            .unwrap();
+        }
+    }
+    tx.commit().unwrap();
+    let files = m_export(&store.db).unwrap();
+    assert!(
+        !files[0].1.contains('あ'),
+        "別メッセージのバイトがつながった"
+    );
+    assert!(files[0].1.contains('\u{fffd}'));
+}
