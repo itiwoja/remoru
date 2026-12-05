@@ -340,6 +340,7 @@ fn shell_output_is_placed_at_its_history_command() {
     shell.exit_code = Some(0);
     let mut run = ShellRun::default();
     run.command = "ls".into();
+    run.history_seq = Some(1);
     run.append("listing\n");
     run.status = Some((ShellExitStatus::Exited, Some(0)));
     let mut t = Thread {
@@ -435,6 +436,57 @@ fn shell_message(seq: u64, command: &str, status: &str) -> HistMessage {
 }
 
 #[test]
+fn unknown_completed_shell_replay_with_multiple_history_entries_is_unmatched() {
+    use remoru_protocol::chat::{ShellChunk, ShellExit};
+    with_cx(|cx| {
+        let mut t = Thread::default();
+        t.on_hist_load(
+            "s",
+            true,
+            Ok(loaded(vec![
+                shell_message(1, "old", "complete"),
+                shell_message(2, "new", "complete"),
+                message(3, "later"),
+            ])),
+            cx,
+        );
+        t.on_shell_chunk(
+            ShellChunk {
+                session_id: "s".into(),
+                run_id: "unknown".into(),
+                data: "output\n".into(),
+            },
+            cx,
+        );
+        t.on_shell_exit(
+            ShellExit {
+                session_id: "s".into(),
+                run_id: "unknown".into(),
+                status: ShellExitStatus::Exited,
+                exit_code: Some(0),
+                truncated: false,
+            },
+            cx,
+        );
+        let rows = flatten(&t, "s");
+        let heads: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == RowKind::ShellHead)
+            .map(|r| r.text.as_str())
+            .collect();
+        assert_eq!(heads, ["old", "new", "実行結果"]);
+        assert!(
+            rows.iter().position(|r| r.text == "output").unwrap()
+                > rows.iter().position(|r| r.text == "later").unwrap()
+        );
+        t.begin_rewind(3);
+        assert!(!flatten(&t, "s").iter().any(|r| r.text == "output"));
+        t.finish_rewind(true);
+        assert!(t.completed_shells["s"].is_empty());
+    });
+}
+
+#[test]
 fn rewind_hides_and_removes_completed_shell_after_boundary() {
     use remoru_protocol::chat::{ShellChunk, ShellExit};
     with_cx(|cx| {
@@ -476,7 +528,7 @@ fn rewind_hides_and_removes_completed_shell_after_boundary() {
 }
 
 #[test]
-fn restored_shell_chunks_reconcile_with_history_without_manual_command() {
+fn restored_shell_chunks_remain_unmatched_even_with_one_candidate() {
     use remoru_protocol::chat::{ShellChunk, ShellExit};
     with_cx(|cx| {
         let mut t = Thread::default();
@@ -527,12 +579,13 @@ fn restored_shell_chunks_reconcile_with_history_without_manual_command() {
         let rows = flatten(&t, "s");
         assert_eq!(
             rows.iter().filter(|r| r.kind == RowKind::ShellHead).count(),
-            1
+            2
         );
         assert!(
             rows.iter().position(|r| r.text == "output").unwrap()
-                < rows.iter().position(|r| r.text == "later").unwrap()
+                > rows.iter().position(|r| r.text == "later").unwrap()
         );
+        assert!(rows.iter().any(|r| r.text == "実行結果"));
     });
 }
 
@@ -567,7 +620,7 @@ fn welcome_then_replayed_failed_done_preserves_error() {
 }
 
 #[test]
-fn finished_shell_replay_restores_original_card_after_welcome() {
+fn finished_shell_replay_remains_unmatched_after_welcome() {
     use remoru_protocol::chat::{ShellChunk, ShellExit};
     with_cx(|cx| {
         let mut t = Thread::default();
@@ -622,12 +675,12 @@ fn finished_shell_replay_restores_original_card_after_welcome() {
         let rows = flatten(&t, "s");
         assert_eq!(
             rows.iter().filter(|r| r.kind == RowKind::ShellHead).count(),
-            1
+            2
         );
         let texts: Vec<_> = rows.iter().map(|r| r.text.as_str()).collect();
         assert_eq!(
             texts,
-            vec!["before", "pwd", "first", "second", "0", "after"]
+            vec!["before", "pwd", "after", "実行結果", "first", "second", "0"]
         );
     });
 }
