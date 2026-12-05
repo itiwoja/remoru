@@ -172,6 +172,71 @@ impl MainModel {
         cx.effects
     }
 
+    /// 一覧のキャッシュを信用せず、`repo.list` と既知の全リポジトリの `tree.list` を取り直す。
+    pub fn refetch_sidebar(
+        &mut self,
+        asked: &mut std::collections::HashSet<String>,
+        config: &mut Config,
+        now_ms: u64,
+    ) -> Vec<Effect> {
+        let mut cx = Cx {
+            tracker: &mut self.tracker,
+            config,
+            now_ms,
+            effects: Vec::new(),
+        };
+        self.sidebar.request_repo_list(&mut cx);
+        let ids: Vec<String> = self
+            .sidebar
+            .repos
+            .iter()
+            .map(|r| r.repo_id.clone())
+            .collect();
+        asked.clear();
+        for id in ids {
+            asked.insert(id.clone());
+            self.sidebar.request_tree_list(&id, &mut cx);
+        }
+        cx.effects
+    }
+
+    /// 取り直しの途中で見つかった、まだ一度も取っていないリポジトリの `tree.list` を要求する。
+    pub fn request_missing_trees(
+        &mut self,
+        asked: &mut std::collections::HashSet<String>,
+        config: &mut Config,
+        now_ms: u64,
+    ) -> Vec<Effect> {
+        let mut cx = Cx {
+            tracker: &mut self.tracker,
+            config,
+            now_ms,
+            effects: Vec::new(),
+        };
+        let ids: Vec<String> = self
+            .sidebar
+            .repos
+            .iter()
+            .filter(|r| !self.sidebar.trees.contains_key(&r.repo_id) && !asked.contains(&r.repo_id))
+            .map(|r| r.repo_id.clone())
+            .collect();
+        for id in ids {
+            asked.insert(id.clone());
+            self.sidebar.request_tree_list(&id, &mut cx);
+        }
+        cx.effects
+    }
+
+    /// `repo.list`・`tree.list` の応答待ちがあるか。
+    pub fn sidebar_loading(&self) -> bool {
+        self.tracker.is_pending(&ReqKind::RepoList)
+            || self.sidebar.repos.iter().any(|r| {
+                self.tracker.is_pending(&ReqKind::TreeList {
+                    repo_id: r.repo_id.clone(),
+                })
+            })
+    }
+
     /// リポジトリを開く（ワークツリー一覧を読む）。
     pub fn expand_repos(
         &mut self,

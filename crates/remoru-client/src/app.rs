@@ -124,7 +124,10 @@ pub struct AppModel {
     /// 接続先を変えたあと、一覧が読めたら選ぶスレッド（通知のクリック）
     /// （ホスト名, スレッド, 接続の世代）。一致する接続でだけ適用する
     pending_select: Option<(String, String, u64)>,
+    /// 選択待ちのために一覧を取り直し済みか（押し直すと戻る）
     pending_select_expanded: bool,
+    /// この取り直しで `tree.list` を要求済みのリポジトリ（失敗しても繰り返さない）
+    pending_select_asked: std::collections::HashSet<String>,
     /// `Connect` を出してから Welcome・拒否・停止を受けるまで true
     connect_in_flight: bool,
     /// address・token を画面の入力欄へ反映し直す必要があるか
@@ -173,6 +176,7 @@ impl AppModel {
             current_host: config.ui.last_host.clone(),
             pending_select: None,
             pending_select_expanded: false,
+            pending_select_asked: std::collections::HashSet::new(),
             connect_in_flight: false,
             form_dirty: false,
             host_modal: false,
@@ -342,7 +346,7 @@ impl AppModel {
             self.pending_select = None;
             return Vec::new();
         }
-        if !self.conn.can_send() || self.main.sidebar.repos.is_empty() {
+        if !self.conn.can_send() {
             return Vec::new();
         }
         if self.main.has_session(&session) {
@@ -351,28 +355,24 @@ impl AppModel {
                 .main
                 .select_session(&session, &mut self.config, self.now_ms);
         }
+        // キャッシュに無い：一覧を 1 回だけ取り直し、応答がすべて届いてから「無い」と判断する
         if !self.pending_select_expanded {
             self.pending_select_expanded = true;
-            let ids: Vec<String> = self
-                .main
-                .sidebar
-                .repos
-                .iter()
-                .map(|r| r.repo_id.clone())
-                .collect();
-            return self.main.expand_repos(&ids, &mut self.config, self.now_ms);
+            return self.main.refetch_sidebar(
+                &mut self.pending_select_asked,
+                &mut self.config,
+                self.now_ms,
+            );
         }
-        // 読み込み済みなのに無ければ、そのスレッドは無い
-        if self
-            .main
-            .sidebar
-            .repos
-            .iter()
-            .all(|r| self.main.sidebar.trees.contains_key(&r.repo_id))
-        {
+        let effects = self.main.request_missing_trees(
+            &mut self.pending_select_asked,
+            &mut self.config,
+            self.now_ms,
+        );
+        if effects.is_empty() && !self.main.sidebar_loading() {
             self.pending_select = None;
         }
-        Vec::new()
+        effects
     }
 
     /// 登録済みの接続先を削除する。今の接続先（`ui.last_host`）は消さない。
@@ -617,6 +617,8 @@ impl AppModel {
         let now = self.now_ms;
         match event {
             ConnEvent::Welcome { welcome, reconnect } => {
+                // 新しい接続：選択待ちのための取り直しはやり直す
+                self.pending_select_expanded = false;
                 effects.extend(self.main.on_welcome(welcome, &mut self.config, now));
                 self.main.resyncing = *reconnect;
             }

@@ -19,7 +19,7 @@ fn app() -> AppModel {
 }
 
 fn welcome(app: &mut AppModel) {
-    app.on_event(&ConnEvent::Welcome {
+    let effects = app.on_event(&ConnEvent::Welcome {
         welcome: ConnWelcome {
             host_version: "0.1.0".into(),
             current_seq: 0,
@@ -28,6 +28,23 @@ fn welcome(app: &mut AppModel) {
         },
         reconnect: false,
     });
+    // Welcome の repo.list には答えておく（取得中のまま残さない）
+    for id in effects.iter().filter_map(|e| match e {
+        remoru_client::app::Effect::Send { id, kind, .. } if kind == "repo.list" => {
+            Some(id.clone())
+        }
+        _ => None,
+    }) {
+        app.on_event(&ConnEvent::Message(Envelope {
+            v: PROTOCOL_VERSION,
+            id: "h".into(),
+            kind: "repo.list".into(),
+            r#ref: Some(id),
+            seq: None,
+            data: serde_json::json!({"repos":[{"repoId":"repo","name":"p","defaultBranch":"main","harness":"pi","status":"ready"}]}),
+            error: None,
+        }));
+    }
 }
 
 /// 一覧が届いた状態にする（sessions はすべて 1 つのリポジトリの下）。
@@ -151,20 +168,6 @@ fn a_click_during_a_switch_to_another_host_reconnects_to_the_clicked_host() {
     load_list(&mut app, &["s1"]);
     tick_event(&mut app);
     assert_eq!(selected(&app).as_deref(), Some("s1"));
-}
-
-#[test]
-fn a_session_missing_from_the_loaded_list_is_dropped_and_not_applied_later() {
-    let mut app = app();
-    app.switch_host("a").unwrap();
-    welcome(&mut app);
-    load_list(&mut app, &["other"]);
-    app.open_notification_thread(Some("a"), "gone", 0);
-    tick_event(&mut app); // 読み込み要求
-    tick_event(&mut app); // 読み込み済みで無い → 破棄
-    load_list(&mut app, &["other", "gone"]);
-    tick_event(&mut app);
-    assert_eq!(selected(&app), None);
 }
 
 fn tree_requests(effects: &[remoru_client::app::Effect]) -> Vec<String> {
@@ -350,4 +353,86 @@ fn clicking_again_after_a_failed_repo_list_requests_everything_again() {
         false,
     );
     assert_eq!(selected(&app).as_deref(), Some("s1"));
+}
+
+const REPO: &str = r#"{"repos":[{"repoId":"repo","name":"p","defaultBranch":"main","harness":"pi","status":"ready"}]}"#;
+
+fn trees_json(sessions: &[&str]) -> serde_json::Value {
+    serde_json::json!({"worktrees": sessions.iter().map(|s| serde_json::json!({"branch": s, "isMain": false, "sessionId": s})).collect::<Vec<_>>()})
+}
+
+#[test]
+fn stale_cached_tree_is_refetched_once_and_the_new_thread_is_selected() {
+    let mut app = app();
+    app.switch_host("a").unwrap();
+    welcome(&mut app);
+    load_list(&mut app, &["old"]); // 古いキャッシュ
+    let (effects, _) = app.open_notification_thread(Some("a"), "new", 0);
+    let repo = requests(&effects, "repo.list");
+    let trees = requests(&effects, "tree.list");
+    assert_eq!(
+        (repo.len(), trees.len()),
+        (1, 1),
+        "キャッシュに無ければ取り直す"
+    );
+    assert_eq!(selected(&app), None);
+    reply(
+        &mut app,
+        "repo.list",
+        &repo[0],
+        serde_json::from_str(REPO).unwrap(),
+        false,
+    );
+    reply(
+        &mut app,
+        "tree.list",
+        &trees[0],
+        trees_json(&["old", "new"]),
+        false,
+    );
+    assert_eq!(selected(&app).as_deref(), Some("new"));
+}
+
+#[test]
+fn a_session_missing_even_after_the_refetch_is_dropped_and_clicking_again_refetches_once_more() {
+    let mut app = app();
+    app.switch_host("a").unwrap();
+    welcome(&mut app);
+    load_list(&mut app, &["old"]);
+    let (effects, _) = app.open_notification_thread(Some("a"), "gone", 0);
+    let repo = requests(&effects, "repo.list");
+    let trees = requests(&effects, "tree.list");
+    reply(
+        &mut app,
+        "repo.list",
+        &repo[0],
+        serde_json::from_str(REPO).unwrap(),
+        false,
+    );
+    let effects = reply(
+        &mut app,
+        "tree.list",
+        &trees[0],
+        trees_json(&["old"]),
+        false,
+    );
+    assert!(
+        requests(&effects, "tree.list").is_empty(),
+        "取り直しは 1 回だけ"
+    );
+    // 選択待ちは消えている（取り直しは 1 回だけ）
+    let effects = app.on_event(&ConnEvent::Message(Envelope {
+        v: PROTOCOL_VERSION,
+        id: "h".into(),
+        kind: "unknown".into(),
+        r#ref: None,
+        seq: None,
+        data: serde_json::Value::Null,
+        error: None,
+    }));
+    assert!(requests(&effects, "tree.list").is_empty());
+    assert_eq!(selected(&app), None);
+    // 押し直すと、印が戻ってもう 1 回取り直す
+    let (effects, _) = app.open_notification_thread(Some("a"), "gone", 0);
+    assert_eq!(requests(&effects, "tree.list").len(), 1);
 }
