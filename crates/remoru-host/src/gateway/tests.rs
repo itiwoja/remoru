@@ -2440,7 +2440,8 @@ async fn ws_accepts_single_frame_as_large_as_file_limit() {
     let status = recv_client_envelope(&mut ws).await;
     assert_eq!(status.kind, "host.status");
 
-    let content = "x".repeat(crate::filesvc::MAX_FILE_SIZE as usize);
+    // 改行・タブ・引用符・バックスラッシュは通常のテキストでも JSON で拡大する。
+    let content = "\n\t\"\\".repeat(crate::filesvc::MAX_FILE_SIZE as usize / 4);
     let save = Envelope {
         v: PROTOCOL_VERSION,
         id: "c-000002".to_string(),
@@ -2450,17 +2451,15 @@ async fn ws_accepts_single_frame_as_large_as_file_limit() {
         data: serde_json::json!({ "sessionId": "s", "path": "big.txt", "baseRev": "", "content": content }),
         error: None,
     };
+    assert!(serde_json::to_vec(&save).unwrap().len() > 4 * 1024 * 1024);
     send_client_envelope(&mut ws, &save).await;
 
-    let received = tokio::time::timeout(Duration::from_secs(5), srv.inbound_rx.recv())
+    let received = tokio::time::timeout(Duration::from_secs(10), srv.inbound_rx.recv())
         .await
         .expect("2MB の file.save が届く前にタイムアウトしました（フレーム上限で切られた）")
         .expect("inbound チャネルが閉じています");
     assert_eq!(received.kind, "file.save");
-    assert_eq!(
-        received.data["content"].as_str().unwrap().len(),
-        content.len()
-    );
+    assert_eq!(received.data["content"].as_str().unwrap(), content);
 }
 
 #[test]

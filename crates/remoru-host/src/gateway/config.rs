@@ -52,8 +52,8 @@ pub const DEFAULT_ENQUEUE_TIMEOUT: Duration = Duration::from_secs(5);
 /// 認証前（`conn.hello` 待ち）の同時接続数の既定上限。
 pub const DEFAULT_MAX_PENDING_AUTH: usize = 16;
 
-/// WebSocket で受け取る 1 メッセージの上限（4MB）。
-pub const MAX_MESSAGE_SIZE: usize = 4 * 1024 * 1024;
+/// 2 MiB の内容が JSON エスケープで最大 6 倍になっても余裕を持てる上限（13 MiB）。
+pub const MAX_MESSAGE_SIZE: usize = 13 * 1024 * 1024;
 
 /// WebSocket で受け取る 1 フレームの上限。メッセージ上限と同じにする。
 ///
