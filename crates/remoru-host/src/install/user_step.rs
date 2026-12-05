@@ -23,13 +23,130 @@ pub struct UserStepOutput {
     pub config_saved: bool,
 }
 
+/// 導入の記録。DB がロックされていても読めるよう、成功したときの `repos_root` をここにも残す。
+pub const RECORD_FILE: &str = "install.json";
+
+#[derive(Serialize, Deserialize)]
+struct InstallRecord {
+    repos_root: String,
+}
+
+fn recorded_repos_root(data_dir: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(data_dir.join(RECORD_FILE)).ok()?;
+    serde_json::from_str::<InstallRecord>(&raw)
+        .ok()
+        .map(|r| r.repos_root)
+}
+
+fn write_record(data_dir: &Path, repos_root: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let record = InstallRecord {
+        repos_root: repos_root.to_string_lossy().into_owned(),
+    };
+    let tmp = data_dir.join(format!(".{RECORD_FILE}.tmp"));
+    let _ = std::fs::remove_file(&tmp);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    file.write_all(serde_json::to_string(&record)?.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, data_dir.join(RECORD_FILE))
+}
+
+/// 存在する部分のシンボリックリンクを（宙に浮いたものも）解決した絶対パス。
+/// まだ無い部分はそのまま付ける。`..` も畳む。
+fn resolve_real(path: &Path) -> std::io::Result<std::path::PathBuf> {
+    use std::collections::VecDeque;
+    use std::ffi::OsString;
+    use std::path::{Component, PathBuf};
+
+    if !path.is_absolute() {
+        return Err(std::io::Error::other("絶対パスではありません"));
+    }
+    let push_components = |pending: &mut VecDeque<OsString>, p: &Path| {
+        for c in p.components().rev() {
+            match c {
+                Component::Normal(n) => pending.push_front(n.to_os_string()),
+                Component::ParentDir => pending.push_front("..".into()),
+                _ => {}
+            }
+        }
+    };
+    let mut pending = VecDeque::new();
+    push_components(&mut pending, path);
+    let mut resolved = PathBuf::from("/");
+    let mut hops = 0;
+    while let Some(name) = pending.pop_front() {
+        if name == ".." {
+            resolved.pop();
+            continue;
+        }
+        let next = resolved.join(&name);
+        match std::fs::symlink_metadata(&next) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                hops += 1;
+                if hops > 40 {
+                    return Err(std::io::Error::other("シンボリックリンクが深すぎます"));
+                }
+                let target = std::fs::read_link(&next)?;
+                if target.is_absolute() {
+                    resolved = PathBuf::from("/");
+                }
+                push_components(&mut pending, &target);
+            }
+            _ => resolved = next,
+        }
+    }
+    Ok(resolved)
+}
+
 /// データディレクトリ（0700）・リポジトリ置き場（0755）・DB（0600、`cfg/repos_root` と `cfg/install_done`）・
 /// トークン（0600）を整える。2 回目以降も壊れず、既存のトークンは作り直さない。
 /// 実行者として動くので普通の std::fs でよい（リンクを辿っても、実行者の権限を超えない）。
-pub async fn run(data_dir: &Path, repos_root: &Path) -> Result<UserStepOutput, String> {
+pub async fn run(
+    data_dir: &Path,
+    repos_root: &Path,
+    service_running: bool,
+) -> Result<UserStepOutput, String> {
     use std::os::unix::fs::PermissionsExt;
 
     let fail = |path: &Path, e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+
+    // 何かを作る・変える前に確かめる。リンクを解決した実体で見る（~/windows → /mnt/c や
+    // repos → data のリンクで、/mnt の禁止や重なりの検査をすり抜けさせない）
+    let real_data = resolve_real(data_dir).map_err(|e| fail(data_dir, &e))?;
+    let real_repos = resolve_real(repos_root).map_err(|e| fail(repos_root, &e))?;
+    for (flag, given, real) in [
+        ("--data-dir", data_dir, &real_data),
+        ("--repos-root", repos_root, &real_repos),
+    ] {
+        if real.starts_with("/mnt") {
+            return Err(format!(
+                "{flag}（{}）の実体が /mnt 配下（{}）です。WSL2 の ext4 上を指定してください",
+                given.display(),
+                real.display()
+            ));
+        }
+    }
+    if real_data.starts_with(&real_repos) || real_repos.starts_with(&real_data) {
+        return Err(format!(
+            "--data-dir（{}）と --repos-root（{}）の実体が同じ場所か入れ子です（{} と {}）",
+            data_dir.display(),
+            repos_root.display(),
+            real_data.display(),
+            real_repos.display()
+        ));
+    }
+    // 稼働中のサービスは DB を開いているので repos_root を変えられない。前回の導入の記録と同じなら通す
+    if service_running && recorded_repos_root(data_dir).as_deref() != repos_root.to_str() {
+        return Err(
+            "サービスが稼働中のため --repos-root を変えられません（DB を serve が開いています）。`sudo systemctl stop remoru` してからやり直してください".to_string(),
+        );
+    }
     // 途中の親は通常の権限で作り、データディレクトリ自体は load_or_create_token が 0700 で作る・直す
     if let Some(parent) = data_dir.parent() {
         std::fs::create_dir_all(parent).map_err(|e| fail(parent, &e))?;
@@ -63,6 +180,9 @@ pub async fn run(data_dir: &Path, repos_root: &Path) -> Result<UserStepOutput, S
     };
     std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o600))
         .map_err(|e| fail(&db, &e))?;
+    if config_saved {
+        write_record(data_dir, repos_root).map_err(|e| fail(&data_dir.join(RECORD_FILE), &e))?;
+    }
     Ok(UserStepOutput {
         token,
         config_saved,
@@ -88,7 +208,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let data = tmp.path().join(".local/share/remoru");
         let repos = tmp.path().join("remoru/repos");
-        let out = run(&data, &repos).await.unwrap();
+        let out = run(&data, &repos, false).await.unwrap();
         assert!(out.config_saved);
         let token = out.token.expect("トークンを発行する");
         assert_eq!(
@@ -108,7 +228,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let data = tmp.path().join("d");
         let repos = tmp.path().join("r");
-        run(&data, &repos).await.unwrap();
+        run(&data, &repos, false).await.unwrap();
         let store = loop {
             if let Ok(s) = StoreHandle::open(data.join("remoru.redb")).await {
                 break s;
@@ -125,11 +245,11 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let data = tmp.path().join("d");
         let repos = tmp.path().join("r");
-        let first = run(&data, &repos).await.unwrap();
+        let first = run(&data, &repos, false).await.unwrap();
         std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::set_permissions(&repos, std::fs::Permissions::from_mode(0o700)).unwrap();
         let second = loop {
-            match run(&data, &repos).await {
+            match run(&data, &repos, false).await {
                 Ok(o) if o.config_saved => break o,
                 _ => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
             }
@@ -145,7 +265,7 @@ mod tests {
         let data = tmp.path().join("d");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("token"), "").unwrap();
-        let out = run(&data, &tmp.path().join("r")).await.unwrap();
+        let out = run(&data, &tmp.path().join("r"), false).await.unwrap();
         assert_eq!(out.token, None);
         assert_eq!(std::fs::read_to_string(data.join("token")).unwrap(), "");
     }
@@ -156,7 +276,7 @@ mod tests {
         let data = tmp.path().join("d");
         std::fs::create_dir_all(&data).unwrap();
         let _held = StoreHandle::open(data.join("remoru.redb")).await.unwrap();
-        let out = run(&data, &tmp.path().join("r")).await.unwrap();
+        let out = run(&data, &tmp.path().join("r"), false).await.unwrap();
         assert!(!out.config_saved);
         assert!(out.token.is_some());
     }
@@ -167,7 +287,90 @@ mod tests {
         let data = tmp.path().join("d");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::create_dir(data.join("remoru.redb")).unwrap(); // DB の位置がディレクトリ
-        assert!(run(&data, &tmp.path().join("r")).await.is_err());
+        assert!(run(&data, &tmp.path().join("r"), false).await.is_err());
+    }
+
+    use std::os::unix::fs::symlink;
+
+    #[tokio::test]
+    async fn repos_root_link_into_data_dir_is_rejected_before_any_change() {
+        let tmp = TempDir::new().unwrap();
+        let data = tmp.path().join("data");
+        let alias = tmp.path().join("alias");
+        symlink(&data, &alias).unwrap(); // まだ無い data へのリンク
+        assert!(run(&data, &alias, false).await.is_err(), "同一");
+        assert!(!data.exists(), "作成前に拒否する");
+
+        let nested = tmp.path().join("nested");
+        symlink(data.join("sub"), &nested).unwrap();
+        assert!(run(&data, &nested, false).await.is_err(), "入れ子");
+        assert!(!data.exists());
+
+        // 逆向き：data 側がリンクで repos の中に入る
+        let repos = tmp.path().join("repos");
+        let data_link = tmp.path().join("data-link");
+        symlink(repos.join("d"), &data_link).unwrap();
+        assert!(run(&data_link, &repos, false).await.is_err());
+        assert!(!repos.exists());
+    }
+
+    #[tokio::test]
+    async fn paths_that_resolve_under_mnt_are_rejected_before_any_change() {
+        let tmp = TempDir::new().unwrap();
+        let windows = tmp.path().join("windows");
+        symlink("/mnt/c", &windows).unwrap();
+        let data = tmp.path().join("data");
+        let e = run(&data, &windows.join("repos"), false).await.unwrap_err();
+        assert!(e.contains("/mnt"), "{e}");
+        assert!(!data.exists(), "作成前に拒否する");
+        let repos = tmp.path().join("repos");
+        assert!(run(&windows.join("data"), &repos, false).await.is_err());
+        assert!(!repos.exists());
+        // 相対リンクや .. を経由しても同じ
+        let sneaky = tmp.path().join("sneaky");
+        symlink("../../../mnt/c", &sneaky).unwrap();
+        assert!(run(&data, &sneaky, false).await.is_err());
+        assert!(!data.exists());
+    }
+
+    #[tokio::test]
+    async fn install_record_is_written_0600_and_gates_changes_while_running() {
+        let tmp = TempDir::new().unwrap();
+        let data = tmp.path().join("d");
+        let repos = tmp.path().join("r");
+        run(&data, &repos, false).await.unwrap();
+        let record = data.join("install.json");
+        assert_eq!(mode(&record), 0o600);
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+        assert_eq!(v["repos_root"], repos.to_str().unwrap());
+
+        // 稼働中でも、同じ --repos-root の再実行は通る（冪等）。DB が開かれていても読める
+        let _held = loop {
+            if let Ok(s) = StoreHandle::open(data.join("remoru.redb")).await {
+                break s;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        let out = run(&data, &repos, true).await.unwrap();
+        assert!(!out.config_saved);
+
+        // 違う値は、何も作らずに拒否する
+        let other = tmp.path().join("other");
+        let e = run(&data, &other, true).await.unwrap_err();
+        assert!(e.contains("systemctl stop remoru"), "{e}");
+        assert!(!other.exists());
+    }
+
+    #[tokio::test]
+    async fn running_without_install_record_rejects_changes() {
+        let tmp = TempDir::new().unwrap();
+        let data = tmp.path().join("d");
+        std::fs::create_dir_all(&data).unwrap(); // 古い導入（install.json なし）
+        let repos = tmp.path().join("r");
+        let e = run(&data, &repos, true).await.unwrap_err();
+        assert!(e.contains("systemctl stop remoru"));
+        assert!(!repos.exists());
     }
 
     #[test]

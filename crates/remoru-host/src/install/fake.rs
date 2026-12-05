@@ -135,6 +135,7 @@ impl FakeSystem {
                 && s.configs.is_empty()
                 && s.commands.iter().all(|c| {
                     c.starts_with("sudo -u")
+                        || c.starts_with("as-user")
                         || c.starts_with("tailscale status")
                         || c.starts_with("systemctl is-active")
                 })
@@ -198,7 +199,18 @@ impl System for FakeSystem {
                 .unwrap_or_default()
         };
         let (data_dir, repos_root) = (arg("--data-dir"), arg("--repos-root"));
+        let service_running = args.iter().any(|a| a == "--service-running");
         Ok(self.with(|s| {
+            // 稼働中に repos_root を変える指定は、記録（install.json）と違えば何も変えず失敗する
+            let record_path = data_dir.join("install.json");
+            let recorded = s.files.get(&record_path).cloned();
+            if service_running && recorded.as_deref() != repos_root.to_str() {
+                return CmdOutput {
+                    success: false,
+                    stdout: String::new(),
+                    stderr: "サービスが稼働中のため --repos-root を変えられません。`sudo systemctl stop remoru` してからやり直してください".into(),
+                };
+            }
             s.user_steps.push((data_dir.clone(), repos_root.clone()));
             let token_path = data_dir.join("token");
             let token = match s.files.get(&token_path) {
@@ -221,6 +233,8 @@ impl System for FakeSystem {
                 }
                 Some(ConfigError::Locked) => false,
                 None => {
+                    s.files
+                        .insert(record_path, repos_root.to_string_lossy().into_owned());
                     s.configs.push((
                         data_dir.join("remoru.redb"),
                         repos_root.to_string_lossy().into_owned(),

@@ -186,7 +186,8 @@ effort = "medium"    # 無ければ省く
 
 - `--no-serve` は 4 の `tailscale serve` をしない（常駐はさせる）。`--no-wsl-task` は 5 をしない
 - 実行者のホーム・uid は `/etc/passwd` から、ログインシェルの `PATH` は `sudo -u <実行者> -i printenv PATH` で取る。取れなければ今の `PATH` を使い、そう表示する
-- データディレクトリ・リポジトリ置き場・DB・トークンの作成と書き込みは、root ではなく実行者の権限で行う（実行ファイルを `runuser` / `setpriv` / `sudo -u` で再実行する隠しサブコマンド `remoru host install-user-step`）。root が書くのは unit と、`systemctl`・`tailscale`・`schtasks.exe` の実行だけで、実行者のパスを chown しない。`--data-dir` と `--repos-root` は、同じ場所や入れ子にしない
+- データディレクトリ・リポジトリ置き場・DB・トークンの作成と書き込みは、root ではなく実行者の権限で行う（実行ファイルを `runuser` / `setpriv` / `sudo -u` で再実行する隠しサブコマンド `remoru host install-user-step`）。root が書くのは unit と、`systemctl`・`tailscale`・`schtasks.exe` の実行だけで、実行者のパスを chown しない。`--data-dir` と `--repos-root` は、同じ場所や入れ子にしない。実行者側ステップはシンボリックリンクを解決した実体で、同一・入れ子と `/mnt/*` を作成の前に拒否する
+- 実行者側ステップは、導入に成功したときの `repos_root` をデータディレクトリの `install.json`（0600）にも書く。稼働中は DB を serve が開いていて読めないので、`--repos-root` を付けた再実行は、この値と同じときだけ通し、違うとき・ファイルが無い（古い導入）ときは `sudo systemctl stop remoru` を案内して中断する
 - 2 回目以降の実行でも壊さない。トークンは作り直さず、unit が変わったときだけサービスを再起動する
 - WSL2 の判定：`/proc/sys/fs/binfmt_misc/WSLInterop` か `WSL_DISTRO_NAME` があれば WSL2。PID 1 が systemd でなければ systemd 無効
 - WSL2 では Tailscale を WSL2 の中に入れる

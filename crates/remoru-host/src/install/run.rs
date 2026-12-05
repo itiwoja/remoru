@@ -65,8 +65,9 @@ fn run_user_step(
     sys: &dyn System,
     user: &super::plan::UserEntry,
     paths: &super::plan::Paths,
+    service_running: bool,
 ) -> Result<UserStepOutput, InstallError> {
-    let args = [
+    let mut args = vec![
         "host".to_string(),
         "install-user-step".to_string(),
         "--data-dir".to_string(),
@@ -74,6 +75,9 @@ fn run_user_step(
         "--repos-root".to_string(),
         paths.repos_root.to_string_lossy().into_owned(),
     ];
+    if service_running {
+        args.push("--service-running".to_string());
+    }
     let output = sys.run_as_user(user, &args).map_err(|e| {
         other(format!(
             "{} として実行ファイルを再実行できません（runuser・setpriv・sudo のどれも使えない、または実行ファイルを実行できません）: {e}",
@@ -162,7 +166,7 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
     }
 
     // 稼働中の serve は DB を開いたままなので、保存先（cfg/repos_root）を後から書き換えられない。
-    // 何かを変える前に止める
+    // 変える指定かどうかの判定は、実行者のデータを読める実行者側ステップが何も作る前に行う
     let running = matches!(
         sys.run(
             "systemctl",
@@ -170,11 +174,6 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
         ),
         Ok(CmdOutput { success: true, .. })
     );
-    if running && opts.repos_root.is_some() {
-        return Err(other(
-            "サービスが稼働中のため --repos-root を変えられません（DB を serve が開いています）。`sudo systemctl stop remoru` してからやり直してください",
-        ));
-    }
 
     // 実行者のログインシェルの PATH（nvm や ~/.local/bin の CLI を systemd からも見つけるため）
     let login_path = match sys.run(
@@ -203,7 +202,7 @@ pub async fn run(sys: &dyn System, opts: &InstallOptions) -> Result<Vec<String>,
 
     // 2〜3. データディレクトリ・リポジトリ置き場・DB の設定・トークンは、実行者の権限で行う。
     // root は実行者のパスに触れず（chown もしない）、実行ファイルを実行者として再実行して結果だけ受け取る
-    let step = run_user_step(sys, &user, &paths)?;
+    let step = run_user_step(sys, &user, &paths, running && opts.repos_root.is_some())?;
     if !step.config_saved {
         if running {
             // 稼働中の serve が DB を開いているだけなら、設定は前回のまま続けてよい（--repos-root は上で弾いた）
@@ -978,6 +977,38 @@ mod tests {
         let e = err(&fake, &o).await;
         assert!(e.to_string().contains("systemctl stop remoru"));
         assert!(fake.nothing_changed());
+    }
+
+    #[tokio::test]
+    async fn rerun_with_same_repos_root_while_running_is_idempotent() {
+        let fake = FakeSystem::linux();
+        let o = InstallOptions {
+            repos_root: Some("/srv/repos".into()),
+            ..opts()
+        };
+        ok(&fake, &o).await; // 初回（停止中）で記録が残る
+        fake.set_rule("systemctl is-active", Rule::Ok("active\n".into()));
+        fake.with(|s| s.commands.clear());
+        ok(&fake, &o).await;
+        let cmds = fake.commands();
+        assert!(
+            cmds.iter()
+                .any(|c| c.starts_with("as-user alice") && c.ends_with("--service-running")),
+            "稼働中の変更指定は実行者側に判定させる: {cmds:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn service_running_flag_is_not_passed_unless_repos_root_is_given() {
+        let fake = FakeSystem::linux();
+        fake.set_rule("systemctl is-active", Rule::Ok("active\n".into()));
+        ok(&fake, &opts()).await;
+        assert!(
+            !fake
+                .commands()
+                .iter()
+                .any(|c| c.contains("--service-running"))
+        );
     }
 
     #[tokio::test]

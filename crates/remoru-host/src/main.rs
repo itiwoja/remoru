@@ -70,6 +70,9 @@ enum HostCmd {
         data_dir: std::path::PathBuf,
         #[arg(long)]
         repos_root: std::path::PathBuf,
+        /// 稼働中のサービスがある（repos_root を変えるなら止めてもらう）
+        #[arg(long)]
+        service_running: bool,
     },
     /// ペアリングトークンの表示・再発行・失効・リンク出力
     Token {
@@ -140,9 +143,10 @@ async fn main() -> ExitCode {
                 HostCmd::InstallUserStep {
                     data_dir,
                     repos_root,
+                    service_running,
                 },
         } => {
-            return run_install_user_step(&data_dir, &repos_root).await;
+            return run_install_user_step(&data_dir, &repos_root, service_running).await;
         }
         Top::Host {
             command:
@@ -161,12 +165,16 @@ async fn main() -> ExitCode {
 
 /// `remoru host install-user-step`（隠し）：実行者の権限で準備し、結果を JSON 1 行で標準出力へ返す。
 /// root で呼ばれたら何もしない（root が実行者のパスを作る事故を防ぐ。docs/design/03_architecture.md「導入」）。
-async fn run_install_user_step(data_dir: &Path, repos_root: &Path) -> ExitCode {
+async fn run_install_user_step(
+    data_dir: &Path,
+    repos_root: &Path,
+    service_running: bool,
+) -> ExitCode {
     if nix::unistd::geteuid().is_root() {
         eprintln!("install-user-step は root では実行できません");
         return ExitCode::FAILURE;
     }
-    match install::user_step::run(data_dir, repos_root).await {
+    match install::user_step::run(data_dir, repos_root, service_running).await {
         Ok(output) => match serde_json::to_string(&output) {
             Ok(line) => {
                 println!("{line}");
