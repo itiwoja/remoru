@@ -6,6 +6,7 @@ pub mod composer;
 pub mod config;
 pub mod conn;
 pub mod editor;
+pub mod file_editor;
 pub mod files;
 pub mod i18n;
 pub mod i18n_ident;

@@ -10,6 +10,7 @@ use crate::app::AppModel;
 use crate::conn::ConnCommand;
 
 pub mod composer;
+pub mod files;
 pub mod layout;
 pub mod modals;
 pub mod sidebar;

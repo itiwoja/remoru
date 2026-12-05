@@ -819,6 +819,16 @@ impl Files {
         )
     }
 
+    /// 会話から報告された開いているファイルの増減。
+    pub fn open_conversation_stat(&self) -> Option<(u64, u64)> {
+        let open = self.open.as_ref()?;
+        self.sessions
+            .get(&open.session_id)?
+            .conv_edited
+            .get(&open.path)
+            .copied()
+    }
+
     // ---------- 保存・衝突 ----------
 
     /// 開いているファイルを保存する（`baseRev` 付き）。送ったら true。
