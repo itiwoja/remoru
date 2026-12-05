@@ -52,6 +52,7 @@ export component ComposerPanel inherits Rectangle {
                 }
                 HorizontalLayout {
                     spacing: 6px;
+                    Rectangle { width: 26px; height: 32px; Image { x: 10px; y: 8px; width: 16px; height: 16px; source: @image-url("icons/clip.svg"); colorize: Theme.text-2; } }
                     if ComposerState.shell-mode : Text { text: "$ shell"; color: Theme.text; font-family: Theme.mono; }
                     Rectangle { horizontal-stretch: 1; }
                     ModelMenu { }

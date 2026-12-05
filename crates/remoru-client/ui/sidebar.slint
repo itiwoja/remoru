@@ -35,7 +35,7 @@ export component Sidebar inherits Rectangle {
                 Text { x: 23px; y: 25px; width: parent.width - 27px; text: row.branch; overflow: elide; font-family: Theme.mono; font-size: 11px; color: row.selected ? Theme.accent-hover : Theme.text-3; }
             }
             if !row.tree : Rectangle {
-                Text { x: 8px; y: 10px; width: 14px; text: row.expanded ? "⌄" : "›"; font-size: 16px; color: Theme.text-3; }
+                Image { x: 8px; y: 14px; width: 14px; height: 14px; source: row.expanded ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron-right.svg"); colorize: Theme.text-3; }
                 Rectangle { x: 30px; y: 8px; width: 26px; height: 26px; border-radius: 7px; border-width: 1px; border-color: Theme.border; background: Theme.panel; Image { x: 6px; y: 6px; width: 14px; height: 14px; source: @image-url("icons/repo.svg"); colorize: Theme.text-2; } }
                 Text { x: 64px; y: 10px; width: parent.width - 70px; text: row.name; overflow: elide; font-size: 13.5px; color: Theme.text; }
             }
