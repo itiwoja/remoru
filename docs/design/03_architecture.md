@@ -184,6 +184,9 @@ effort = "medium"    # 無ければ省く
 5. WSL2 なら、`schtasks.exe` で Windows のタスク「Remoru Host (WSL)」を登録する。ログオン時に `wsl.exe -d <ディストロ> --exec /bin/sleep infinity` をウィンドウなしで動かし、WSL2 を起こして止めない。登録に失敗しても常駐は続け、手で登録するコマンドを出す
 6. Web リンク `https://<マシン名>.<tailnet>.ts.net/` を表示する。WSL2 なら「Windows のスリープ中は止まる」と添える
 
+- `--no-serve` は 4 の `tailscale serve` をしない（常駐はさせる）。`--no-wsl-task` は 5 をしない
+- 実行者のホーム・uid は `/etc/passwd` から、ログインシェルの `PATH` は `sudo -u <実行者> -i printenv PATH` で取る。取れなければ今の `PATH` を使い、そう表示する
+- 2 回目以降の実行でも壊さない。トークンは作り直さず、unit が変わったときだけサービスを再起動する
 - WSL2 の判定：`/proc/sys/fs/binfmt_misc/WSLInterop` か `WSL_DISTRO_NAME` があれば WSL2。PID 1 が systemd でなければ systemd 無効
 - WSL2 では Tailscale を WSL2 の中に入れる
 
