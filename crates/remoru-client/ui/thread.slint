@@ -14,6 +14,7 @@ export global ThreadState {
     in-out property <length> visible-height;
     callback load-more();
     callback edit(string);
+    callback resend(string);
     callback cancel-edit();
 }
 export component ThreadView inherits Rectangle {
@@ -29,16 +30,17 @@ export component ThreadView inherits Rectangle {
         width: parent.width; height: parent.height;
         for row[index] in ThreadState.rows : Rectangle {
             property <bool> last-file: row.kind == "FileEdit" && (index + 1 == ThreadState.rows.length || ThreadState.rows[index + 1].kind != "FileEdit");
-            height: row.kind == "User" ? content.preferred-height + 78px : (row.kind == "Command" || row.kind == "ShellHead") ? content.preferred-height + 64px : row.kind == "FileEdit" ? (row.first-file ? 69px : 30px) + (self.last-file ? 9px : 0px) : content.preferred-height + 24px;
+            height: row.kind == "User" ? user-bubble.height + 58px : (row.kind == "Command" || row.kind == "ShellHead") ? content.preferred-height + 64px : row.kind == "FileEdit" ? (row.first-file ? 69px : 30px) + (self.last-file ? 9px : 0px) : content.preferred-height + 24px;
             background: transparent;
-            if row.kind == "User" : Rectangle {
+            user-bubble := Rectangle {
+                visible: row.kind == "User";
                 x: max(24px, parent.width - min(parent.width * 0.8, user-text.preferred-width + 30px) - 24px); y: 11px;
                 width: min(parent.width * 0.8, user-text.preferred-width + 30px); height: user-text.preferred-height + 20px;
                 background: Theme.accent-soft; border-color: Theme.accent-line; border-width: 1px; border-radius: 14px;
                 user-text := ReadOnlyText { x: 14px; y: 10px; width: parent.width - 28px; text: row.text; }
                 Rectangle { x: parent.width - 80px; y: parent.height + 5px; width: 24px; height: 24px; Image { x: 5px; y: 5px; width: 14px; height: 14px; source: @image-url("icons/copy.svg"); colorize: Theme.text-3; } TouchArea { clicked => { user-text.select-all(); user-text.copy(); } } }
                 Rectangle { x: parent.width - 54px; y: parent.height + 5px; width: 24px; height: 24px; Image { x: 5px; y: 5px; width: 14px; height: 14px; source: @image-url("icons/edit.svg"); colorize: Theme.text-3; } TouchArea { clicked => { ThreadState.edit(row.seq); } } }
-                Rectangle { x: parent.width - 28px; y: parent.height + 5px; width: 24px; height: 24px; Image { x: 5px; y: 5px; width: 14px; height: 14px; source: @image-url("icons/resend.svg"); colorize: Theme.text-3; } TouchArea { clicked => { if ComposerState.enabled && ComposerState.button-label == Tr.s.chat-send { ThreadState.edit(row.seq); ComposerState.action(); } } } }
+                Rectangle { x: parent.width - 28px; y: parent.height + 5px; width: 24px; height: 24px; Image { x: 5px; y: 5px; width: 14px; height: 14px; source: @image-url("icons/resend.svg"); colorize: Theme.text-3; } TouchArea { clicked => { ThreadState.resend(row.seq); } } }
             }
             if row.kind == "Command" || row.kind == "ShellHead" : Rectangle {
                 x: 24px; y: 4px; width: parent.width - 48px; height: tool-text.preferred-height + 64px;
