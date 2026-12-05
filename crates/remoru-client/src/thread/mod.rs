@@ -116,7 +116,6 @@ impl Thread {
             self.history.sort_by_key(|m| m.seq);
             self.history.dedup_by_key(|m| m.seq);
             self.has_more = loaded.has_more;
-            self.reconcile_shells(session_id);
         }
     }
 
@@ -135,7 +134,6 @@ impl Thread {
             all.dedup_by_key(|m| m.seq);
             self.history = all;
             self.has_more = loaded.has_more;
-            self.reconcile_shells(_session_id);
         }
     }
 
@@ -204,7 +202,6 @@ impl Thread {
             .or_insert(restored);
         run.run_id = msg.run_id;
         run.append(&msg.data);
-        self.reconcile_shells(&msg.session_id);
     }
 
     pub fn on_shell_exit(&mut self, msg: ShellExit, cx: &mut Cx<'_>) {
@@ -227,7 +224,6 @@ impl Thread {
             .entry(msg.session_id.clone())
             .or_default()
             .push(run);
-        self.reconcile_shells(&msg.session_id);
         cx.send(
             ReqKind::HistLoad {
                 session_id: msg.session_id.clone(),
@@ -291,70 +287,7 @@ impl Thread {
 
     fn prune_shells(&mut self, session: &str, seq: u64) {
         if let Some(runs) = self.completed_shells.get_mut(session) {
-            runs.retain(|run| {
-                run.history_seq
-                    .unwrap_or(run.baseline_seq.saturating_add(1))
-                    < seq
-            });
-        }
-    }
-
-    fn reconcile_shells(&mut self, session: &str) {
-        if self.history_session.as_deref() != Some(session) {
-            return;
-        }
-        use remoru_protocol::hist::{HistKind, HistStatus};
-        let mut used: HashSet<u64> = self
-            .completed_shells
-            .get(session)
-            .into_iter()
-            .flatten()
-            .filter_map(|r| r.history_seq)
-            .collect();
-        if let Some(seq) = self.live_shells.get(session).and_then(|r| r.history_seq) {
-            used.insert(seq);
-        }
-        let history = &self.history;
-        let mut associate = |run: &mut shell_run::ShellRun| {
-            if run.history_seq.is_some() {
-                return;
-            }
-            let candidates: Vec<_> = history
-                .iter()
-                .filter(|m| {
-                    m.kind == HistKind::Shell
-                        && m.seq > run.baseline_seq
-                        && !used.contains(&m.seq)
-                        && (run.command.is_empty() || m.content == run.command)
-                        && match run.status {
-                            None => m.status == HistStatus::Running,
-                            Some((remoru_protocol::chat::ShellExitStatus::Exited, code)) => {
-                                m.status == HistStatus::Running
-                                    || (matches!(
-                                        m.status,
-                                        HistStatus::Complete | HistStatus::Failed
-                                    ) && m.exit_code == code)
-                            }
-                            Some((remoru_protocol::chat::ShellExitStatus::Aborted, _)) => {
-                                matches!(m.status, HistStatus::Running | HistStatus::Interrupted)
-                            }
-                        }
-                })
-                .collect();
-            if candidates.len() == 1 {
-                let m = candidates[0];
-                run.history_seq = Some(m.seq);
-                run.command = m.content.clone();
-                used.insert(m.seq);
-            }
-        };
-        if let Some(run) = self.live_shells.get_mut(session) {
-            associate(run);
-        }
-        if let Some(runs) = self.completed_shells.get_mut(session) {
-            for run in runs {
-                associate(run);
-            }
+            runs.retain(|run| run.history_seq.is_some_and(|history_seq| history_seq < seq));
         }
     }
 }
