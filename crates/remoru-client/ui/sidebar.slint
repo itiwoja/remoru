@@ -47,5 +47,5 @@ export component Sidebar inherits Rectangle {
     Rectangle { x: 12px; y: parent.height - 94px; width: parent.width - 24px; height: 1px; background: Theme.border; }
     Rectangle { x: 24px; y: parent.height - 75px; width: 8px; height: 8px; border-radius: 4px; background: root.connected ? Theme.ok : Theme.del; }
     Text { x: 48px; y: parent.height - 81px; text: root.connected ? Tr.s.conn-connected : Tr.s.conn-offline; color: Theme.text-2; font-size: 13px; }
-    Rectangle { x: 18px; y: parent.height - 45px; width: parent.width - 36px; height: 36px; Text { x: 4px; text: "⚙"; font-size: 18px; color: Theme.text-2; vertical-alignment: center; } Text { x: 30px; text: Tr.s.sidebar-settings; color: Theme.text-2; vertical-alignment: center; } TouchArea { clicked => { AiSigninState.visible = true; AiSigninState.refresh(); } } }
+    Rectangle { x: 18px; y: parent.height - 45px; width: parent.width - 36px; height: 36px; Image { x: 4px; y: 9px; width: 18px; height: 18px; source: @image-url("icons/rail-settings.svg"); colorize: Theme.text-2; } Text { x: 30px; text: Tr.s.sidebar-settings; color: Theme.text-2; vertical-alignment: center; } TouchArea { clicked => { AiSigninState.visible = true; AiSigninState.refresh(); } } }
 }
