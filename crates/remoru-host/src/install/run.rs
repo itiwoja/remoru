@@ -28,8 +28,8 @@ pub struct InstallOptions {
     pub port: Option<u16>,
     pub data_dir: Option<PathBuf>,
     pub repos_root: Option<PathBuf>,
-    /// unit は書くが、サービスの起動（`enable --now`）と `tailscale serve` はしない。
-    /// 手で起動するコマンドを表示する。
+    /// `tailscale serve` だけを省く（サービスは `enable --now` で起動する）。
+    /// 公開するコマンドを表示する。
     pub no_serve: bool,
     pub no_wsl_task: bool,
 }
