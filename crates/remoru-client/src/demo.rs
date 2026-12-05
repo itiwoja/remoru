@@ -100,6 +100,13 @@ pub fn populate(app: &mut AppModel) {
         ),
         msg(
             2,
+            HistRole::User,
+            "入力欄に空白だけを入れた場合も確認してください。エラーは入力欄の近くに表示し、キーボードだけでも操作できるようにしてください。修正したらテストを追加して、既存のログイン処理に影響がないことも確認してください。",
+            None,
+        ),
+        msg(3, HistRole::Assistant, "追加の条件も確認します。", None),
+        msg(
+            4,
             HistRole::Assistant,
             "",
             Some(vec![

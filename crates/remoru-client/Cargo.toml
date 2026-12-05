@@ -40,7 +40,7 @@ slint-build = "1.19.1"
 serde_json = "1.0.154"
 
 [dev-dependencies]
-i-slint-backend-testing = "=1.19.1"
+i-slint-backend-testing = { version = "=1.19.1", features = ["renderer-software"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["full", "test-util"] }
 
