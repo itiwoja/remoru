@@ -143,6 +143,7 @@ effort = "medium"    # 無ければ省く
 ### Web
 
 - 再接続の待ち時間と 1 回の試行の期限は exe と同じ（1 秒から倍にして最大 10 秒）。Web はブラウザが確立を受け持つので、ソケットを作ってから `conn.welcome` までを 10 秒とし、来なければソケットを閉じて次を待つ
+- 生存の判定：つながった後、最後に何か受け取ってから 60 秒（ホストの `host.status` 25 秒×2＋余裕）受け取れなければ、ソケットを閉じて切断として再接続する。ブラウザは WebSocket の ping を JavaScript に見せないため、exe の 70 秒とは目印が違う
 - 再接続を待っている間に、ブラウザの `online` イベントか、タブが見える状態になった（`visibilitychange`）ときは、待ちを打ち切ってすぐつなぎ直し、待ち時間を 1 秒に戻す
 - localStorage に `remoru.token`・`remoru.ui`・`remoru.hosts`（他のホストのリンク）・`remoru.chat` を置く。「記憶しない」を選んだらトークンは sessionStorage に置く
 - `remoru.chat` は `{ [sessionId]: { harness, model, effort } }`。SCR-006 で選んだ内容をスレッドごとに覚える。ブラウザ単位で、別端末・exe とは共有しない
