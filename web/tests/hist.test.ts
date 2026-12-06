@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { ConnClient, type LocationLike, type HistoryLike, type StorageLike, type WebSocketLike } from "../src/conn";
+import { ConnClient, WELCOME_TIMEOUT_MS, type LocationLike, type HistoryLike, type StorageLike, type WebSocketLike } from "../src/conn";
 import { t } from "../src/i18n";
 import { mountHistoryView, type HistoryTransport } from "../src/history";
 import type { Envelope, HistLoadResponse, HistMessage } from "../src/protocol.gen";
@@ -256,7 +256,9 @@ describe("履歴表示（SCR-004: hist.load / hist.more）", () => {
         return ws;
       },
       scheduler: {
-        setTimeout(fn) {
+        setTimeout(fn, ms) {
+          // conn.welcome の期限はこのテストでは動かさない
+          if (ms === WELCOME_TIMEOUT_MS) return 0;
           scheduled.push(fn);
           return scheduled.length;
         },
@@ -687,7 +689,9 @@ describe("履歴表示（SCR-004: hist.load / hist.more）", () => {
         return ws;
       },
       scheduler: {
-        setTimeout(fn) {
+        setTimeout(fn, ms) {
+          // conn.welcome の期限はこのテストでは動かさない
+          if (ms === WELCOME_TIMEOUT_MS) return 0;
           scheduled.push(fn);
           return scheduled.length;
         },

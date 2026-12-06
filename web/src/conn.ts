@@ -15,7 +15,9 @@ export const CLIENT_VERSION = "0.1.0";
 export const TOKEN_STORAGE_KEY = "remoru.token";
 export const UI_STORAGE_KEY = "remoru.ui";
 export const BACKOFF_INITIAL_MS = 1000;
-export const BACKOFF_MAX_MS = 30_000;
+export const BACKOFF_MAX_MS = 10_000;
+/** ソケットを作ってから `conn.welcome` までの期限（docs/design/03_architecture.md「Web」） */
+export const WELCOME_TIMEOUT_MS = 10_000;
 
 const WS_OPEN = 1;
 
@@ -61,6 +63,8 @@ export interface ConnClientOptions {
   store: ConnStore;
   createWebSocket?: WebSocketFactory;
   scheduler?: Scheduler;
+  /** `conn.welcome` までの期限（ミリ秒）。既定は WELCOME_TIMEOUT_MS */
+  welcomeTimeoutMs?: number;
   localStorage?: StorageLike;
   sessionStorage?: StorageLike;
   location?: LocationLike;
@@ -232,6 +236,7 @@ export class ConnClient {
   private readonly store: ConnStore;
   private readonly createWebSocket: WebSocketFactory;
   private readonly scheduler: Scheduler;
+  private readonly welcomeTimeoutMs: number;
   private readonly localStorage: StorageLike;
   private readonly sessionStorage: StorageLike;
   private readonly location: LocationLike;
@@ -253,6 +258,7 @@ export class ConnClient {
   private msgSeq = 0;
   private backoffAttempt = 0;
   private reconnectTimer: unknown = null;
+  private welcomeTimer: unknown = null;
   private pendingResyncId: string | null = null;
   private pendingHistLoadId: string | null = null;
   private deniedOnSocket = false;
@@ -264,6 +270,7 @@ export class ConnClient {
     this.store = options.store;
     this.createWebSocket = options.createWebSocket ?? defaultWebSocketFactory();
     this.scheduler = options.scheduler ?? defaultScheduler();
+    this.welcomeTimeoutMs = options.welcomeTimeoutMs ?? WELCOME_TIMEOUT_MS;
     this.localStorage = options.localStorage ?? globalThis.localStorage;
     this.sessionStorage = options.sessionStorage ?? globalThis.sessionStorage;
     this.location = options.location ?? globalThis.location;
@@ -450,6 +457,19 @@ export class ConnClient {
     });
   }
 
+  /**
+   * 通信が戻った（`online`）・タブが見えた（`visibilitychange`）ときに呼ぶ。
+   * 再接続を待っている間だけ、待ちを打ち切ってすぐつなぎ直し、待ち時間を 1 秒に戻す。
+   */
+  retryNow(): boolean {
+    if (this.reconnectTimer === null) return false;
+    if (this.manualDisconnect || !this.token) return false;
+    this.cancelReconnectTimer();
+    this.backoffAttempt = 0;
+    this.openSocket();
+    return true;
+  }
+
   dispose(): void {
     this.disconnect();
     this.messageListeners.clear();
@@ -495,6 +515,26 @@ export class ConnClient {
     }
 
     this.ws = socket;
+    this.cancelWelcomeTimer();
+    this.welcomeTimer = this.scheduler.setTimeout(() => {
+      this.welcomeTimer = null;
+      if (gen !== this.socketGen || this.ws !== socket) return;
+      // 期限までに conn.welcome が来なかった。ソケットを捨てて、切断として次の試行を待つ
+      const stale = this.ws;
+      this.ws = null;
+      if (stale) {
+        stale.onopen = null;
+        stale.onmessage = null;
+        stale.onerror = null;
+        stale.onclose = null;
+        try {
+          stale.close();
+        } catch {
+          // 既に閉じている場合は無視
+        }
+      }
+      this.handleUnexpectedClose(gen);
+    }, this.welcomeTimeoutMs);
 
     socket.onopen = () => {
       if (gen !== this.socketGen || !this.token) return;
@@ -528,6 +568,7 @@ export class ConnClient {
     socket.onclose = () => {
       if (gen !== this.socketGen) return;
       this.ws = null;
+      this.cancelWelcomeTimer();
       this.handleUnexpectedClose(gen);
     };
   }
@@ -584,6 +625,7 @@ export class ConnClient {
     const isReconnect = prev.hasConnectedOnce;
 
     this.cancelReconnectTimer();
+    this.cancelWelcomeTimer();
     this.backoffAttempt = 0;
 
     if (!isReconnect) {
@@ -662,6 +704,7 @@ export class ConnClient {
   }
 
   private handleDeny(code: ErrorCode): void {
+    this.cancelWelcomeTimer();
     if (code === "SUPERSEDED") {
       this.deniedOnSocket = true;
       this.cancelReconnectTimer();
@@ -719,6 +762,7 @@ export class ConnClient {
   }
 
   private detachAndCloseSocket(): void {
+    this.cancelWelcomeTimer();
     this.socketGen += 1;
     const current = this.ws;
     this.ws = null;
@@ -732,6 +776,13 @@ export class ConnClient {
       } catch {
         // 既に閉じている場合は無視
       }
+    }
+  }
+
+  private cancelWelcomeTimer(): void {
+    if (this.welcomeTimer !== null) {
+      this.scheduler.clearTimeout(this.welcomeTimer);
+      this.welcomeTimer = null;
     }
   }
 
