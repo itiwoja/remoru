@@ -251,4 +251,10 @@ store.subscribe((state) => {
   aiSignin?.setPlainHttp(state.isPlainHttp);
 });
 
+// 通信が戻った・タブが見えたら、再接続の待ちを打ち切ってすぐつなぎ直す（docs/design/03_architecture.md「Web」）
+window.addEventListener("online", () => client.retryNow());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") client.retryNow();
+});
+
 client.start();

@@ -30,7 +30,7 @@ pub struct ConnOptions {
     pub idle_timeout: Duration,
     /// 再接続の最初の待ち時間（既定 1 秒。倍にしていく）
     pub backoff_initial: Duration,
-    /// 再接続の待ち時間の上限（既定 30 秒）
+    /// 再接続の待ち時間の上限（既定 10 秒）
     pub backoff_max: Duration,
     /// `conn.welcome` を待つ上限（既定 10 秒）
     pub welcome_timeout: Duration,
@@ -51,7 +51,7 @@ impl Default for ConnOptions {
             client_version: env!("CARGO_PKG_VERSION").to_string(),
             idle_timeout: Duration::from_secs(70),
             backoff_initial: Duration::from_secs(1),
-            backoff_max: Duration::from_secs(30),
+            backoff_max: Duration::from_secs(10),
             welcome_timeout: Duration::from_secs(10),
             resync_timeout: Duration::from_secs(30),
             write_timeout: Duration::from_secs(10),
@@ -894,9 +894,9 @@ mod tests {
     use super::{ConnOptions, Target, WriteStage, backoff_delay, write_deadline};
 
     #[test]
-    fn backoff_delay_doubles_and_caps_at_30s() {
+    fn backoff_delay_doubles_and_caps_at_10s() {
         let options = ConnOptions::default();
-        let expected_secs = [1, 2, 4, 8, 16, 30, 30];
+        let expected_secs = [1, 2, 4, 8, 10, 10, 10];
         for (attempt, secs) in expected_secs.into_iter().enumerate() {
             assert_eq!(
                 backoff_delay(&options, attempt as u32),
@@ -905,8 +905,8 @@ mod tests {
             );
         }
         // 極端に大きい attempt でもオーバーフローせず上限で止まる
-        assert_eq!(backoff_delay(&options, 100), Duration::from_secs(30));
-        assert_eq!(backoff_delay(&options, u32::MAX), Duration::from_secs(30));
+        assert_eq!(backoff_delay(&options, 100), Duration::from_secs(10));
+        assert_eq!(backoff_delay(&options, u32::MAX), Duration::from_secs(10));
     }
 
     #[test]

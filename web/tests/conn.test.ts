@@ -67,6 +67,9 @@ class FakeWebSocket implements WebSocketLike {
   }
 }
 
+/** 待ち時間（最大 10 秒）と見分けられるよう、テストでは welcome の期限をずらす */
+const TEST_WELCOME_TIMEOUT_MS = 9_000;
+
 class FakeScheduler implements Scheduler {
   private nextId = 1;
   private tasks = new Map<number, { fn: () => void; ms: number }>();
@@ -87,6 +90,11 @@ class FakeScheduler implements Scheduler {
 
   pendingCount(): number {
     return this.tasks.size;
+  }
+
+  /** 再接続の待ち時間だけ（conn.welcome の期限を除く） */
+  reconnectDelays(): number[] {
+    return this.scheduledDelays.filter((ms) => ms !== TEST_WELCOME_TIMEOUT_MS);
   }
 
   runNext(): boolean {
@@ -208,6 +216,7 @@ function setupClient(options: {
       return ws;
     },
     scheduler,
+    welcomeTimeoutMs: TEST_WELCOME_TIMEOUT_MS,
     localStorage,
     sessionStorage,
     location,
@@ -324,9 +333,9 @@ describe("conn: WebSocket URL・conn.hello", () => {
 });
 
 describe("conn: 指数バックオフと切断状態", () => {
-  it("指数バックオフが 1 → 2 → 4 → 8 → 16 → 30 → 30 秒になる", () => {
+  it("指数バックオフが 1 → 2 → 4 → 8 → 10 → 10 → 10 秒になる", () => {
     expect([0, 1, 2, 3, 4, 5, 6].map((n) => nextBackoffMs(n))).toEqual([
-      1000, 2000, 4000, 8000, 16000, 30000, 30000,
+      1000, 2000, 4000, 8000, 10000, 10000, 10000,
     ]);
 
     const { client, store, sockets, scheduler } = setupClient();
@@ -351,8 +360,8 @@ describe("conn: 指数バックオフと切断状態", () => {
       expect(store.getState().phase).toBe("disconnected");
     }
 
-    expect(scheduler.scheduledDelays).toEqual([
-      1000, 2000, 4000, 8000, 16000, 30000, 30000,
+    expect(scheduler.reconnectDelays()).toEqual([
+      1000, 2000, 4000, 8000, 10000, 10000, 10000,
     ]);
 
     // 復帰したらバックオフが 1 秒へ戻る
@@ -363,7 +372,94 @@ describe("conn: 指数バックオフと切断状態", () => {
     expect(store.getState().phase).toBe("connected");
 
     recovered.emitClose();
-    expect(scheduler.scheduledDelays[scheduler.scheduledDelays.length - 1]).toBe(1000);
+    expect(scheduler.reconnectDelays().at(-1)).toBe(1000);
+  });
+
+  it("conn.welcome が期限までに来なければソケットを閉じて切断として次の試行を待つ", () => {
+    const { client, store, sockets, scheduler } = setupClient();
+    client.connect("tok_welcome_timeout");
+    sockets[0].emitOpen();
+    expect(scheduler.scheduledDelays).toEqual([TEST_WELCOME_TIMEOUT_MS]);
+
+    // 期限が来る（welcome は来ないまま）
+    expect(scheduler.runNext()).toBe(true);
+    expect(sockets[0].closed).toBe(true);
+    expect(store.getState().phase).toBe("disconnected");
+    expect(store.getState().reconnecting).toBe(true);
+    expect(scheduler.reconnectDelays()).toEqual([1000]);
+
+    // 次の試行で新しいソケットを開き、welcome が来ればつながる
+    expect(scheduler.runNext()).toBe(true);
+    expect(sockets).toHaveLength(2);
+    sockets[1].emitOpen();
+    sockets[1].emitEnvelope(welcomeEnvelope(3, "c-000002"));
+    expect(store.getState().phase).toBe("connected");
+    expect(scheduler.pendingCount()).toBe(0);
+  });
+
+  it("welcome を受けたら期限は消え、つながったまま期限で切られない", () => {
+    const { client, store, sockets, scheduler } = setupClient();
+    client.connect("tok_welcome_ok");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(1));
+    expect(store.getState().phase).toBe("connected");
+    expect(scheduler.pendingCount()).toBe(0);
+    expect(sockets[0].closed).toBe(false);
+  });
+
+  it("retryNow() は再接続の待ち中だけ、すぐつなぎ直して待ち時間を 1 秒に戻す", () => {
+    const { client, store, sockets, scheduler } = setupClient();
+    client.connect("tok_retry_now");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(1));
+
+    // つながっている間は何もしない
+    expect(client.retryNow()).toBe(false);
+    expect(sockets).toHaveLength(1);
+
+    // 何度か失敗させて待ち時間を伸ばす
+    sockets[0].emitClose();
+    for (let i = 1; i <= 4; i++) {
+      expect(scheduler.runNext()).toBe(true);
+      sockets[i].emitClose();
+    }
+    expect(scheduler.reconnectDelays().at(-1)).toBe(10000);
+    expect(scheduler.pendingCount()).toBe(1);
+
+    // 通信が戻った：待ちを打ち切ってすぐ開く
+    expect(client.retryNow()).toBe(true);
+    expect(sockets).toHaveLength(6);
+    expect(store.getState().phase).toBe("disconnected");
+    // 待ちのタイマーは消え、残るのは welcome の期限だけ
+    expect(scheduler.pendingCount()).toBe(1);
+
+    // この試行も失敗したら、待ち時間は 1 秒からやり直す
+    sockets[5].emitClose();
+    expect(scheduler.reconnectDelays().at(-1)).toBe(1000);
+
+    // 試行中（待ちではない）に呼んでも二重に開かない
+    expect(scheduler.runNext()).toBe(true);
+    expect(sockets).toHaveLength(7);
+    expect(client.retryNow()).toBe(false);
+    expect(sockets).toHaveLength(7);
+  });
+
+  it("手動で切断したあとや置き換え済みでは retryNow() でつなぎ直さない", () => {
+    const { client, sockets } = setupClient();
+    client.connect("tok_retry_manual");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(1));
+    client.disconnect();
+    expect(client.retryNow()).toBe(false);
+    expect(sockets).toHaveLength(1);
+
+    client.reconnectHere();
+    sockets[1].emitOpen();
+    sockets[1].emitEnvelope(welcomeEnvelope(2, "c-000002"));
+    sockets[1].emitEnvelope(denyEnvelope("SUPERSEDED"));
+    sockets[1].emitClose();
+    expect(client.retryNow()).toBe(false);
+    expect(sockets).toHaveLength(2);
   });
 });
 
@@ -380,7 +476,7 @@ describe("conn: SUPERSEDED と AUTH_FAILED", () => {
 
     expect(store.getState().phase).toBe("superseded");
     expect(scheduler.pendingCount()).toBe(0);
-    expect(scheduler.scheduledDelays).toEqual([]);
+    expect(scheduler.reconnectDelays()).toEqual([]);
     expect(sockets).toHaveLength(1);
 
     // reconnectHere() を呼ぶと「接続試行中」へ戻り、新しい WebSocket を開く
