@@ -119,7 +119,10 @@ jobs:
       - name: 下書きのリリース
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh release create "$GITHUB_REF_NAME" dist/*
-          --repo "$GITHUB_REPOSITORY" --draft --generate-notes
-          --title "$GITHUB_REF_NAME"
+        # v0.1.0-rc.1 のように版に - が入るタグはプレリリースにする
+        run: |
+          pre=()
+          [[ "$GITHUB_REF_NAME" == *-* ]] && pre=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --draft --generate-notes \
+            --title "$GITHUB_REF_NAME" "${pre[@]}"

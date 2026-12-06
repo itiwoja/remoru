@@ -210,7 +210,7 @@ effort = "medium"    # 無ければ省く
 
 ### 配布
 
-- `v*` のタグを push すると、GitHub Actions が下の 3 つを作り、GitHub Releases の下書きに置く。公開は手で行う
+- `v*` のタグを push すると、GitHub Actions が下の 3 つを作り、GitHub Releases の下書きに置く。版に `-` が入るタグ（`v0.1.0-rc.1` など）はプレリリースにする。公開は手で行う
 - ホストと Linux の exe は Ubuntu 22.04 でビルドする（glibc 2.35 以降で動く。WSL2 の Ubuntu 22.04 を含む）
 
 | ファイル | 中身 |
