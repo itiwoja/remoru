@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | Web の配信サイズ | gzip 後 500KB 以下 | 56.9KB（`web/dist` の全ファイルを `gzip -9` した合計。JS 45.4KB・CSS 7.3KB・HTML 4.2KB） | 2026-12-05 | 満たす |
 | ホストの idle 時のメモリ | 実メモリ 50MB 以下 | 9.6MB（release ビルド、空の DB、起動して 35 秒後の VmRSS） | 2026-12-05 | 満たす（履歴のある DB でも測る） |
-| exe のメモリ | チャットとファイル編集を開いて 80MB 以下 | 参考：33.0MB（Linux の exe を WSLg で起動し、ホストに自動接続して 40 秒後の VmRSS。リポジトリ・スレッドなし） | 2026-12-05 | 目標の条件（チャットとファイル編集を開く）では未測定 |
+| exe のメモリ | チャットとファイル編集を開いて 80MB 以下 | 参考：Windows 32.0MB（ワーキング セット。プライベート ワーキング セットは 9.5MB。Windows 11 で `2d18049` の exe を起動し、WSL2 のホストに自動接続して 40 秒後。リポジトリ・スレッドなし）。Linux 33.0MB（WSLg で同じ条件の VmRSS、2026-12-05） | 2026-12-06 | 目標の条件（チャットとファイル編集を開く）では未測定 |
 | 再接続 | 通信が戻ってから 30 秒以内 | 参考：exe 9.9 秒・5.0 秒、Web 10.0 秒・5.0 秒（同じ機械でホストを 45 秒・70 秒止めて起動し直し、待ち受けが戻ってから認証までの時間） | 2026-12-06 | 参考値は満たす。Tailscale を切る条件（`docs/measuring.md` の C）では未測定 |
 | 導入から初回接続 | 10 分以内・手順書 1 ページ | 未測定（手順書は `docs/setup.md` の 1 ページ） | | |
 
@@ -43,6 +43,10 @@ printf '[[hosts]]\nname = "local"\naddress = "127.0.0.1:4794"\ntoken = "%s"\n\n[
 XDG_CONFIG_HOME=$T/cfg timeout 60 target/release/remoru-client &
 sleep 40; grep VmRSS /proc/$(pgrep -x remoru-client)/status
 ```
+
+### exe のメモリ（Windows の参考値の測り方）
+
+WSL2 で release ビルドのホストを `127.0.0.1` で起動し（Windows から WSL2 の localhost に届く）、Windows の `%APPDATA%\remoru\config.toml` を一時的にそのホストへの接続先に差し替えて exe を起動した。40 秒後に PowerShell で `WorkingSet64`・`PrivateMemorySize64` と、性能カウンタ `Process\Working Set - Private`（タスクマネージャーの「メモリ（アクティブなプライベート ワーキング セット）」）を読んだ。設定ファイルは測った後に元へ戻し、ハッシュが同じことを確かめた。
 
 ### 配布のワークフロー
 
