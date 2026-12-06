@@ -31,8 +31,9 @@ pub const DEFAULT_PING_INTERVAL: Duration = Duration::from_secs(30);
 /// keepalive で連続して pong が返らない許容回数（既定 2 回）。
 pub const DEFAULT_MAX_MISSED_PONGS: u32 = 2;
 
-/// `host.status` の定期送信間隔（既定 60 秒）。
-pub const DEFAULT_STATUS_INTERVAL: Duration = Duration::from_secs(60);
+/// `host.status` の定期送信間隔（既定 25 秒）。
+/// Web は WebSocket の ping を見られないので、これを生存の目印にする（docs/design/05_api.md「共通」）。
+pub const DEFAULT_STATUS_INTERVAL: Duration = Duration::from_secs(25);
 
 /// WebSocket への 1 回の送信待ち上限（既定 10 秒）。
 pub const DEFAULT_SEND_TIMEOUT: Duration = Duration::from_secs(10);

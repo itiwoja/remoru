@@ -18,6 +18,11 @@ export const BACKOFF_INITIAL_MS = 1000;
 export const BACKOFF_MAX_MS = 10_000;
 /** ソケットを作ってから `conn.welcome` までの期限（docs/design/03_architecture.md「Web」） */
 export const WELCOME_TIMEOUT_MS = 10_000;
+/**
+ * つながった後、この時間何も届かなければ切断とみなす（docs/design/03_architecture.md「Web」）。
+ * ブラウザは WebSocket の ping を JavaScript に見せないので、25 秒ごとの host.status を生存の目印にする。
+ */
+export const IDLE_TIMEOUT_MS = 60_000;
 
 const WS_OPEN = 1;
 
@@ -65,6 +70,8 @@ export interface ConnClientOptions {
   scheduler?: Scheduler;
   /** `conn.welcome` までの期限（ミリ秒）。既定は WELCOME_TIMEOUT_MS */
   welcomeTimeoutMs?: number;
+  /** つながった後に何も届かないとき切断とみなすまで（ミリ秒）。既定は IDLE_TIMEOUT_MS */
+  idleTimeoutMs?: number;
   localStorage?: StorageLike;
   sessionStorage?: StorageLike;
   location?: LocationLike;
@@ -237,6 +244,7 @@ export class ConnClient {
   private readonly createWebSocket: WebSocketFactory;
   private readonly scheduler: Scheduler;
   private readonly welcomeTimeoutMs: number;
+  private readonly idleTimeoutMs: number;
   private readonly localStorage: StorageLike;
   private readonly sessionStorage: StorageLike;
   private readonly location: LocationLike;
@@ -259,6 +267,7 @@ export class ConnClient {
   private backoffAttempt = 0;
   private reconnectTimer: unknown = null;
   private welcomeTimer: unknown = null;
+  private idleTimer: unknown = null;
   private pendingResyncId: string | null = null;
   private pendingHistLoadId: string | null = null;
   private deniedOnSocket = false;
@@ -271,6 +280,7 @@ export class ConnClient {
     this.createWebSocket = options.createWebSocket ?? defaultWebSocketFactory();
     this.scheduler = options.scheduler ?? defaultScheduler();
     this.welcomeTimeoutMs = options.welcomeTimeoutMs ?? WELCOME_TIMEOUT_MS;
+    this.idleTimeoutMs = options.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
     this.localStorage = options.localStorage ?? globalThis.localStorage;
     this.sessionStorage = options.sessionStorage ?? globalThis.sessionStorage;
     this.location = options.location ?? globalThis.location;
@@ -520,20 +530,7 @@ export class ConnClient {
       this.welcomeTimer = null;
       if (gen !== this.socketGen || this.ws !== socket) return;
       // 期限までに conn.welcome が来なかった。ソケットを捨てて、切断として次の試行を待つ
-      const stale = this.ws;
-      this.ws = null;
-      if (stale) {
-        stale.onopen = null;
-        stale.onmessage = null;
-        stale.onerror = null;
-        stale.onclose = null;
-        try {
-          stale.close();
-        } catch {
-          // 既に閉じている場合は無視
-        }
-      }
-      this.handleUnexpectedClose(gen);
+      this.abandonSocket(gen, socket);
     }, this.welcomeTimeoutMs);
 
     socket.onopen = () => {
@@ -557,6 +554,8 @@ export class ConnClient {
       } catch {
         return;
       }
+      // つながった後は、何か届くたびに生存の期限を延ばす
+      if (this.idleTimer !== null) this.armIdleTimer();
       this.handleEnvelope(env);
     };
 
@@ -569,6 +568,7 @@ export class ConnClient {
       if (gen !== this.socketGen) return;
       this.ws = null;
       this.cancelWelcomeTimer();
+      this.cancelIdleTimer();
       this.handleUnexpectedClose(gen);
     };
   }
@@ -626,6 +626,7 @@ export class ConnClient {
 
     this.cancelReconnectTimer();
     this.cancelWelcomeTimer();
+    this.armIdleTimer();
     this.backoffAttempt = 0;
 
     if (!isReconnect) {
@@ -705,6 +706,7 @@ export class ConnClient {
 
   private handleDeny(code: ErrorCode): void {
     this.cancelWelcomeTimer();
+    this.cancelIdleTimer();
     if (code === "SUPERSEDED") {
       this.deniedOnSocket = true;
       this.cancelReconnectTimer();
@@ -763,6 +765,7 @@ export class ConnClient {
 
   private detachAndCloseSocket(): void {
     this.cancelWelcomeTimer();
+    this.cancelIdleTimer();
     this.socketGen += 1;
     const current = this.ws;
     this.ws = null;
@@ -776,6 +779,44 @@ export class ConnClient {
       } catch {
         // 既に閉じている場合は無視
       }
+    }
+  }
+
+  /** 応答の無いソケットを捨て、切断として次の試行を待つ（onclose は呼ばせない） */
+  private abandonSocket(gen: number, socket: WebSocketLike): void {
+    this.cancelWelcomeTimer();
+    this.cancelIdleTimer();
+    this.ws = null;
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onerror = null;
+    socket.onclose = null;
+    try {
+      socket.close();
+    } catch {
+      // 既に閉じている場合は無視
+    }
+    this.handleUnexpectedClose(gen);
+  }
+
+  /** つながっている今のソケットに、生存の期限を（張り直して）付ける */
+  private armIdleTimer(): void {
+    const gen = this.socketGen;
+    const socket = this.ws;
+    this.cancelIdleTimer();
+    if (!socket) return;
+    this.idleTimer = this.scheduler.setTimeout(() => {
+      this.idleTimer = null;
+      if (gen !== this.socketGen || this.ws !== socket) return;
+      // 期限まで何も届かなかった（通信が切れている）
+      this.abandonSocket(gen, socket);
+    }, this.idleTimeoutMs);
+  }
+
+  private cancelIdleTimer(): void {
+    if (this.idleTimer !== null) {
+      this.scheduler.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
     }
   }
 

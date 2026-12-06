@@ -6,6 +6,7 @@
 - Origin 検査：`Origin` ヘッダがあれば、Origin のホスト名とポートが `Host` ヘッダと一致するときだけ受け付ける。スキームは比べない（`tailscale serve` 経由だと Origin は `https://`、ホストへは http で届くため。`Host` は ts.net の名前のまま届くことを確認済み）。ないとき（exe）は受け付ける。拒否は HTTP 403
 - JSON（UTF-8）。1メッセージを1テキストフレームで送る。フィールド名は camelCase、`type` は `ドメイン.動詞`、日時は ISO 8601（UTC）
 - keepalive：ホストが 30 秒ごとに ping を送る。2回続けて pong がなければ切断とみなす
+- 生存の目印：ブラウザは WebSocket の ping を JavaScript に見せないので、ホストは `host.status` を 25 秒ごとに送る。Web はつながった後 60 秒（25 秒×2＋余裕）何も届かなければ切断とみなす
 - 上限：ホストの受信は1メッセージ・1フレームとも 13 MiB。`file.save` は最大 2 MiB の本文を 1 フレームで送る。本文が JSON のエスケープで最大6倍になっても、付帯情報ごと収まる大きさにする。`conn.hello` を処理し終えていない接続は 16 本までで、超えたら HTTP 503。送信キューに 5 秒入らないとき、または `*.chunk` でキューが満杯のときはその接続を切る（続きは再同期で送る）
 - 同時接続は1台（exe と Web を合わせて数える）。正しいトークンで新しい `conn.hello` が来たら、古い接続に `conn.deny`（`SUPERSEDED`）を送って切る
 
@@ -51,7 +52,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `conn.hello` | C→H | `token`、`clientVersion`、`clientOs`（`windows` / `linux` / `web`）、`userAgent`（Web・任意）。接続して 10 秒以内に最初に送る。それより前のメッセージは捨てる |
 | `conn.welcome` | H→C | `hostVersion`、`currentSeq`、`capabilities`（使えるハーネス。`harness` と同じ値の配列）、`activeRuns`（切断中も動いている実行。`runId`・`sessionId`・`kind`（`chat` / `shell`）の配列） |
 | `conn.deny` | H→C | エラーだけ。送ったあと切る |
-| `host.status` | H→C | `uptimeSec`（稼働時間・秒）、`activeRuns`（実行中の数）、`clients`（接続中のクライアントの台数）。接続直後・変化時・60 秒ごと |
+| `host.status` | H→C | `uptimeSec`（稼働時間・秒）、`activeRuns`（実行中の数）、`clients`（接続中のクライアントの台数）。接続直後・変化時・25 秒ごと |
 | `conn.resync` | C→H | `lastSeq` |
 | `conn.resync.event` | H→C | 抜けていたイベントを元の `seq` のまま送る |
 

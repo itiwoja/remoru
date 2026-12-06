@@ -69,6 +69,8 @@ class FakeWebSocket implements WebSocketLike {
 
 /** 待ち時間（最大 10 秒）と見分けられるよう、テストでは welcome の期限をずらす */
 const TEST_WELCOME_TIMEOUT_MS = 9_000;
+/** 同じく、生存の期限も他と見分けられる値にする */
+const TEST_IDLE_TIMEOUT_MS = 59_000;
 
 class FakeScheduler implements Scheduler {
   private nextId = 1;
@@ -92,9 +94,11 @@ class FakeScheduler implements Scheduler {
     return this.tasks.size;
   }
 
-  /** 再接続の待ち時間だけ（conn.welcome の期限を除く） */
+  /** 再接続の待ち時間だけ（conn.welcome の期限と生存の期限を除く） */
   reconnectDelays(): number[] {
-    return this.scheduledDelays.filter((ms) => ms !== TEST_WELCOME_TIMEOUT_MS);
+    return this.scheduledDelays.filter(
+      (ms) => ms !== TEST_WELCOME_TIMEOUT_MS && ms !== TEST_IDLE_TIMEOUT_MS,
+    );
   }
 
   runNext(): boolean {
@@ -217,6 +221,7 @@ function setupClient(options: {
     },
     scheduler,
     welcomeTimeoutMs: TEST_WELCOME_TIMEOUT_MS,
+    idleTimeoutMs: TEST_IDLE_TIMEOUT_MS,
     localStorage,
     sessionStorage,
     location,
@@ -394,17 +399,77 @@ describe("conn: 指数バックオフと切断状態", () => {
     sockets[1].emitOpen();
     sockets[1].emitEnvelope(welcomeEnvelope(3, "c-000002"));
     expect(store.getState().phase).toBe("connected");
-    expect(scheduler.pendingCount()).toBe(0);
+    // 残るのは生存の期限だけ
+    expect(scheduler.pendingCount()).toBe(1);
   });
 
-  it("welcome を受けたら期限は消え、つながったまま期限で切られない", () => {
+  it("welcome を受けたら welcome の期限は消え、生存の期限に置き換わる", () => {
     const { client, store, sockets, scheduler } = setupClient();
     client.connect("tok_welcome_ok");
     sockets[0].emitOpen();
     sockets[0].emitEnvelope(welcomeEnvelope(1));
     expect(store.getState().phase).toBe("connected");
-    expect(scheduler.pendingCount()).toBe(0);
+    expect(scheduler.pendingCount()).toBe(1);
+    expect(scheduler.scheduledDelays).toEqual([TEST_WELCOME_TIMEOUT_MS, TEST_IDLE_TIMEOUT_MS]);
     expect(sockets[0].closed).toBe(false);
+  });
+
+  it("つながった後、生存の期限まで何も届かなければ切断とみなしてつなぎ直す", () => {
+    const { client, store, sockets, scheduler } = setupClient();
+    client.connect("tok_idle");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(1));
+    expect(store.getState().phase).toBe("connected");
+
+    // 何も届かないまま生存の期限が来る
+    expect(scheduler.runNext()).toBe(true);
+    expect(sockets[0].closed).toBe(true);
+    expect(store.getState().phase).toBe("disconnected");
+    expect(store.getState().reconnecting).toBe(true);
+    expect(scheduler.reconnectDelays()).toEqual([1000]);
+
+    // つなぎ直して welcome が来れば戻る
+    expect(scheduler.runNext()).toBe(true);
+    expect(sockets).toHaveLength(2);
+    sockets[1].emitOpen();
+    sockets[1].emitEnvelope(welcomeEnvelope(2, "c-000002"));
+    expect(store.getState().phase).toBe("connected");
+  });
+
+  it("何か届くたびに生存の期限を張り直し、届いている間は切らない", () => {
+    const { client, store, sockets, scheduler } = setupClient();
+    client.connect("tok_idle_extend");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(1));
+    const idleArmed = () => scheduler.scheduledDelays.filter((ms) => ms === TEST_IDLE_TIMEOUT_MS).length;
+    expect(idleArmed()).toBe(1);
+
+    const status: Envelope = {
+      v: 1,
+      id: "h-000010",
+      type: "host.status",
+      ref: null,
+      seq: null,
+      data: { uptimeSec: 30, activeRuns: 0, clients: 1 },
+      error: null,
+    };
+    sockets[0].emitEnvelope(status);
+    sockets[0].emitEnvelope(status);
+    // 張り直すたびに前の期限は消え、残るのは 1 つだけ
+    expect(idleArmed()).toBe(3);
+    expect(scheduler.pendingCount()).toBe(1);
+    expect(store.getState().phase).toBe("connected");
+    expect(sockets[0].closed).toBe(false);
+  });
+
+  it("手動で切断したら生存の期限も消える", () => {
+    const { client, sockets, scheduler } = setupClient();
+    client.connect("tok_idle_manual");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(1));
+    expect(scheduler.pendingCount()).toBe(1);
+    client.disconnect();
+    expect(scheduler.pendingCount()).toBe(0);
   });
 
   it("retryNow() は再接続の待ち中だけ、すぐつなぎ直して待ち時間を 1 秒に戻す", () => {
