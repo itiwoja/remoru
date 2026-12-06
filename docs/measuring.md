@@ -22,27 +22,43 @@ A で作ったホストを B・C でもそのまま使うので、この順に�
    - `client-windows` の中：`remoru-client-<短いSHA>-x86_64-windows.zip`
 3. 2 つとも `C:\remoru-test\` に置く（A の WSL2 から `/mnt/c/remoru-test/` で見える）
 
+2・3 は、いまの WSL2 から `gh` でもできます（`<実行の番号>` は Actions の実行の URL の末尾の数字）。
+
+```sh
+gh run download <実行の番号> -n host-linux -n client-windows -D /tmp/remoru-art
+mkdir -p /mnt/c/remoru-test && cp /tmp/remoru-art/*/* /mnt/c/remoru-test/
+```
+
 `v0.1.0-rc.1` のようなタグを打つと、下書きのリリースにも同じファイルが載ります。手順書どおり「Releases から取る」ところまで試したいときはそちらでも構いません。
 
 ### 0-2. いまの WSL2 のホストを止める（WSL2 で測るとき）
 
-WSL2 のディストリは、どれも同じネットワークを共有します。いまのディストリで `tailscaled` や `remoru` が動いていると、新しいディストリの Tailscale とポート 4649 がぶつかります。いまのディストリで次を実行して止めておきます（終わったら 4 で戻します）。
+WSL2 のディストリは、どれも同じネットワークを共有します。いまのディストリで `tailscaled` や `remoru` が動いていると、新しいディストリの Tailscale とポート 4649 がぶつかります。いまのディストリで、動いているかを見てから止めます（終わったら 4 で戻します）。
 
 ```sh
-sudo systemctl stop remoru tailscaled 2>/dev/null; systemctl is-active remoru tailscaled
+systemctl is-active tailscaled remoru
 ```
 
-`inactive` が 2 行出れば止まっています。
+`active` と出たものだけを止めます。`stop` ではなく `disable --now` にして、テストの途中で WSL2 が起動し直しても勝手に動き出さないようにします。
+
+```sh
+sudo systemctl disable --now tailscaled          # tailscaled が active のとき
+sudo systemctl disable --now remoru              # remoru が active のとき
+systemctl is-active tailscaled remoru            # どちらも active でなければよい
+```
+
+止めている間は、いまのディストリに Tailscale 経由で入れません。
 
 ### 0-3. まっさらな WSL2 のディストリを作る
 
 Windows の PowerShell で実行します。
 
 ```powershell
+wsl --update
 wsl --install -d Ubuntu-24.04 --name remoru-test
 ```
 
-ユーザー名とパスワードを決めたら、そのディストリのシェルに入った状態で A を始めます。`--name` が使えないと言われたら、先に `wsl --update` を実行します。
+ユーザー名とパスワードを決めたら、そのディストリのシェルに入った状態で A を始めます。あとで入り直すときは `wsl -d remoru-test` です。
 
 素の Linux で測るときは、OS を入れ直した直後の機械（または新しい VM）を使い、0-2・0-3 は飛ばします。
 
@@ -58,12 +74,18 @@ wsl --install -d Ubuntu-24.04 --name remoru-test
    ```
 
    2 の MagicDNS・HTTPS は、すでに有効なら確かめるだけでよい
+
+   WSL2 では、`docs/setup.md` から次の 3 か所だけ外れます。外れたこととして書き留めます。
+
+   - **1 の `wsl --shutdown` は打たない**。いまのディストリ（ほかの作業や Claude Code のセッション）まで止まる。代わりに PowerShell で `wsl --terminate remoru-test` を実行し、`wsl -d remoru-test` で開き直す。これで `/etc/wsl.conf` が効く
+   - **1 の systemd が最初から有効なら、`/etc/wsl.conf` の書き換えと開き直しは飛ばす**。`cat /etc/wsl.conf` に `systemd=true` があれば有効（いまの Ubuntu-24.04 は多くがそう）
+   - **Tailscale の端末名を確かめる**。WSL2 のディストリは Windows のコンピューター名を使うので、前のディストリと同じ名前で登録され、後ろに `-1` などが付くことがある。`sudo tailscale up` のあと `tailscale status` で自分の名前を見る。`install` が表示するアドレスもその名前になる
 3. Windows で `C:\remoru-test\` の zip を展開して `remoru-client.exe` を起動し、`install` が表示したアドレスとトークンでつなぐ
 4. exe の画面がホストにつながった（接続先の画面が開いた）ところでストップウォッチを止める
 
 次も記録します。
 
-- 合計の時間と、そのうち待っていた時間（`wsl --shutdown` の後、`apt`、Tailscale のログインなど）
+- 合計の時間と、そのうち待っていた時間（WSL2 の開き直し、`apt`、Tailscale のログインなど）
 - `install` が出した「足りないもの」と、その直し方で直ったか
 - Web のリンク（`install` が表示したもの）を開いて、そのままつながったか
 
@@ -123,11 +145,13 @@ exe と Web の両方で測ります。同時につなげるのは 1 台だけ�
    wsl --unregister remoru-test
    ```
 
-2. Tailscale の管理画面の `Machines` から、テスト用のディストリの端末（`remoru-test` の名前のもの）を消す
-3. 0-2 で止めたものを、いまのディストリで戻す
+2. Tailscale の管理画面の `Machines` から、テスト用のディストリの端末を消す（A の `tailscale status` で見た名前のもの。いまのディストリと取り違えない）
+3. 0-2 で止めたものを、いまのディストリで戻す（止めたものだけ）
 
    ```sh
-   sudo systemctl start tailscaled remoru 2>/dev/null; systemctl is-active tailscaled remoru
+   sudo systemctl enable --now tailscaled           # 0-2 で止めたとき
+   sudo systemctl enable --now remoru               # 0-2 で止めたとき
+   systemctl is-active tailscaled remoru
    ```
 
 4. Windows のタスク スケジューラに `Remoru Host (WSL)` が残っていて、テスト用のディストリを指していたら消す（`install` が WSL2 で登録するタスク）
