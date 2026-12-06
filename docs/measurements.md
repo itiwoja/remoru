@@ -50,6 +50,8 @@ sleep 40; grep VmRSS /proc/$(pgrep -x remoru-client)/status
 
 ### まだ測っていないもの
 
+手順の詳細は `docs/measuring.md`。
+
 - **exe のメモリ**：Windows でホストにつなぎ、チャットとファイル編集を開いた状態で、タスクマネージャーの「メモリ（アクティブなプライベート ワーキング セット）」を見る
 - **再接続**：つないだ状態でホストの Tailscale を `sudo tailscale down` → `up` し、戻してから exe と Web の切断バナーが消えるまでの時間を測る
 - **導入から初回接続**：まっさらな WSL2（または Linux）で `docs/setup.md` の 1〜5 を通し、Releases のファイルを取ってきてから exe で初めてつながるまでの時間を測る
