@@ -17,12 +17,12 @@ jobs:
     # glibc 2.35 以降で動かすため 22.04 でビルドする
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-host
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -39,7 +39,7 @@ jobs:
           cp target/release/remoru-host dist/pkg/remoru
           cp docs/setup.md dist/pkg/
           tar -C dist/pkg -czf "dist/remoru-${ver}-x86_64-linux.tar.gz" remoru setup.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: host-linux
           path: dist/*.tar.gz
@@ -48,7 +48,7 @@ jobs:
   client-linux:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: システムライブラリ
         run: |
           sudo apt-get update
@@ -64,7 +64,7 @@ jobs:
           ver="${VERSION#v}"; [[ "$GITHUB_REF" == refs/tags/v* ]] || ver="${ver:0:7}"
           mkdir -p dist
           tar -C target/release -czf "dist/remoru-client-${ver}-x86_64-linux.tar.gz" remoru-client
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: client-linux
           path: dist/*.tar.gz
@@ -73,7 +73,7 @@ jobs:
   client-windows:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
@@ -84,7 +84,7 @@ jobs:
         with:
           tool: cargo-xwin
       - name: xwin の SDK キャッシュ
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/cargo-xwin
           key: cargo-xwin-sdk-v1
@@ -95,7 +95,7 @@ jobs:
           ver="${VERSION#v}"; [[ "$GITHUB_REF" == refs/tags/v* ]] || ver="${ver:0:7}"
           mkdir -p dist
           (cd target/x86_64-pc-windows-msvc/release && zip -q "$GITHUB_WORKSPACE/dist/remoru-client-${ver}-x86_64-windows.zip" remoru-client.exe)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: client-windows
           path: dist/*.zip
@@ -109,7 +109,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

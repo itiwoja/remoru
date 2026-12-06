@@ -13,7 +13,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: remoru-client 用のシステムライブラリ
         run: |
           sudo apt-get update
@@ -22,7 +22,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -47,7 +47,7 @@ jobs:
   windows-exe:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
@@ -58,7 +58,7 @@ jobs:
         with:
           tool: cargo-xwin
       - name: xwin の SDK キャッシュ
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/cargo-xwin
           key: cargo-xwin-sdk-v1
@@ -67,7 +67,7 @@ jobs:
           cargo xwin build -p remoru-client --release
           --target x86_64-pc-windows-msvc
       - name: remoru-client.exe の保存
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: remoru-client-windows-x86_64
           path: target/x86_64-pc-windows-msvc/release/remoru-client.exe
