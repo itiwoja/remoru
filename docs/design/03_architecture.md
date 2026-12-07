@@ -32,6 +32,7 @@ flowchart LR
 | 言語 | Rust（stable）＋ tokio |
 | exe の GUI | Slint 1.19 以降（`.slint` と Rust ロジックを分ける）。winit ＋ソフトウェア描画（`renderer-software`）。femtovg（OpenGL）は GPU ドライバの分だけで Windows の実メモリが 170〜205MB になり、80MB を超えるため使わない |
 | exe のフォント | M PLUS 2・M PLUS 1 Code（可変ウェイト）と、ロゴの「る」だけを切り出した Yuji Syuku を `import "x.ttf"` で埋め込む（すべて OFL。exe が約 8MB 増える）。CSS の行の高さは `line-height-factor` で合わせる（本文 1.297・カード 1.256・エディタ 1.337） |
+| Web のフォント | exe と同じ TTF（`crates/remoru-client/fonts/`）を `web/src/style.css` の `@font-face` から参照し、Vite が `web/dist/assets/` に書き出してホストに埋め込む。CSP（`default-src 'self'`）が Google Fonts と `data:` のフォントを止めるため、`client.html` の `<link>` は使わない（ホストのバイナリが約 8MB 増える） |
 | exe の長い文字列 | Slint の TextInput は1行あたり約 10KB 使う（2MB のファイルで数百MB）。ファイル表示（SCR-012）とシェルの出力は1行を1要素にして `ListView` で見えている行だけ作る。会話の一覧も `ListView` |
 | Web クライアント | TypeScript ＋ Vite。UI フレームワークは使わない |
 | Web の配信 | axum ＋ rust-embed（`web/dist` をホストのバイナリに埋め込む） |

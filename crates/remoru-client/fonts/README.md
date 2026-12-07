@@ -1,6 +1,7 @@
 # 埋め込みフォント（remoru-client）
 
 `docs/design/03_architecture.md`「技術」の方針に従い、すべて SIL Open Font License 1.1（OFL）のフォントを `ui/theme.slint` から `import` して exe に埋め込む。
+Web（`web/src/style.css` の `@font-face`）も同じファイルを参照し、Vite が `web/dist/assets/` に書き出す（ホストの CSP が外部のフォントを止めるため）。
 
 ## 一覧
 
