@@ -3,7 +3,7 @@ import { Theme } from "theme.slint";
 import { Tr } from "strings.slint";
 import { MainState } from "editor.slint";
 export component ConflictDialog inherits Rectangle {
-        background: #00000080;
+        background: #28140a47;
         TouchArea { clicked => { MainState.file_action("cancel", ""); } }
         FocusScope { init => { self.focus(); } key-pressed(event) => { if event.text == Key.Escape { MainState.file_action("cancel", ""); return accept; } return reject; }
             Rectangle { width: min(parent.width - 32px, 480px); height: MainState.conflict_error == "" ? 260px : 300px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; background: Theme.panel; border-radius: Theme.radius; border-width: 1px; border-color: Theme.border;
