@@ -20,6 +20,8 @@ import (
 	"github.com/itiwoja/remoru/internal/filesvc"
 	"github.com/itiwoja/remoru/internal/gateway"
 	"github.com/itiwoja/remoru/internal/gitops"
+	"github.com/itiwoja/remoru/internal/harness"
+	"github.com/itiwoja/remoru/internal/harness/pi"
 	"github.com/itiwoja/remoru/internal/protocol"
 	"github.com/itiwoja/remoru/internal/session"
 	"github.com/itiwoja/remoru/internal/shell"
@@ -76,7 +78,10 @@ func serve(ctx context.Context, env Env, version string) error {
 
 	dc := dispatch.New(st, nil)
 	shells := shell.New(dc)
-	gw, inbound := gateway.New(st, token.FileSource{DataDir: dir}, gateway.DefaultConfig(version), hostInfo{shells})
+	// 初期の版のハーネスは Pi だけ（OpenCode・Claude Code は後で足す）
+	ai := harness.NewService(dc, pi.New())
+	defer ai.Close()
+	gw, inbound := gateway.New(st, token.FileSource{DataDir: dir}, gateway.DefaultConfig(version), hostInfo{shells, ai})
 	dc.Out = gw
 	watcher := filesvc.NewWatcher()
 	dc.Watcher = watcher
@@ -91,6 +96,7 @@ func serve(ctx context.Context, env Env, version string) error {
 	d.Serial("tree", git)
 	d.Parallel("shell", shells)
 	d.Parallel("file", filesvc.New(dc, watcher))
+	d.Parallel("ai", ai)
 	go d.Run(ctx, inbound)
 
 	ui := webui.New(web.Dist())
@@ -135,11 +141,14 @@ func serve(ctx context.Context, env Env, version string) error {
 	return nil
 }
 
-// hostInfo は conn.welcome と host.status に載せる情報。ハーネスは #81 で足す。
-type hostInfo struct{ shells *shell.Runner }
+// hostInfo は conn.welcome と host.status に載せる情報。
+type hostInfo struct {
+	shells *shell.Runner
+	ai     *harness.Service
+}
 
-func (hostInfo) Capabilities(context.Context) []protocol.HarnessKind { return nil }
-func (h hostInfo) ActiveRuns(context.Context) []protocol.ActiveRun   { return h.shells.ActiveRuns() }
+func (h hostInfo) Capabilities(context.Context) []protocol.HarnessKind { return h.ai.Kinds() }
+func (h hostInfo) ActiveRuns(context.Context) []protocol.ActiveRun     { return h.shells.ActiveRuns() }
 
 // Handler は WebSocket（/remoru）と Web の配信をまとめ、すべての応答にセキュリティのヘッダを付ける。
 func Handler(gw *gateway.Gateway, ui *webui.Server) http.Handler {

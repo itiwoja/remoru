@@ -1,0 +1,482 @@
+package pi
+
+import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"math"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/itiwoja/remoru/internal/harness"
+	"github.com/itiwoja/remoru/internal/protocol"
+)
+
+// Pi の thinking level の並び（`--thinking`）。
+var thinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// Pi 本体の既定の thinking level。
+const defaultThinkingLevel = "medium"
+
+// サインイン状態の一覧に必ず載せる代表的なプロバイダ。
+// サインイン済みのもの（拡張のプロバイダを含む）は get_available_models の結果から足す。
+var knownProviders = []string{
+	"anthropic", "deepseek", "github-copilot", "google", "mistral",
+	"openai", "openai-codex", "opencode-go", "openrouter", "xai",
+}
+
+const (
+	rpcIDModels = "remoru-models"
+	rpcIDState  = "remoru-state"
+	rpcIDPrompt = "remoru-prompt"
+	// 作業の行の summary の上限文字数
+	maxToolSummaryChars = 120
+)
+
+// obj は RPC の 1 行の JSON。型が合わない値は無いものとして扱う（Pi の版の違いで止まらないように）。
+type obj map[string]any
+
+func decodeObj(line string) (obj, error) {
+	var v any
+	if err := json.Unmarshal([]byte(line), &v, jsontext.AllowDuplicateNames(true)); err != nil {
+		return nil, harness.Errorf(harness.KindProtocol, "RPC の JSON 解析に失敗しました: %v", err)
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, harness.Errorf(harness.KindProtocol, "RPC の行が JSON オブジェクトではありません")
+	}
+	return obj(m), nil
+}
+
+func (o obj) str(k string) (string, bool) {
+	s, ok := o[k].(string)
+	return s, ok
+}
+
+func (o obj) s(k string) string { s, _ := o.str(k); return s }
+
+func (o obj) boolean(k string) (bool, bool) {
+	b, ok := o[k].(bool)
+	return b, ok
+}
+
+func (o obj) sub(k string) obj {
+	m, _ := o[k].(map[string]any)
+	return obj(m)
+}
+
+func (o obj) u64(k string) (uint64, bool) {
+	f, ok := o[k].(float64)
+	if !ok || f < 0 || f != math.Trunc(f) || f > math.MaxUint64 {
+		return 0, false
+	}
+	return uint64(f), true
+}
+
+// buildRunArgs は `pi --mode rpc` の引数を組み立てる。
+func buildRunArgs(req harness.RunRequest) []string {
+	args := []string{"--mode", "rpc"}
+	if req.Model != "" {
+		args = append(args, "--model", req.Model)
+	}
+	if req.Effort != "" {
+		args = append(args, "--thinking", req.Effort)
+	}
+	if req.SessionID != "" {
+		args = append(args, "--session-id", req.SessionID)
+	}
+	return args
+}
+
+// rawModels は get_available_models の応答から data.models を取り出す。
+func rawModels(line string) ([]obj, error) {
+	o, err := decodeObj(line)
+	if err != nil {
+		return nil, err
+	}
+	if o.s("type") != "response" {
+		return nil, harness.Errorf(harness.KindProtocol, "get_available_models の応答ではありません")
+	}
+	if ok, _ := o.boolean("success"); !ok {
+		msg, has := o.str("error")
+		if !has {
+			msg = "モデル一覧の取得に失敗しました"
+		}
+		return nil, &harness.Error{Kind: harness.KindCommandFailed, Msg: msg}
+	}
+	if o.s("command") != "get_available_models" {
+		return nil, harness.Errorf(harness.KindProtocol, "get_available_models 以外の応答を受け取りました")
+	}
+	list, ok := o.sub("data")["models"].([]any)
+	if !ok {
+		return nil, harness.Errorf(harness.KindProtocol, "get_available_models の data.models が配列ではありません")
+	}
+	out := make([]obj, 0, len(list))
+	for _, v := range list {
+		if m, ok := v.(map[string]any); ok {
+			out = append(out, obj(m))
+		} else {
+			out = append(out, obj{})
+		}
+	}
+	return out, nil
+}
+
+// parseModels は get_available_models の応答をモデルの一覧にする。
+func parseModels(line string) ([]protocol.AiModel, error) {
+	models, err := rawModels(line)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]protocol.AiModel, 0, len(models))
+	for _, m := range models {
+		// type が chat 以外（classifier・image など）はチャットに使わない
+		if t, ok := m.str("type"); ok && t != "chat" {
+			continue
+		}
+		id, ok := m.str("id")
+		if !ok {
+			continue
+		}
+		if p := m.s("provider"); p != "" {
+			id = p + "/" + id
+		}
+		reasoning, _ := m.boolean("reasoning")
+		levelMap, _ := m["thinkingLevelMap"].(map[string]any)
+		efforts, def := thinkingEfforts(reasoning, levelMap)
+		result = append(result, protocol.AiModel{ID: id, Efforts: efforts, DefaultEffort: def})
+	}
+	return result, nil
+}
+
+// parseSigninStatus は get_available_models の応答から、プロバイダごとのサインイン状態を作る。
+func parseSigninStatus(line string) ([]protocol.HarnessStatus, error) {
+	models, err := rawModels(line)
+	if err != nil {
+		return nil, err
+	}
+	signedIn := map[string]bool{}
+	for _, m := range models {
+		if p := m.s("provider"); p != "" {
+			signedIn[p] = true
+		}
+	}
+	all := map[string]bool{}
+	for _, p := range knownProviders {
+		all[p] = true
+	}
+	for p := range signedIn {
+		all[p] = true
+	}
+	names := make([]string, 0, len(all))
+	for p := range all {
+		names = append(names, p)
+	}
+	sort.Strings(names)
+	out := make([]protocol.HarnessStatus, 0, len(names))
+	for _, p := range names {
+		out = append(out, protocol.HarnessStatus{Harness: protocol.HarnessKindPi, Provider: &p, SignedIn: signedIn[p]})
+	}
+	return out, nil
+}
+
+// thinkingEfforts は Pi の getSupportedThinkingLevels・clampThinkingLevel と同じ規則で、effort の一覧と既定を決める。
+func thinkingEfforts(reasoning bool, levelMap map[string]any) ([]string, *string) {
+	efforts := []string{}
+	if !reasoning {
+		// 05：effort に対応しないモデルは空
+		return efforts, nil
+	}
+	for _, level := range thinkingLevels {
+		v, present := levelMap[level]
+		if present && v == nil {
+			continue
+		}
+		if (level == "xhigh" || level == "max") && !present {
+			continue
+		}
+		efforts = append(efforts, level)
+	}
+	return efforts, clampDefault(efforts)
+}
+
+func clampDefault(efforts []string) *string {
+	if len(efforts) == 0 {
+		return nil
+	}
+	target := slices.Index(thinkingLevels, defaultThinkingLevel)
+	for _, c := range thinkingLevels[target:] {
+		if slices.Contains(efforts, c) {
+			return &c
+		}
+	}
+	for i := target - 1; i >= 0; i-- {
+		if c := thinkingLevels[i]; slices.Contains(efforts, c) {
+			return &c
+		}
+	}
+	return &efforts[0]
+}
+
+// parsed は 1 行を読んだ結果。
+type parsed struct {
+	events []harness.Event
+	done   *harness.Done
+}
+
+type toolMeta struct {
+	summary  string
+	filePath string
+}
+
+// parser は Pi の RPC の出力行を実行のイベントに変える。子プロセスなしでテストできる。
+type parser struct {
+	pending        map[string]string
+	sessionEmitted bool
+	tools          map[string]toolMeta
+	in, out        uint64
+	hasUsage       bool
+	lastErr        *string
+	lastAborted    bool
+}
+
+func newParser() *parser {
+	return newParserWith(map[string]string{rpcIDState: "get_state", rpcIDPrompt: "prompt"})
+}
+
+func newParserWith(reqs map[string]string) *parser {
+	return &parser{pending: reqs, tools: map[string]toolMeta{}}
+}
+
+func (p *parser) usage() *protocol.Usage {
+	if !p.hasUsage {
+		return nil
+	}
+	return &protocol.Usage{Input: p.in, Output: p.out}
+}
+
+func (p *parser) failed(msg string) *harness.Done {
+	d := harness.Failed(protocol.ErrorCodeHarnessUnavailable, msg, p.usage())
+	return &d
+}
+
+func part(pt protocol.Part) harness.Event { return harness.Event{Part: &pt} }
+
+// feed は stdout の 1 行（改行なし）を読む。
+func (p *parser) feed(line string) (parsed, error) {
+	if strings.TrimSpace(line) == "" {
+		return parsed{}, nil
+	}
+	o, err := decodeObj(line)
+	if err != nil {
+		return parsed{}, err
+	}
+	typ, ok := o.str("type")
+	if !ok {
+		return parsed{}, harness.Errorf(harness.KindProtocol, "RPC レコードに type がありません")
+	}
+	switch typ {
+	case "response":
+		return p.response(o), nil
+	case "message_update":
+		return p.messageUpdate(o), nil
+	case "tool_execution_start":
+		return p.toolStart(o), nil
+	case "tool_execution_end":
+		return p.toolEnd(o), nil
+	case "message_end":
+		p.messageEnd(o)
+	case "auto_retry_end":
+		if ok, has := o.boolean("success"); has && !ok {
+			if e, has := o.str("finalError"); has {
+				p.lastErr = &e
+			}
+		}
+	case "agent_settled":
+		aborted, _ := o.boolean("aborted")
+		var d harness.Done
+		switch {
+		case aborted || p.lastAborted:
+			d = harness.Aborted(p.usage())
+		case p.lastErr != nil:
+			d = harness.Failed(protocol.ErrorCodeHarnessUnavailable, *p.lastErr, p.usage())
+			p.lastErr = nil
+		default:
+			d = harness.Completed(p.usage())
+		}
+		return parsed{done: &d}, nil
+	}
+	return parsed{}, nil
+}
+
+// finishOnEOF は agent_settled の前に stdout が閉じたときの結果。
+func (p *parser) finishOnEOF(status, stderrTail string) harness.Done {
+	msg := "Pi プロセスが応答完了前に終了しました"
+	if status != "" {
+		msg += "（" + status + "）"
+	}
+	if stderrTail != "" {
+		msg += ": " + stderrTail
+	}
+	return harness.Failed(protocol.ErrorCodeHarnessUnavailable, msg, p.usage())
+}
+
+func (p *parser) response(o obj) parsed {
+	command := o.s("command")
+	success, _ := o.boolean("success")
+	id, hasID := o.str("id")
+	// parse のエラーはコマンドを解釈できていないので id が付かないことがある
+	if command == "parse" && !success {
+		if hasID {
+			if _, ok := p.pending[id]; !ok {
+				return parsed{}
+			}
+			delete(p.pending, id)
+		}
+		msg, ok := o.str("error")
+		if !ok {
+			msg = "Pi がコマンドを解釈できませんでした"
+		}
+		return parsed{done: p.failed(msg)}
+	}
+	if !hasID || p.pending[id] != command || command == "" {
+		return parsed{}
+	}
+	delete(p.pending, id)
+	switch command {
+	case "get_state":
+		if !success || p.sessionEmitted {
+			return parsed{}
+		}
+		if sid := o.sub("data").s("sessionId"); sid != "" {
+			p.sessionEmitted = true
+			return parsed{events: []harness.Event{{SessionID: sid}}}
+		}
+	case "prompt":
+		if !success {
+			msg, ok := o.str("error")
+			if !ok {
+				msg = "プロンプトの受付に失敗しました"
+			}
+			return parsed{done: p.failed(msg)}
+		}
+		// disposition が handled なら agent_settled は来ない
+		if o.sub("data").s("disposition") == "handled" {
+			d := harness.Completed(p.usage())
+			return parsed{done: &d}
+		}
+	}
+	return parsed{}
+}
+
+func (p *parser) messageUpdate(o obj) parsed {
+	ame := o.sub("assistantMessageEvent")
+	switch ame.s("type") {
+	case "text_delta":
+		if d := ame.s("delta"); d != "" {
+			return parsed{events: []harness.Event{part(protocol.Part{Kind: protocol.PartKindText, Text: d})}}
+		}
+	case "error":
+		if msg, ok := ame.sub("error").str("errorMessage"); ok {
+			p.lastErr = &msg
+		}
+	}
+	return parsed{}
+}
+
+func (p *parser) toolStart(o obj) parsed {
+	id, name := o.s("toolCallId"), o.s("toolName")
+	args := o.sub("args")
+	summary := summarizeArgs(args)
+	if id != "" {
+		p.tools[id] = toolMeta{summary: summary, filePath: args.s("path")}
+	}
+	return parsed{events: []harness.Event{part(protocol.Part{
+		Kind: protocol.PartKindTool, ToolID: id, Name: name, Summary: summary, State: protocol.ToolStateRunning,
+	})}}
+}
+
+func (p *parser) toolEnd(o obj) parsed {
+	id, name := o.s("toolCallId"), o.s("toolName")
+	isErr, _ := o.boolean("isError")
+	meta := p.tools[id]
+	delete(p.tools, id)
+	state := protocol.ToolStateDone
+	if isErr {
+		state = protocol.ToolStateFailed
+	}
+	events := []harness.Event{part(protocol.Part{
+		Kind: protocol.PartKindTool, ToolID: id, Name: name, Summary: meta.summary, State: state,
+	})}
+	// edit などは成功すると result.details.patch（unified diff）を返す。
+	// write は details を返さず消えた行数が分からないので、作業の行だけにする。
+	if patch, ok := o.sub("result").sub("details").str("patch"); ok && !isErr {
+		path := meta.filePath
+		if path == "" {
+			path = pathFromPatch(patch)
+		}
+		if path != "" {
+			added, removed := harness.CountUnifiedDiffLines(patch)
+			events = append(events, part(protocol.Part{Kind: protocol.PartKindFileEdit, Path: path, Added: added, Removed: removed}))
+		}
+	}
+	return parsed{events: events}
+}
+
+func (p *parser) messageEnd(o obj) {
+	m := o.sub("message")
+	if m.s("role") != "assistant" {
+		return
+	}
+	if u := m.sub("usage"); u != nil {
+		in, ok1 := u.u64("input")
+		out, ok2 := u.u64("output")
+		if ok1 && ok2 {
+			p.in += in
+			p.out += out
+			p.hasUsage = true
+		}
+	}
+	reason, ok := m.str("stopReason")
+	if !ok {
+		return
+	}
+	switch reason {
+	case "error":
+		msg, ok := m.str("errorMessage")
+		if !ok {
+			msg = "モデルの応答でエラーが発生しました"
+		}
+		p.lastErr = &msg
+		p.lastAborted = false
+	case "aborted":
+		p.lastAborted = true
+	default:
+		p.lastErr = nil
+		p.lastAborted = false
+	}
+}
+
+func pathFromPatch(patch string) string {
+	for line := range strings.Lines(patch) {
+		rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "+++ ")
+		if !ok {
+			continue
+		}
+		rest = strings.TrimSpace(rest)
+		rest = strings.TrimPrefix(rest, "b/")
+		if rest != "" && rest != "/dev/null" {
+			return rest
+		}
+	}
+	return ""
+}
+
+func summarizeArgs(args obj) string {
+	for _, k := range []string{"path", "command", "pattern", "query", "url"} {
+		if v, ok := args.str(k); ok {
+			return harness.TruncateChars(strings.TrimSpace(v), maxToolSummaryChars)
+		}
+	}
+	return ""
+}

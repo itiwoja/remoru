@@ -6,6 +6,7 @@ tool github.com/gzuidhof/tygo
 
 require (
 	github.com/coder/websocket v1.8.16
+	github.com/creack/pty v1.1.24
 	github.com/oklog/ulid/v2 v2.1.2
 	modernc.org/sqlite v1.64.0
 )
