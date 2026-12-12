@@ -41,8 +41,8 @@ flowchart LR
 | git | git CLI を子プロセスで呼ぶ（clone・worktree） |
 | ハーネス共通 | interface `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、サインイン状態。ハーネスを足すときはこれを1つ実装する |
 | Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`、effort は `--thinking`（モデルの `thinkingLevelMap`）。URL サインインは PTY（`github.com/creack/pty`）で動かす |
-| OpenCode | `opencode serve --hostname 127.0.0.1 --port <空き>` を子プロセスで起動し、パスワード付きの HTTP と SSE（`/api/event`）で話す（`net/http`）。OpenCode Go などの認証は OpenCode に任せる |
-| Claude Code | `claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode bypassPermissions` を実行ごとに起動して読む。続きは `--resume <会話 ID>` |
+| OpenCode（後の版） | `opencode serve --hostname 127.0.0.1 --port <空き>` を子プロセスで起動し、パスワード付きの HTTP と SSE（`/api/event`）で話す（`net/http`）。OpenCode Go などの認証は OpenCode に任せる |
+| Claude Code（後の版） | `claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode bypassPermissions` を実行ごとに起動して読む。続きは `--resume <会話 ID>` |
 | ハーネスの中断 | SIGTERM のあと、5 秒待って SIGKILL |
 | シェル | `os/exec`。`Setpgid` でプロセスグループを作って起動する |
 | ファイルの変化 | AI・シェルの実行の前と後にワークツリーを走査し（`.git` を除く。シンボリックリンクはたどらない）、大きさ・更新時刻・inode が変わったファイルの SHA-256 を比べる。同じセッションで実行が重なったら前の状態を共有する。fsnotify は Linux でサブディレクトリまで監視できず、ディレクトリごとに監視を足す仕組みが要るので使わない |
@@ -65,7 +65,7 @@ flowchart LR
 | `internal/token` | ペアリングトークンの生成・保存・照合（`serve` と `token` が使う） |
 | `internal/dispatch` | 処理が共有する口：応答とイベントの送り先、実行の中断、セッションごとの開始と排他（巻き戻し・削除の最中に実行を始めさせない）、ファイルの変化の収集 |
 | `internal/session` | リクエストの振り分け（ディスパッチャ）、セッションごとの AI の取りまとめ、中断、履歴保存の指示 |
-| `internal/harness` | interface `Harness` と Pi・OpenCode・Claude Code の実装（`pi`・`opencode`・`claudecode` の下位パッケージ）、モデル一覧、サインインの仲介（各 CLI のログインを起動し、URL を取り出す） |
+| `internal/harness` | interface `Harness` と実装（下位パッケージ。最初の版は `pi` だけで、後の版で `opencode`・`claudecode` を足す）、子プロセスの停止、`ai.models`・`ai.signin.*` の処理、サインインの仲介（各 CLI のログインを PTY などで起動し、URL を取り出す。同じ対象のログインが重なったら古いほうを止める） |
 | `internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
 | `internal/gitops` | clone・worktree・削除、失敗理由の整形 |
 | `internal/filesvc` | ファイルの読み書き、変更の監視、保存時の衝突判定 |

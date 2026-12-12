@@ -39,7 +39,7 @@
 - リモート URL を貼ると既定保存先（`~/remoru/repos`）へ clone し、進捗を表示する。保存先を変える UI はない
 - 受け付ける URL は `https://`・`ssh://`・`user@host:path` の形だけ。`http://`・`git://`・`file://`・ローカルパス・`ext::` などは拒否する
 - clone の認証は、ホストのユーザーの git の設定（`~/.ssh`・`gh` などの資格情報）をそのまま使う。private リポジトリも追加の準備なしで clone できる
-- ハーネス（Pi / OpenCode / Claude Code）をリポジトリごとに選ぶ。既定は Pi。登録後も変えられる
+- ハーネス（Pi / OpenCode / Claude Code）をリポジトリごとに選ぶ。既定は Pi。登録後も変えられる。最初の版で選べるのは Pi だけ（`conn.welcome` の `capabilities` が `["pi"]`）。OpenCode・Claude Code は後の版で足す
 - clone に失敗したら理由と再実行の操作を出す。自動では再試行しない。途中までの実体は残さず、一覧には失敗状態で残す
 - 削除は確認1回（取り消しなし）。clone 実体・配下のワークツリー・セッション・履歴を消す
 - 配下のセッションで実行中のシェル・AI は、削除の前に中断して終わりを待つ（断らない）
