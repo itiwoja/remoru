@@ -1,0 +1,28 @@
+# internal/protocol の型から web/src/protocol.gen.ts を作る（`go generate ./internal/protocol`）。
+packages:
+  - path: github.com/itiwoja/remoru/internal/protocol
+    output_path: web/src/protocol.gen.ts
+    enum_style: union
+    preserve_comments: types
+    exclude_files:
+      - part.go
+      - details.go
+    type_mappings:
+      jsontext.Value: unknown
+    frontmatter: |
+      // internal/protocol の Go の型から tygo で生成する。手で直さない（go generate ./internal/protocol）。
+
+      /**
+       * tool パートの状態。`state` が変わったら同じ `toolId` のパートを上書きする。
+       */
+      export type ToolState = "running" | "done" | "failed";
+
+      /**
+       * AI の応答のパート。`chat.chunk` の `part` と `hist.load` の `messages[].parts[]` で同じ形を使う。
+       */
+      export type Part = { "kind": "text", text: string, } | { "kind": "tool", toolId: string, name: string, summary: string, state: ToolState, } | { "kind": "file_edit", path: string, added: number, removed: number, };
+
+      /**
+       * エラーコードごとの `details` の形。
+       */
+      export type ErrorDetails = FileConflictDetails | SessionExistsDetails | CloneFailedDetails;

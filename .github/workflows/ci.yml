@@ -41,8 +41,22 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace
+
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: vet
+        run: go vet ./...
+      - name: test
+        run: go test ./...
       - name: protocol.gen.ts が最新か
-        run: git diff --exit-code web/src/protocol.gen.ts
+        run: go generate ./internal/protocol && git diff --exit-code web/src/protocol.gen.ts
 
   windows-exe:
     runs-on: ubuntu-latest

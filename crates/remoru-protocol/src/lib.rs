@@ -1,6 +1,6 @@
 //! ホストとクライアントの間でやり取りする WebSocket のメッセージ型。
-//! 仕様は docs/design/05_api.md。ここを変えたら `cargo test -p remoru-protocol` で
-//! web/src/protocol.gen.ts を作り直す。
+//! 仕様は docs/design/05_api.md。型の正は Go の internal/protocol に移った（#77）。
+//! ここを変えるときは Go 側も同じに直す。この crate は #84 で外す。
 
 //! メッセージの data はドメインごとのモジュールで定義する。
 pub mod chat;
