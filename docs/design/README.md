@@ -7,17 +7,17 @@
 | [01_requirements.md](01_requirements.md) | 機能・非機能 |
 | [02_ui.md](02_ui.md) | 画面 |
 | [03_architecture.md](03_architecture.md) | 構成・技術・配置・導入・運用 |
-| [04_data.md](04_data.md) | 保存（redb） |
+| [04_data.md](04_data.md) | 保存（SQLite） |
 | [05_api.md](05_api.md) | 通信（WebSocket） |
 
 UI の見た目の正は `ui/mock/client.html`（モック）。`ui/mock/host.html` は使わない。
 
 ## 概要
 
-- **ホスト**：Linux または WSL2（systemd 有効）で常駐する単一バイナリ `remoru`。`install` を実行した本人のユーザーとして動く。リポジトリ・ワークツリー・AI・シェル・履歴をすべて持つ
-- **クライアント**：表示と操作だけを行う。次の2種類で、機能は同じ
-  - exe `remoru-client`：Slint 製。Windows / Linux
+- **ホスト**：Linux または WSL2（systemd 有効）で常駐する単一バイナリ `remoru`（Go 製）。`install` を実行した本人のユーザーとして動く。リポジトリ・ワークツリー・AI・シェル・履歴をすべて持つ
+- **クライアント**：表示と操作だけを行う。初版は Web だけ
   - Web：ホストが配信する。ブラウザで `https://<マシン名>.<tailnet>.ts.net/` を開く
+  - exe `remoru-client`（Slint 製、Windows / Linux）は後の版で出す。Web と同じ機能にする。exe の項はそのときのための記録として残す
 - **接続**：Tailscale
 - **AI**：ハーネスを選んで使う。Pi（既定）・OpenCode・Claude Code。どれもホストに入っている CLI を、ホストのユーザーの設定と認証のまま動かす
 - **利用者**：1ホスト1ユーザー。友人は自分のホストを立てて使う
@@ -25,12 +25,13 @@ UI の見た目の正は `ui/mock/client.html`（モック）。`ui/mock/host.ht
 ## 目標
 
 - ホストの導入からクライアントの初回接続まで 10 分以内・手順書1ページ
-- ホストの idle 時の実メモリ 50MB 以下、exe は 80MB 以下
+- ホストの idle 時の実メモリ 50MB 以下（exe は出す版で 80MB 以下）
 - ホストを再起動しても、同じプロジェクト・履歴から再開できる
 
 ## 初版に入れないもの
 
 - Windows ネイティブのホスト、WSL1
+- exe（後の版で出す）
 - Web クライアントのインターネット公開（Tailscale Funnel 等）
 - リレーサーバー・NAT 越えの自前実装
 - マルチユーザー・権限管理

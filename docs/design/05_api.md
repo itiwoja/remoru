@@ -2,7 +2,7 @@
 
 ## 共通
 
-- 接続先：exe は `ws://<host>:4649/remoru`。Web はページと同じオリジンの `/remoru`（HTTPS なら `wss://`）。暗号化は Tailscale に任せる
+- 接続先：exe（後の版）は `ws://<host>:4649/remoru`。Web はページと同じオリジンの `/remoru`（HTTPS なら `wss://`）。暗号化は Tailscale に任せる
 - Origin 検査：`Origin` ヘッダがあれば、Origin のホスト名とポートが `Host` ヘッダと一致するときだけ受け付ける。スキームは比べない（`tailscale serve` 経由だと Origin は `https://`、ホストへは http で届くため。`Host` は ts.net の名前のまま届くことを確認済み）。ないとき（exe）は受け付ける。拒否は HTTP 403
 - JSON（UTF-8）。1メッセージを1テキストフレームで送る。フィールド名は camelCase、`type` は `ドメイン.動詞`、日時は ISO 8601（UTC）
 - keepalive：ホストが 30 秒ごとに ping を送る。2回続けて pong がなければ切断とみなす
@@ -94,7 +94,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 - `chat.done` は ★ なので `conn.resync` で元の `type`・`seq`・`data` のまま再送される。クライアントはそのページで開始した `runId` だけを通知対象にし、再送分は通知しない。表示は `hist.load` を正とする
 - `chat.done.truncated` が true なら、再同期用のチャンク貯めが欠けているので `hist.load` で取り直す。本体はストアに永続化済み
 - `chat.send` は応答を返す前に user と `status: running` の assistant を履歴へ追記する。クライアントはライブカードと履歴が重複しないよう抑える
-- `chat.send` に `rewindFromSeq` を指定すると、巻き戻しと再送を 1 要求で行う。まず対象セッションにセッション単位の排他ゲートを取り（すでに開始処理中の `shell.exec` 等は `active_runs` 登録完了を待ってから中断対象に含め、巻き戻し中に届いた同セッションの新規実行開始は `INTERNAL` で拒否する）、そのセッションで動いている AI・シェルを中断して終わりを待つ。期限内に終了を確認できなかった場合は `INTERNAL` を返し、履歴の削除も `harness_sessions` の変更も行わない。終了を確認できたら、指定 `seq` 以降の `msg/*`・`part/*`・`shout/*` を物理削除して `harness_sessions` をすべてクリア（世代番号を進め、旧実行が後から会話 ID を書き戻せないようにする）したうえで、新しい user / assistant メッセージを追記して実行を始める。`last_seq` は戻さず欠番とする。存在しない `seq`（別セッションにしかない `seq` を含む）は `NOT_FOUND`、0 や自分の発言（`role: user` かつ `kind: chat`）以外の `seq` は `INVALID_PARAM` を返し、実行の中断も履歴の削除も行わない
+- `chat.send` に `rewindFromSeq` を指定すると、巻き戻しと再送を 1 要求で行う。まず対象セッションにセッション単位の排他ゲートを取り（すでに開始処理中の `shell.exec` 等は `active_runs` 登録完了を待ってから中断対象に含め、巻き戻し中に届いた同セッションの新規実行開始は `INTERNAL` で拒否する）、そのセッションで動いている AI・シェルを中断して終わりを待つ。期限内に終了を確認できなかった場合は `INTERNAL` を返し、履歴の削除も `harness_sessions` の変更も行わない。終了を確認できたら、指定 `seq` 以降の `messages`・`parts`・`shell_chunks` の行を物理削除して `harness_sessions` をすべてクリア（世代番号を進め、旧実行が後から会話 ID を書き戻せないようにする）したうえで、新しい user / assistant メッセージを追記して実行を始める。`last_seq` は戻さず欠番とする。存在しない `seq`（別セッションにしかない `seq` を含む）は `NOT_FOUND`、0 や自分の発言（`role: user` かつ `kind: chat`）以外の `seq` は `INVALID_PARAM` を返し、実行の中断も履歴の削除も行わない
 - 巻き戻しで消した過去の実行の `chat.done` / `shell.exit` はジャーナル（★）に残る。再同期で届いてもクライアントは `hist.load` を正として無視する
 - 1 スレッドで同時に走らせる AI 実行はクライアントが 1 つに制限する。ホストは `chat.send`（巻き戻しを含む）の受け付けを `repo.*` / `tree.*` と同じ専用キューで直列化するが、実行タスクの並列実行は止めない
 - AI 完了通知は、クライアントが `chat.done` を受けて自分で出す
@@ -108,7 +108,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `file.save` | C→H | `sessionId`、`path`、`baseRev`、`content` |
 | `file.changed` ★ | H→C | `sessionId`、`changes[]`（`path`・`rev`）。AI・シェルの実行が終わったときに、変わったパスをまとめて1回送る |
 | `hist.load` | C→H | `sessionId`。応答：直近 500 件の `messages[]`（各項目は [04 のメッセージ](04_data.md) と同じ形：`seq`・`role`・`kind`・`content`・`harness`・`model`・`effort`・`status`・`exitCode`・`outputBytes`・`outputTruncated`・`createdAt`。assistant の chat だけ `parts[]`（[04 のパート](04_data.md)）が付き、それ以外は null）、`oldestSeq`（メッセージが無ければ null）、`hasMore` |
-| `hist.more` | C→H | `sessionId`、`beforeSeq`、`limit`。応答は `hist.load` と同じ形。`beforeSeq` は `msg/{session_id}/{seq}` のセッション内連番 |
+| `hist.more` | C→H | `sessionId`、`beforeSeq`、`limit`。応答は `hist.load` と同じ形。`beforeSeq` は `messages.seq`（セッション内連番） |
 
 - `hist.load` / `hist.more` は直近から最大 500 件を、応答の `data` を JSON 化したサイズが 8 MiB 以下になるように区切って返す。サイズで区切ったときも `oldestSeq` は返した中で最も古い `seq` を指し、続きがあれば `hasMore` は true になる。1 件だけでも上限に収まらない場合は、省略したことがわかる表示用プレビューを同じ `seq` で返す。ストアの元データは変更しない
 - `hist.more` は `SEQ_TOO_OLD` を返さない。メッセージは期限削除しないため、末端は空の `messages[]` と `hasMore: false` になる。`SEQ_TOO_OLD` は `conn.resync` のグローバル `lastSeq` が保持期間を外れたときのエラー
@@ -116,7 +116,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 
 ## 再接続と再同期
 
-- ★ のイベントは通し番号 `seq` を付けて redb のジャーナルに残す。残すのは 7 日分。ホストの起動時・定期処理・再同期時に期限を過ぎた分を削除する
+- ★ のイベントは通し番号 `seq` を付けて DB の `journal` に残す。残すのは 7 日分。ホストの起動時・定期処理・再同期時に期限を過ぎた分を削除する
 - 再接続したら `conn.resync` で `lastSeq` を送る。ホストは抜けていたイベントを元の `seq` のまま送り、最後に完了の応答を返す
 - `chat.chunk` / `shell.chunk` はジャーナルに残さない。実行ごとにメモリに貯め（上限 10MB、全実行の合計で 64MB。合計を超えたら最も古い実行の先頭から捨て、その実行の `truncated` を true にする）、再同期の完了後に貯めていた分をまとめて送る。`chunkIndex` は実行内で 0 から増える番号で、ライブ送信と再送で同じ値になる。クライアントは同じ `runId` の受信済み番号以下を捨てる。旧ホストから `chunkIndex` のないチャンクを受け取った場合は、従来どおり番号の検査をせずに処理する
 - 貯めが 10MB を超えたら古い分から捨てて末尾 10MB を残し、`chat.done` / `shell.exit` の `truncated` を true にする。完了後、チャットは `hist.load`、シェル出力は `shell.output` で取り直せる
