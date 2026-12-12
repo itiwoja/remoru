@@ -2,7 +2,7 @@
 // 見た目は ui/mock/client.html の「設定」（左にタブ・右に中身）。変更はすぐ反映する（Rust 側が即時に保存）。
 import { Theme } from "theme.slint";
 import { Tr } from "strings.slint";
-import { AppButton } from "widgets.slint";
+import { AppButton, Segmented, SegButton, IconButton } from "widgets.slint";
 import { AiSigninState } from "ai-signin.slint";
 
 export global SettingsState {
@@ -24,62 +24,94 @@ export global SettingsState {
 
 component TabButton inherits Rectangle {
     in property <string> label;
+    in property <image> icon;
     in property <bool> active;
     callback clicked();
-    height: 34px;
+    // padding 7px 10px・13px（行の高さ 20.8px）
+    height: 34.8px;
     border-radius: 8px;
     background: root.active ? Theme.accent-soft : ta.has-hover ? Theme.panel-2 : transparent;
+    accessible-role: tab;
+    accessible-label: root.label;
     if root.active : Rectangle { x: 0px; width: 2px; height: parent.height; background: Theme.accent; }
-    Text { x: 12px; text: root.label; font-size: 13px; color: root.active ? Theme.accent-hover : Theme.text-2; vertical-alignment: center; }
+    Image { x: 10px; y: (parent.height - 15px) / 2; width: 15px; height: 15px; source: root.icon; colorize: root.active ? Theme.accent-hover : ta.has-hover ? Theme.text : Theme.text-2; }
+    Text { x: 34px; text: root.label; font-size: 13px; color: root.active ? Theme.accent-hover : ta.has-hover ? Theme.text : Theme.text-2; vertical-alignment: center; }
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
+// client.html の .setting-group（見出し・説明・選択肢）
 component Group inherits VerticalLayout {
     in property <string> title;
     in property <string> desc;
-    spacing: 6px;
-    Text { text: root.title; font-size: 13.5px; font-weight: 600; color: Theme.text; }
-    Text { text: root.desc; font-size: 12px; color: Theme.text-3; wrap: word-wrap; }
+    spacing: 0px;
+    // .field-label 13px/20.8px・下 4px、.field-desc 12px/19.2px・下 12px。
+    // 高さは 150% の画面で物理ピクセルに切り上げられるので、合計がモックと同じ 84 物理ピクセルになる値にしている
+    // 字の縦の置き方がブラウザより 1.3px 下になるので、その分だけ上げる（測った値）
+    Rectangle { height: 20.6px; Text { y: -1.3px; height: parent.height; width: parent.width; text: root.title; font-size: 13px; color: Theme.text; vertical-alignment: center; } }
+    Rectangle { height: 4px; }
+    Text { text: root.desc; font-size: 12px; color: Theme.text-3; wrap: word-wrap; min-height: 19px; vertical-alignment: center; line-height-factor: 1.6 / 1.448; }
+    Rectangle { height: 12px; }
+    @children
 }
 
-component Choice inherits Rectangle {
+// client.html の .radio-list：縦並びのラジオ。選んだ行だけ白く敷き、右にキーを等幅で出す
+component RadioList inherits Rectangle {
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.panel-2;
+    VerticalLayout { padding: 4px; spacing: 2px; @children }
+}
+
+component RadioRow inherits Rectangle {
     in property <string> label;
+    in property <string> keys;
     in property <bool> active;
     callback clicked();
-    height: 32px;
-    border-radius: 8px;
-    border-width: 1px;
-    border-color: root.active ? Theme.accent : Theme.border;
-    background: root.active ? Theme.accent-soft : ta.has-hover ? Theme.panel-2 : Theme.panel;
+    height: 36px;
+    border-radius: 7px;
+    background: root.active ? Theme.panel : transparent;
+    drop-shadow-blur: root.active ? 3px : 0px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: root.active ? #3c1e0f1f : transparent;
     accessible-role: radio-button;
     accessible-label: root.label;
     accessible-checked: root.active;
-    Text { text: root.label; font-size: 13px; color: root.active ? Theme.accent-hover : Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+    Text { x: 10px; text: root.label; font-size: 12.5px; color: root.active || ta.has-hover ? Theme.text : Theme.text-2; vertical-alignment: center; }
+    Text { x: parent.width - self.width - 10px; text: root.keys; font-family: Theme.mono; font-size: 11px; color: Theme.text-3; vertical-alignment: center; }
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
 export component SettingsPanel inherits Rectangle {
-    background: #00000080;
+    // client.html の .overlay：rgba(40, 20, 10, .28)
+    background: #28140a47;
     TouchArea { clicked => { SettingsState.visible = false; } }
     FocusScope {
         init => { self.focus(); }
         key-pressed(event) => { if event.text == Key.Escape { SettingsState.visible = false; return accept; } return reject; }
         Rectangle {
+            // client.html：幅は最大 680px、見出し 64px ＋ 中身 min(540px, 100vh − 120px)
             width: min(parent.width - 32px, 680px);
-            height: min(parent.height - 32px, 540px);
+            // 枠 1px ＋ 見出し 63.4px（下の線を含む）＋ 中身 ＋ 枠 1px
+            height: min(parent.height - 32px, 65.4px + min(540px, parent.height - 120px));
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             background: Theme.panel;
             border-radius: 14px;
             border-width: 1px;
             border-color: Theme.border;
+            drop-shadow-blur: 50px;
+            drop-shadow-offset-y: 20px;
+            drop-shadow-color: #3c1e0f2e;
             clip: true;
             TouchArea { }
             VerticalLayout {
+                padding: 1px;
                 Rectangle {
-                    height: 48px;
-                    Text { x: 18px; text: Tr.s.settings-title; font-size: 15px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
-                    AppButton { x: parent.width - 50px; y: 8px; width: 32px; label: "×"; clicked => { SettingsState.visible = false; } }
+                    // .modal-head：padding 14px 18px、見出し 15px/24px、閉じるボタンは 28 × 34.4px
+                    height: 63.4px;
+                    Text { x: 18px; y: 19.2px; height: 24px; text: Tr.s.settings-title; font-size: 15px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                    IconButton { x: parent.width - 46px; y: 14px; height: 34.4px; icon: @image-url("icons/close.svg"); label: Tr.s.common-close; clicked => { SettingsState.visible = false; } }
                     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
                 }
                 HorizontalLayout {
@@ -89,8 +121,8 @@ export component SettingsPanel inherits Rectangle {
                         background: Theme.sidebar;
                         VerticalLayout {
                             padding: 10px; spacing: 2px; alignment: start;
-                            TabButton { label: Tr.s.settings-tab-general; active: SettingsState.tab == 0; clicked => { SettingsState.tab = 0; } }
-                            TabButton { label: Tr.s.settings-tab-extensions; active: SettingsState.tab == 1; clicked => { SettingsState.tab = 1; } }
+                            TabButton { icon: @image-url("icons/settings-general.svg"); label: Tr.s.settings-tab-general; active: SettingsState.tab == 0; clicked => { SettingsState.tab = 0; } }
+                            TabButton { icon: @image-url("icons/settings-extensions.svg"); label: Tr.s.settings-tab-extensions; active: SettingsState.tab == 1; clicked => { SettingsState.tab = 1; } }
                         }
                         Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
                     }
@@ -98,36 +130,36 @@ export component SettingsPanel inherits Rectangle {
                         horizontal-stretch: 1;
                         content-height: pane.preferred-height;
                         pane := VerticalLayout {
-                            padding: 18px; spacing: 18px; alignment: start;
+                            padding: 18px; spacing: 22px; alignment: start;
                             if SettingsState.tab == 0 : Group {
                                 title: Tr.s.settings-language; desc: Tr.s.settings-language-desc;
-                                HorizontalLayout { spacing: 6px;
-                                    Choice { label: Tr.s.settings-language-ja; active: SettingsState.language == "ja"; clicked => { SettingsState.set-language("ja"); } }
-                                    Choice { label: Tr.s.settings-language-en; active: SettingsState.language == "en"; clicked => { SettingsState.set-language("en"); } }
+                                Segmented {
+                                    SegButton { boxed: true; label: Tr.s.settings-language-ja; active: SettingsState.language == "ja"; clicked => { SettingsState.set-language("ja"); } }
+                                    SegButton { boxed: true; label: Tr.s.settings-language-en; active: SettingsState.language == "en"; clicked => { SettingsState.set-language("en"); } }
                                 }
                             }
                             if SettingsState.tab == 0 : Group {
                                 title: Tr.s.settings-font-size; desc: Tr.s.settings-font-size-desc;
-                                HorizontalLayout { spacing: 6px;
-                                    Choice { label: Tr.s.settings-font-size-small; active: SettingsState.font-size == "small"; clicked => { SettingsState.set-font-size("small"); } }
-                                    Choice { label: Tr.s.settings-font-size-medium; active: SettingsState.font-size == "normal"; clicked => { SettingsState.set-font-size("normal"); } }
-                                    Choice { label: Tr.s.settings-font-size-large; active: SettingsState.font-size == "large"; clicked => { SettingsState.set-font-size("large"); } }
+                                Segmented {
+                                    SegButton { label: Tr.s.settings-font-size-small; active: SettingsState.font-size == "small"; clicked => { SettingsState.set-font-size("small"); } }
+                                    SegButton { label: Tr.s.settings-font-size-medium; active: SettingsState.font-size == "normal"; clicked => { SettingsState.set-font-size("normal"); } }
+                                    SegButton { label: Tr.s.settings-font-size-large; active: SettingsState.font-size == "large"; clicked => { SettingsState.set-font-size("large"); } }
                                 }
                             }
                             if SettingsState.tab == 0 : Group {
                                 title: Tr.s.settings-theme; desc: Tr.s.settings-theme-desc;
-                                HorizontalLayout { spacing: 6px;
-                                    Choice { label: Tr.s.settings-theme-light; active: SettingsState.theme == "light"; clicked => { SettingsState.set-theme("light"); } }
-                                    Choice { label: Tr.s.settings-theme-dark; active: SettingsState.theme == "dark"; clicked => { SettingsState.set-theme("dark"); } }
-                                    Choice { label: Tr.s.settings-theme-system; active: SettingsState.theme == "system"; clicked => { SettingsState.set-theme("system"); } }
+                                Segmented {
+                                    SegButton { label: Tr.s.settings-theme-light; active: SettingsState.theme == "light"; clicked => { SettingsState.set-theme("light"); } }
+                                    SegButton { label: Tr.s.settings-theme-dark; active: SettingsState.theme == "dark"; clicked => { SettingsState.set-theme("dark"); } }
+                                    SegButton { label: Tr.s.settings-theme-system; active: SettingsState.theme == "system"; clicked => { SettingsState.set-theme("system"); } }
                                 }
                             }
                             if SettingsState.tab == 0 : Group {
                                 title: Tr.s.settings-send-key; desc: Tr.s.settings-send-key-desc;
-                                VerticalLayout { spacing: 6px;
-                                    Choice { label: Tr.s.settings-send-enter; active: SettingsState.send-key == "enter"; clicked => { SettingsState.set-send-key("enter"); } }
-                                    Choice { label: Tr.s.settings-send-ctrl-enter; active: SettingsState.send-key == "ctrl-enter"; clicked => { SettingsState.set-send-key("ctrl-enter"); } }
-                                    Choice { label: Tr.s.settings-send-shift-enter; active: SettingsState.send-key == "shift-enter"; clicked => { SettingsState.set-send-key("shift-enter"); } }
+                                RadioList {
+                                    RadioRow { keys: "Enter"; label: Tr.s.settings-send-enter; active: SettingsState.send-key == "enter"; clicked => { SettingsState.set-send-key("enter"); } }
+                                    RadioRow { keys: "Ctrl + Enter"; label: Tr.s.settings-send-ctrl-enter; active: SettingsState.send-key == "ctrl-enter"; clicked => { SettingsState.set-send-key("ctrl-enter"); } }
+                                    RadioRow { keys: "Shift + Enter"; label: Tr.s.settings-send-shift-enter; active: SettingsState.send-key == "shift-enter"; clicked => { SettingsState.set-send-key("shift-enter"); } }
                                 }
                             }
                             if SettingsState.tab == 1 : Group {

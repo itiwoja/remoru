@@ -201,6 +201,8 @@ export function mountConnectView(options: ConnectViewOptions): ConnectViewHandle
   connStatusText.dataset.role = "conn-status-text";
 
   connIndicator.append(connDot, connStatusText);
+  // 本体の画面ではサイドバーの下に接続状態（#conn）があるので、メイン欄の上には出さない（client.html と同じ）
+  connIndicator.hidden = root.querySelector("#conn") !== null;
 
   shell.append(httpWarning, disconnectBanner, reloadingNotice, connectScreen, connIndicator);
   // body は横並びなので、横幅を取る接続画面とバナーはメイン欄の中に置く。

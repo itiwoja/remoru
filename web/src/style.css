@@ -1,3 +1,23 @@
+/* フォントは exe と同じ TTF を同梱する（CSP が外部のフォントを止めるため。crates/remoru-client/fonts/README.md） */
+@font-face {
+  font-family: "M PLUS 2";
+  src: url("../../crates/remoru-client/fonts/MPLUS2-wght.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "M PLUS 1 Code";
+  src: url("../../crates/remoru-client/fonts/MPLUS1Code-wght.ttf") format("truetype");
+  font-weight: 100 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Yuji Syuku";
+  src: url("../../crates/remoru-client/fonts/YujiSyuku-ru.ttf") format("truetype");
+  unicode-range: U+308B;
+  font-display: block;
+}
+
 :root {
   --bg: #f6efe4;            /* ベージュ */
   --sidebar: #efe6d8;
@@ -59,6 +79,7 @@
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 20px rgba(0, 0, 0, .35);
   }
   :root[data-theme="system"] .brand-mark rect[fill] { fill: #2b251f; }
+  :root[data-theme="system"] .brand-mark text { fill: #ece3d8; }
 }
 
 html[data-fs="small"] body { font-size: 13px; }
@@ -66,6 +87,8 @@ html[data-fs="medium"] body { font-size: 14px; }
 html[data-fs="large"] body { font-size: 15.5px; }
 
 :root[data-theme="dark"] .brand-mark rect[fill] { fill: #2b251f; }
+/* ダークでは墨の「る」が地に沈むので、exe（Theme.brand-ink）と同じ明るい色にする */
+:root[data-theme="dark"] .brand-mark text { fill: #ece3d8; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -182,6 +205,15 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 .row-action-btn svg { width: 13px; height: 13px; }
 .row-action-btn:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
 .row-action-btn:disabled { opacity: .4; cursor: default; }
+/* client.html の行には操作ボタンが無いので、マウスのある端末ではホバー・フォーカスのときだけ出す */
+@media (hover: hover) {
+  .project-row > .project-actions,
+  .worktree-row > .row-action-btn { opacity: 0; transition: opacity .12s; }
+  .project-row:hover > .project-actions,
+  .project-row:focus-within > .project-actions,
+  .worktree-row:hover > .row-action-btn,
+  .worktree-row:focus-within > .row-action-btn { opacity: 1; }
+}
 
 .chev { width: 14px; height: 14px; color: var(--text-3); transition: transform .15s ease; }
 .tree-group.open > .project-row .chev,

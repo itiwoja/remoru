@@ -45,6 +45,9 @@ export global Theme {
     // 埋め込みフォント名
     out property <string> sans: "M PLUS 2";
     out property <string> mono: "M PLUS 1 Code";
+    // CSS の line-height を、フォントの本来の行の高さ（hhea：M PLUS 2 は 1.448em、M PLUS 1 Code は 1.235em）に掛ける倍率に直したもの
+    out property <float> lh-sans: 1.6 / 1.448;
+    out property <float> lh-mono: 1.55 / 1.235;
     out property <string> brand-serif: "Yuji Syuku";
 
     // Slint の line-height-factor（フォント本来の行高に対する倍率）

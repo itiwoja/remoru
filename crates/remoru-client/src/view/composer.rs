@@ -69,6 +69,8 @@ pub fn sync(window: &AppWindow, model: &AppModel) {
     else {
         ui.set_visible(true);
         ui.set_enabled(false);
+        ui.set_has_content(false);
+        ui.set_button_label(i18n::text(model.language, "chat.send").into());
         ui.set_draft("".into());
         ui.set_fresh(false);
         ui.set_signin_required(false);
@@ -82,6 +84,36 @@ pub fn sync(window: &AppWindow, model: &AppModel) {
     }
     let shell = is_shell_mode(draft);
     ui.set_shell_mode(shell);
+    // シェルのバッジに出す実行先：サイドバーと同じワークツリー名（メインはリポジトリ名、ほかはブランチ）
+    let selected_repo = model
+        .main
+        .sidebar
+        .selected
+        .as_ref()
+        .map(|s| s.repo_id.as_str());
+    let where_name = selected_repo
+        .and_then(|repo_id| {
+            let repo = model
+                .main
+                .sidebar
+                .repos
+                .iter()
+                .find(|r| r.repo_id == repo_id)?;
+            let tree = model
+                .main
+                .sidebar
+                .trees
+                .get(repo_id)?
+                .iter()
+                .find(|t| t.session_id.as_deref() == Some(session))?;
+            Some(if tree.is_main {
+                repo.name.clone()
+            } else {
+                tree.branch.clone()
+            })
+        })
+        .unwrap_or_default();
+    ui.set_shell_where(where_name.into());
     ui.set_fresh(model.main.models.fresh.contains(session));
     let state = model
         .main
@@ -95,6 +127,9 @@ pub fn sync(window: &AppWindow, model: &AppModel) {
     };
     ui.set_button_label(i18n::text(model.language, key).into());
     ui.set_enabled(model.conn.can_send() && state != ButtonState::Stopping);
+    // 送れる中身があるか（モックの autosize：シェルモードは ! の後ろ、ほかは全体を trim して空でない）
+    let body = if shell { &draft[1..] } else { draft };
+    ui.set_has_content(!body.trim().is_empty());
     let harnesses: Vec<String> = model
         .main
         .capabilities
@@ -127,9 +162,30 @@ pub fn sync(window: &AppWindow, model: &AppModel) {
         pref.and_then(|p| p.effort.as_deref()).unwrap_or(""),
     ));
     menu.set_show_effort(!shell && !efforts.is_empty());
-    menu.set_harnesses(list(&harnesses));
+    // 表示名は Web の harnessLabel と同じ
+    let harness_labels: Vec<String> = harnesses
+        .iter()
+        .map(|h| match h.as_str() {
+            "pi" => "Pi".to_owned(),
+            "opencode" => "OpenCode".to_owned(),
+            "claude-code" => "Claude Code".to_owned(),
+            other => other.to_owned(),
+        })
+        .collect();
+    menu.set_harnesses(list(&harness_labels));
     menu.set_models(list(&models));
-    menu.set_efforts(list(&efforts));
+    // 表示は辞書の言葉にする（Web の formatEffortLabel と同じ）。選んだ位置は efforts と同じ並び
+    let effort_labels: Vec<String> = efforts
+        .iter()
+        .map(|e| match e.as_str() {
+            "low" => crate::i18n::text(model.language, "chat.effortLow").to_string(),
+            "medium" => crate::i18n::text(model.language, "chat.effortMedium").to_string(),
+            "high" => crate::i18n::text(model.language, "chat.effortHigh").to_string(),
+            "max" => crate::i18n::text(model.language, "chat.effortMax").to_string(),
+            other => other.to_string(),
+        })
+        .collect();
+    menu.set_efforts(list(&effort_labels));
     let signin_error = model
         .main
         .thread

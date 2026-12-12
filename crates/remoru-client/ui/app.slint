@@ -90,7 +90,7 @@ export component AppWindow inherits Window {
     }
 
     if !root.show-connect-screen && root.host-modal-open : Rectangle {
-        background: #00000080;
+        background: #28140a47;
         TouchArea { clicked => { root.host-modal-close(); } }
         FocusScope {
             key-pressed(event) => { if event.text == Key.Escape { root.host-modal-close(); return accept; } return reject; }

@@ -7,18 +7,25 @@ export global ComposerState {
     in property <bool> visible: false;
     in-out property <string> draft;
     in property <bool> shell-mode;
+    /// シェルモードのバッジに出す実行先（ワークツリー名）
+    in property <string> shell-where;
     in property <bool> fresh;
     in property <bool> signin-required;
     in property <string> signin-error;
     in property <string> button-label;
     in property <bool> enabled;
+    /// 送る中身がある（シェルモードは ! の後ろ）
+    in property <bool> has-content;
     callback draft-changed(string);
     callback action();
     callback key-action(bool, bool, bool, string) -> bool;
     callback signin();
 }
 export component ComposerPanel inherits Rectangle {
-    height: 124px + (ComposerState.signin-required ? 28px : 0px) + (ComposerState.fresh ? 22px : 0px);
+    // client.html の .composer-wrap（下 20px）＋ .composer（枠 1 + 上 12 + 入力 44 + 5.4 + バー 32 + 下 8 + 枠 1 = 103.4px）
+    // 入力欄は中身に合わせて 44〜200px（textarea の scrollHeight＝中身＋上下 2px）
+    property <length> area-h: clamp(input.preferred-height + 4px, 44px, 200px);
+    height: 79.4px + self.area-h + (ComposerState.signin-required ? 28px : 0px) + (ComposerState.fresh ? 22px : 0px);
     background: transparent;
     VerticalLayout {
         padding-left: 24px; padding-right: 24px; padding-bottom: 20px; spacing: 4px;
@@ -27,37 +34,65 @@ export component ComposerPanel inherits Rectangle {
             Text { text: ComposerState.signin-error == "" ? Tr.s.chat-signin-required : ComposerState.signin-error + " (" + Tr.s.chat-signin-required + ")"; color: Theme.text-2; }
             AppButton { label: Tr.s.chat-signin-open; clicked => { ComposerState.signin(); } }
         }
-        Rectangle {
-            border-radius: 16px; drop-shadow-blur: 12px; drop-shadow-color: Theme.shadow; drop-shadow-offset-y: 3px; border-width: 1px; border-color: Theme.border; background: Theme.panel;
-            VerticalLayout {
-                padding: 12px; spacing: 6px;
-                Rectangle {
-                    height: 44px;
-                    if input.text == "" && input.preedit-text == "" : Text {
-                        x: 0px; y: 0px; width: parent.width; horizontal-alignment: left; text: Tr.s.chat-placeholder; color: Theme.text-3; font-size: Theme.font-size;
-                    }
-                    input := TextInput {
-                        text <=> ComposerState.draft;
-                        single-line: false; wrap: word-wrap;
-                        color: Theme.text; font-size: Theme.font-size;
-                        selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
-                        selection-foreground-color: Theme.text;
-                        edited => { ComposerState.draft-changed(self.text); }
-                        key-pressed(event) => {
-                            if event.text == Key.Return && ComposerState.key-action(event.modifiers.control || event.modifiers.meta, event.modifiers.shift, event.modifiers.alt, self.preedit-text) {
-                                return accept;
+        // client.html の .composer：最大 760px で中央に置く。影は var(--shadow) の大きいほう
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                preferred-width: 760px; max-width: 760px; height: 59.4px + root.area-h;
+                border-radius: 16px; drop-shadow-blur: 20px; drop-shadow-color: Theme.shadow; drop-shadow-offset-y: 6px; border-width: 1px;
+                border-color: input.has-focus ? (ComposerState.shell-mode ? Theme.text : Theme.border-strong) : Theme.border; background: Theme.panel;
+                VerticalLayout {
+                    padding-top: 13px; padding-left: 13px; padding-right: 13px; padding-bottom: 9px; spacing: 5.4px;
+                    // textarea（padding 2px 4px・行の高さ 22.4px）。シェルモードは等幅 13.5px
+                    Rectangle {
+                        height: root.area-h;
+                        if input.text == "" && input.preedit-text == "" : Text {
+                            x: 4px; y: 2px; width: parent.width - 8px; height: 22.4px; vertical-alignment: center; horizontal-alignment: left; text: Tr.s.chat-placeholder; color: Theme.text-3; font-size: Theme.font-size;
+                        }
+                        input := TextInput {
+                            x: 4px; y: 2px; width: parent.width - 8px; height: parent.height - 2px;
+                            text <=> ComposerState.draft;
+                            single-line: false; wrap: word-wrap;
+                            color: Theme.text; font-size: ComposerState.shell-mode ? 13.5px : Theme.font-size; font-family: ComposerState.shell-mode ? Theme.mono : Theme.sans; line-height-factor: ComposerState.shell-mode ? 1.6 / 1.235 : Theme.lh-sans;
+                            selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
+                            selection-foreground-color: Theme.text;
+                            edited => { ComposerState.draft-changed(self.text); }
+                            key-pressed(event) => {
+                                if event.text == Key.Return && ComposerState.key-action(event.modifiers.control || event.modifiers.meta, event.modifiers.shift, event.modifiers.alt, self.preedit-text) {
+                                    return accept;
+                                }
+                                return reject;
                             }
-                            return reject;
                         }
                     }
-                }
-                HorizontalLayout {
-                    spacing: 6px;
-                    Rectangle { width: 26px; height: 32px; Image { x: 10px; y: 8px; width: 16px; height: 16px; source: @image-url("icons/clip.svg"); colorize: Theme.text-2; } }
-                    if ComposerState.shell-mode : Text { text: "$ shell"; color: Theme.text; font-family: Theme.mono; }
-                    Rectangle { horizontal-stretch: 1; }
-                    ModelMenu { }
-                    Rectangle { width: 32px; height: 32px; border-radius: 16px; background: ComposerState.enabled && (ComposerState.draft != "" || ComposerState.button-label != Tr.s.chat-send) ? Theme.accent : Theme.accent-line; Image { x: 8px; y: 8px; width: 16px; height: 16px; source: ComposerState.button-label == Tr.s.chat-send ? @image-url("icons/send.svg") : @image-url("icons/stop.svg"); colorize: Theme.accent-text; } TouchArea { clicked => { if ComposerState.enabled { ComposerState.action(); } } } }
+                    // .composer-bar（高さは送信ボタンの 32px、間 6px）
+                    HorizontalLayout {
+                        spacing: 6px; height: 32px;
+                        // .shell-badge：墨の地に紙色の文字。後ろに実行先（ワークツリー名）を薄く出す
+                        if ComposerState.shell-mode : Rectangle {
+                            y: 6px; height: 20px; width: badge.preferred-width + 18px; border-radius: 7px; background: Theme.text;
+                            badge := HorizontalLayout { x: 9px; spacing: 6px;
+                                Text { text: "$ shell"; color: Theme.bg; font-family: Theme.mono; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                if ComposerState.shell-where != "" : Text { text: ComposerState.shell-where; color: Theme.bg; opacity: 0.7; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; }
+                            }
+                        }
+                        // .tool-btn（padding 5px 9px・角 8px）
+                        Rectangle { width: 34px; height: 26px; y: 3px; border-radius: 8px; background: attach-ta.has-hover ? Theme.panel-2 : transparent;
+                            Image { x: 9px; y: 5px; width: 16px; height: 16px; source: @image-url("icons/clip.svg"); colorize: attach-ta.has-hover ? Theme.text : Theme.text-2; }
+                            attach-ta := TouchArea { } }
+                        Rectangle { horizontal-stretch: 1; }
+                        if !ComposerState.shell-mode : ModelMenu { }
+                        // .send：朱の丸。空のときは薄く（.35）。シェルモードは墨。実行中は赤い札に「停止」「中断」を出す（.send.chat-abort）
+                        property <bool> idle: ComposerState.button-label == Tr.s.chat-send;
+                        property <bool> active: ComposerState.enabled && (ComposerState.has-content || !self.idle);
+                        if self.idle : Rectangle { width: 32px; height: 32px; border-radius: 16px; opacity: active ? 1 : 0.35;
+                            background: ComposerState.shell-mode ? Theme.text : (active && send-ta.has-hover ? Theme.accent-hover : Theme.accent);
+                            Image { x: 8px; y: 8px; width: 16px; height: 16px; source: @image-url("icons/send.svg"); colorize: Theme.accent-text; }
+                            send-ta := TouchArea { clicked => { if ComposerState.enabled { ComposerState.action(); } } } }
+                        if !self.idle : Rectangle { width: max(32px, stop-text.preferred-width + 24px); height: 32px; border-radius: 16px; opacity: active ? (stop-ta.has-hover ? 0.9 : 1) : 0.35; background: Theme.del;
+                            stop-text := Text { text: ComposerState.button-label; color: Theme.accent-text; font-size: 12px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                            stop-ta := TouchArea { clicked => { if ComposerState.enabled { ComposerState.action(); } } } }
+                    }
                 }
             }
         }

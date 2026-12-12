@@ -35,7 +35,8 @@ component RailButton inherits FocusScope {
         border-color: Theme.accent;
         if root.active : Rectangle { x: -6px; y: 8px; width: 3px; height: 20px; border-radius: 2px; background: Theme.accent; }
         Image { x: (parent.width - 19px) / 2; y: (parent.height - 19px) / 2; width: 19px; height: 19px; source: root.icon; colorize: root.active ? Theme.accent-hover : ta.has-hover ? Theme.text : Theme.text-3; }
-        ta := TouchArea { clicked => { root.focus(); root.clicked(); } }
+        // マウスで押したときはフォーカスを移さない（枠はキーボードで来たときだけ。モックの :focus-visible）
+        ta := TouchArea { clicked => { root.clicked(); } }
     }
 }
 
@@ -101,7 +102,7 @@ export component MainScreen inherits Rectangle {
             horizontal-stretch: 1;
             background: Theme.bg;
             VerticalLayout {
-                ThreadView { vertical-stretch: 1; }
+                ThreadView { vertical-stretch: 1; top-pad: root.width <= 1100px ? 60px : 32px; }
                 if ComposerState.visible : ComposerPanel { }
             }
         }
