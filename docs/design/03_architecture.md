@@ -45,7 +45,8 @@ flowchart LR
 | Claude Code | `claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode bypassPermissions` を実行ごとに起動して読む。続きは `--resume <会話 ID>` |
 | ハーネスの中断 | SIGTERM のあと、5 秒待って SIGKILL |
 | シェル | `os/exec`。`Setpgid` でプロセスグループを作って起動する |
-| ファイル監視 | `github.com/fsnotify/fsnotify`。ワークツリーの中だけ |
+| ファイルの変化 | AI・シェルの実行の前と後にワークツリーを走査し（`.git` を除く。シンボリックリンクはたどらない）、大きさ・更新時刻・inode が変わったファイルの SHA-256 を比べる。同じセッションで実行が重なったら前の状態を共有する。fsnotify は Linux でサブディレクトリまで監視できず、ディレクトリごとに監視を足す仕組みが要るので使わない |
+| ファイルの読み書き | `os.Root`（ワークツリーを根にした操作）。`..`・絶対パス・外を指すシンボリックリンクは、途中で差し替えられても外へ出られない |
 | ログ | `log/slog` で標準エラーに出し、journald に任せる |
 | CLI | 標準の `flag`。サブコマンドは自前で振り分ける |
 | exe（後の版） | Slint 1.19 以降、Rust。下の「exe（後の版）」 |
@@ -60,8 +61,10 @@ flowchart LR
 | `internal/protocol` | WebSocket のメッセージ型（型の正） |
 | `internal/gateway` | WebSocket の受付、Origin 検査、トークン認証、同時接続1台の管理 |
 | `internal/webui` | `web/dist` の配信、セキュリティヘッダ |
+| `internal/id` | ULID の生成と、パスにつないでよい ID かの確認 |
 | `internal/token` | ペアリングトークンの生成・保存・照合（`serve` と `token` が使う） |
-| `internal/session` | セッションごとの AI・シェルの取りまとめ、中断、履歴保存の指示 |
+| `internal/dispatch` | 処理が共有する口：応答とイベントの送り先、実行の中断、セッションごとの開始と排他（巻き戻し・削除の最中に実行を始めさせない）、ファイルの変化の収集 |
+| `internal/session` | リクエストの振り分け（ディスパッチャ）、セッションごとの AI の取りまとめ、中断、履歴保存の指示 |
 | `internal/harness` | interface `Harness` と Pi・OpenCode・Claude Code の実装（`pi`・`opencode`・`claudecode` の下位パッケージ）、モデル一覧、サインインの仲介（各 CLI のログインを起動し、URL を取り出す） |
 | `internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
 | `internal/gitops` | clone・worktree・削除、失敗理由の整形 |

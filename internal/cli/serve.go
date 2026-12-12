@@ -16,8 +16,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/itiwoja/remoru/internal/dispatch"
+	"github.com/itiwoja/remoru/internal/filesvc"
 	"github.com/itiwoja/remoru/internal/gateway"
+	"github.com/itiwoja/remoru/internal/gitops"
 	"github.com/itiwoja/remoru/internal/protocol"
+	"github.com/itiwoja/remoru/internal/session"
+	"github.com/itiwoja/remoru/internal/shell"
 	"github.com/itiwoja/remoru/internal/store"
 	"github.com/itiwoja/remoru/internal/token"
 	"github.com/itiwoja/remoru/internal/webui"
@@ -69,18 +74,24 @@ func serve(ctx context.Context, env Env, version string) error {
 	}
 	go pruneJournal(ctx, st)
 
-	gw, inbound := gateway.New(st, token.FileSource{DataDir: dir}, gateway.DefaultConfig(version), nil)
-	// 操作の処理は #82（session）で入る。それまでは受け取ったリクエストに INTERNAL で応える
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case req := <-inbound:
-				gw.Send(gw.Response(req, nil, &protocol.ErrorBody{Code: protocol.ErrorCodeInternal, Message: "この操作はまだ使えません"}))
-			}
-		}
-	}()
+	dc := dispatch.New(st, nil)
+	shells := shell.New(dc)
+	gw, inbound := gateway.New(st, token.FileSource{DataDir: dir}, gateway.DefaultConfig(version), hostInfo{shells})
+	dc.Out = gw
+	watcher := filesvc.NewWatcher()
+	dc.Watcher = watcher
+	git := gitops.New(dc)
+	if n, err := git.RecoverInterruptedClones(ctx); err != nil {
+		slog.Error("中断された clone を直せません", "error", err)
+	} else if n > 0 {
+		slog.Warn("前回の終了時に clone 中だったリポジトリを failed にしました", "count", n)
+	}
+	d := session.NewDispatcher(dc)
+	d.Serial("repo", git)
+	d.Serial("tree", git)
+	d.Parallel("shell", shells)
+	d.Parallel("file", filesvc.New(dc, watcher))
+	go d.Run(ctx, inbound)
 
 	ui := webui.New(web.Dist())
 	if !ui.HasIndex() {
@@ -123,6 +134,12 @@ func serve(ctx context.Context, env Env, version string) error {
 	srv.Shutdown(sctx)
 	return nil
 }
+
+// hostInfo は conn.welcome と host.status に載せる情報。ハーネスは #81 で足す。
+type hostInfo struct{ shells *shell.Runner }
+
+func (hostInfo) Capabilities(context.Context) []protocol.HarnessKind { return nil }
+func (h hostInfo) ActiveRuns(context.Context) []protocol.ActiveRun   { return h.shells.ActiveRuns() }
 
 // Handler は WebSocket（/remoru）と Web の配信をまとめ、すべての応答にセキュリティのヘッダを付ける。
 func Handler(gw *gateway.Gateway, ui *webui.Server) http.Handler {
