@@ -4,9 +4,9 @@
 
 ```mermaid
 flowchart LR
-  exe["exe remoru-client\nSlint・Windows / Linux"]
   web["Web クライアント\nTypeScript・ブラウザ"]
-  subgraph host["remoru（Linux / WSL2・systemd）"]
+  exe["exe remoru-client（後の版）\nSlint・Windows / Linux"]
+  subgraph host["remoru（Go・Linux / WSL2・systemd）"]
     webui[webui 静的配信]
     gw[gateway]
     sess[session]
@@ -14,9 +14,9 @@ flowchart LR
     sh[shell]
     git[gitops]
     fs[filesvc]
-    st[(store redb)]
+    st[(store SQLite)]
   end
-  exe <-->|"ws://host:4649/remoru"| gw
+  exe -.->|"ws://host:4649/remoru"| gw
   web <-->|"wss（tailscale serve）"| gw
   web -->|"GET /"| webui
   gw --> sess --> har & sh & git & st
@@ -29,58 +29,56 @@ flowchart LR
 
 | 用途 | 採用 |
 |---|---|
-| 言語 | Rust（stable）＋ tokio |
-| exe の GUI | Slint 1.19 以降（`.slint` と Rust ロジックを分ける）。winit ＋ソフトウェア描画（`renderer-software`）。femtovg（OpenGL）は GPU ドライバの分だけで Windows の実メモリが 170〜205MB になり、80MB を超えるため使わない |
-| exe のフォント | M PLUS 2・M PLUS 1 Code（可変ウェイト）と、ロゴの「る」だけを切り出した Yuji Syuku を `import "x.ttf"` で埋め込む（すべて OFL。exe が約 8MB 増える）。CSS の行の高さは `line-height-factor` で合わせる（本文 1.297・カード 1.256・エディタ 1.337） |
-| exe の長い文字列 | Slint の TextInput は1行あたり約 10KB 使う（2MB のファイルで数百MB）。ファイル表示（SCR-012）とシェルの出力は1行を1要素にして `ListView` で見えている行だけ作る。会話の一覧も `ListView` |
+| 言語 | ホストは Go（最新の安定版）。標準ライブラリを優先し、足すライブラリは下の表のものだけ |
 | Web クライアント | TypeScript ＋ Vite。UI フレームワークは使わない |
-| Web の配信 | axum ＋ rust-embed（`web/dist` をホストのバイナリに埋め込む） |
-| 型の共有 | ts-rs で `remoru-protocol` の型から `web/src/protocol.gen.ts` を生成する |
-| WebSocket | ホスト axum、exe tokio-tungstenite。再接続は自前で書く |
-| シリアライズ | serde / serde_json |
-| 保存 | redb |
+| Web の配信 | `net/http` ＋ `embed`（`web/dist` をホストのバイナリに埋め込む）。圧縮は `github.com/klauspost/compress/gzhttp` |
+| 型の共有 | 正は Go の `internal/protocol` の struct。`tygo` で `web/src/protocol.gen.ts` を生成する。tygo で表せない判別共用体（`Part`）は、生成設定に TS の定義を手で書いて足す。JSON の形が Rust 版と同じことは、メッセージごとの JSON のゴールデンテストで確かめる |
+| WebSocket | `github.com/coder/websocket`。再接続はクライアントが自前で書く |
+| シリアライズ | `encoding/json` |
+| 保存 | SQLite（`modernc.org/sqlite`。cgo なし）。[04](04_data.md) |
+| ID | ULID（`github.com/oklog/ulid/v2`） |
 | git | git CLI を子プロセスで呼ぶ（clone・worktree） |
-| ハーネス共通 | trait `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、サインイン状態。ハーネスを足すときはこれを1つ実装する |
-| Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`、effort は `--thinking`（モデルの `thinkingLevelMap`） |
-| OpenCode | `opencode serve --hostname 127.0.0.1 --port <空き>` を子プロセスで起動し、パスワード付きの HTTP と SSE（`/api/event`）で話す（reqwest）。OpenCode Go などの認証は OpenCode に任せる |
+| ハーネス共通 | interface `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、サインイン状態。ハーネスを足すときはこれを1つ実装する |
+| Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`、effort は `--thinking`（モデルの `thinkingLevelMap`）。URL サインインは PTY（`github.com/creack/pty`）で動かす |
+| OpenCode | `opencode serve --hostname 127.0.0.1 --port <空き>` を子プロセスで起動し、パスワード付きの HTTP と SSE（`/api/event`）で話す（`net/http`）。OpenCode Go などの認証は OpenCode に任せる |
 | Claude Code | `claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode bypassPermissions` を実行ごとに起動して読む。続きは `--resume <会話 ID>` |
 | ハーネスの中断 | SIGTERM のあと、5 秒待って SIGKILL |
-| シェル | tokio::process。プロセスグループで起動する |
-| ファイル監視 | notify。ワークツリーの中だけ |
-| ログ | tracing。ホストは journald、exe は標準エラー |
-| exe の設定 | TOML。場所は dirs で決める |
+| シェル | `os/exec`。`Setpgid` でプロセスグループを作って起動する |
+| ファイル監視 | `github.com/fsnotify/fsnotify`。ワークツリーの中だけ |
+| ログ | `log/slog` で標準エラーに出し、journald に任せる |
+| CLI | 標準の `flag`。サブコマンドは自前で振り分ける |
+| exe（後の版） | Slint 1.19 以降、Rust。下の「exe（後の版）」 |
 
 ## コードの構成
 
-cargo workspace の3 crate と、npm の `web/`。依存は host・client・web から protocol への一方向だけ。ホストは `web/dist` を埋め込むので、`web/` を先にビルドする。
+リポジトリの直下に Go のモジュール（`go.mod`）を置き、npm の `web/` と並べる。依存は host と web から protocol への一方向だけ。ホストは `web/dist` を埋め込むので、`web/` を先にビルドする。
 
-| crate | モジュール | 役割 |
-|---|---|---|
-| remoru-protocol | messages | WebSocket のメッセージ型 |
-| remoru-host | gateway | WebSocket の受付、Origin 検査、トークン認証、同時接続1台の管理 |
-| | webui | `web/dist` の配信、セキュリティヘッダ |
-| | session | セッションごとの AI・シェルの取りまとめ、中断、履歴保存の指示 |
-| | harness | trait `Harness` と Pi・OpenCode・Claude Code の実装、モデル一覧、サインインの仲介（各 CLI のログインを起動し、URL を取り出す） |
-| | shell | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
-| | gitops | clone・worktree・削除、失敗理由の整形 |
-| | filesvc | ファイルの読み書き、変更の監視、保存時の衝突判定 |
-| | store | redb の読み書き |
-| | cli | `install` / `serve` / `token` / `dump` / `export` / `verify` |
-| remoru-client | ui | Slint の描画、テーマ・文字サイズ・辞書、OS 通知 |
-| | state | スレッド・ファイルツリー・接続状態・下書き |
-| | conn | WebSocket 接続、再接続、送信キュー |
-| | config | `config.toml` の読み書き |
-| web | ui / state / conn | client と同じ役割。保存先はブラウザ |
+| 場所 | 役割 |
+|---|---|
+| `cmd/remoru` | `main`。CLI の振り分け |
+| `internal/protocol` | WebSocket のメッセージ型（型の正） |
+| `internal/gateway` | WebSocket の受付、Origin 検査、トークン認証、同時接続1台の管理 |
+| `internal/webui` | `web/dist` の配信、セキュリティヘッダ |
+| `internal/session` | セッションごとの AI・シェルの取りまとめ、中断、履歴保存の指示 |
+| `internal/harness` | interface `Harness` と Pi・OpenCode・Claude Code の実装（`pi`・`opencode`・`claudecode` の下位パッケージ）、モデル一覧、サインインの仲介（各 CLI のログインを起動し、URL を取り出す） |
+| `internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
+| `internal/gitops` | clone・worktree・削除、失敗理由の整形 |
+| `internal/filesvc` | ファイルの読み書き、変更の監視、保存時の衝突判定 |
+| `internal/store` | SQLite の読み書きと移行 |
+| `internal/install` | `install` と実行者側ステップ |
+| `internal/cli` | `serve` / `token` / `dump` / `export` / `verify` |
+| `web/` | Web クライアント（ui / state / conn）。保存先はブラウザ。`web/embed.go` が `dist` を `embed` する |
+
+- Rust 版（ホスト・exe・protocol の crate）は main から外し、`v0.1.0-rc.2` のタグに残す。exe を作るときはそこから持ってくる
 
 ## 動き方
 
-- ホストは1プロセス。子プロセスはハーネス（Pi・Claude CLI・OpenCode サーバー）・git・シェルだけで、ほかは tokio のタスク
-- redb への書き込みは1つのストアタスクに集めて順に行う
+- ホストは1プロセス。子プロセスはハーネス（Pi・Claude CLI・OpenCode サーバー）・git・シェルだけで、ほかは goroutine
+- DB への書き込みは1つの goroutine（1つの接続）に集めて順に行う
 - ディスパッチャは `repo.*`・`tree.*` と `chat.send` を専用キューで順に処理し（git やサインイン確認を待つ間もほかを止めない）、`chat.abort` を含むほかはその場で処理する。`chat.send` を削除と直列化するのは、サインイン確認の途中に `tree.delete`・`repo.delete` が走って中断対象から漏れないようにするため
 - 履歴はチャンクを受け取ってから 500ms 以内に保存する（続けて来た本文はまとめて1回で書く）。クラッシュで失うのは最後の 500ms 分まで
 - ホストの起動時、`status: running` のまま残っているメッセージを `interrupted` に直す
 - クライアントの切断では AI・シェルの実行を止めない
-- exe は接続タスクと UI のイベントループをチャネルで分ける
 
 ## 配置
 
@@ -91,7 +89,7 @@ cargo workspace の3 crate と、npm の `web/`。依存は host・client・web 
 | パス | 中身 | 権限 |
 |---|---|---|
 | `~/.local/share/remoru/` | データディレクトリ | 0700 |
-| `~/.local/share/remoru/remoru.redb` | DB | 0600 |
+| `~/.local/share/remoru/remoru.db` | DB（横に `-wal`・`-shm` ができる） | 0600 |
 | `~/.local/share/remoru/token` | ペアリングトークン | 0600 |
 | `~/remoru/repos/` | リポジトリの既定保存先 | 0755 |
 | `/etc/systemd/system/remoru.service` | unit。`User=<実行者>`、`ExecStart=remoru host serve`、`Restart=on-failure` | — |
@@ -107,9 +105,17 @@ cargo workspace の3 crate と、npm の `web/`。依存は host・client・web 
 | `REMORU_DATA_DIR` | `~/.local/share/remoru` |
 | `REMORU_LOG_LEVEL` | `info` |
 
-### exe
+### exe（後の版）
 
-`config.toml`。Windows は `%APPDATA%\remoru\`、Linux は `~/.config/remoru/`（ファイル 0600・ディレクトリ 0700）。Windows では権限ビットを使わず、`%APPDATA%` の既定のユーザー ACL に任せる。保存は一時ファイルに書いてから rename する。
+初版では出さない。下は出すときのための記録（Rust ＋ Slint の実装は `v0.1.0-rc.2` のタグにある）。
+
+- exe の GUI は Slint 1.19 以降（`.slint` と Rust ロジックを分ける）。winit ＋ソフトウェア描画（`renderer-software`）。femtovg（OpenGL）は GPU ドライバの分だけで Windows の実メモリが 170〜205MB になり、80MB を超えるため使わない
+- フォントは M PLUS 2・M PLUS 1 Code（可変ウェイト）と、ロゴの「る」だけを切り出した Yuji Syuku を `import "x.ttf"` で埋め込む（すべて OFL。exe が約 8MB 増える）。CSS の行の高さは `line-height-factor` で合わせる（本文 1.297・カード 1.256・エディタ 1.337）
+- Slint の TextInput は1行あたり約 10KB 使う（2MB のファイルで数百MB）。ファイル表示（SCR-012）とシェルの出力は1行を1要素にして `ListView` で見えている行だけ作る。会話の一覧も `ListView`
+- WebSocket は tokio-tungstenite。接続タスクと UI のイベントループをチャネルで分ける。ログは標準エラー
+- 型は Go の `internal/protocol` に合わせて Rust 側に用意する（生成の方法は exe を作るときに決める）
+
+設定は `config.toml`。Windows は `%APPDATA%\remoru\`、Linux は `~/.config/remoru/`（ファイル 0600・ディレクトリ 0700）。Windows では権限ビットを使わず、`%APPDATA%` の既定のユーザー ACL に任せる。保存は一時ファイルに書いてから rename する。
 
 ```toml
 [[hosts]]            # 接続先ごとに1つ
@@ -157,13 +163,14 @@ effort = "medium"    # 無ければ省く
 | `remoru host serve` | 本体。systemd から起動する |
 | `remoru host token --show / --reissue / --revoke` | トークンの表示・再発行・失効 |
 | `remoru host token --link` | トークン付きの Web リンクを出す。人に送らないよう添える |
-| `remoru host dump [--out FILE]` | DB 全体を JSON Lines に出す。稼働中でも使える |
+| `remoru host dump [--out FILE]` | DB の一貫した写しを 1 ファイルに書く。稼働中でも使える |
 | `remoru host export` | スレッドごとに人が読める形で出す |
 | `remoru host verify` | DB の整合性（参照切れ・チャンク数・壊れた JSON）を調べる |
 
-- `dump` / `export` / `verify` はまず DB を直接開く。redb は 1 プロセスしか開けないので、`serve` が稼働中で開けなければ、`serve` がデータディレクトリに作る `admin.sock`（Unix ドメインソケット、0600）に 1 行のコマンド（`dump` / `export` / `verify`）を送り、結果を受け取る。DB は 1 つの読み取りトランザクションで読むので、稼働中でも一貫した内容になる。結果は全件をためずに逐次送る（1 行 1 フレームの JSON。`dump` は 1 行、`export` はファイルの開始・本文の断片（64KiB 以下）・終了、`verify` は 1 問題ごと。最後に `done`）。`verify` は値本体を持たず、参照の情報とチャンク長だけを集める。`serve` は保守処理を同時に 1 件だけ受け付け、2 件目はすぐ「実行中」で断る。接続は同時 4 つまでで、超えた接続はすぐ閉じる。コマンド行は 256 バイト以内で 5 秒以内に届かなければ閉じる。`dump --out` は同じディレクトリの一時ファイルに書いて成功後に置き換え、出力先が DB 自身（リンク・ハードリンクを含む）なら断る。`export` の書き出しは、出力先ルートを開いた FD から 1 段ずつリンクをたどらずに開き、既存のファイルは切り詰めず、同じディレクトリの一時ファイルに書いて `FileEnd` で置き換える（失敗したら一時ファイルを消す）。シェル出力の UTF-8 の持ち越しはメッセージごとに閉じる。出力のファイル名・ディレクトリ名は 255 バイトに収まるよう UTF-8 の境界で切り詰め、切ったときは元の名前の 8 桁のハッシュを付ける
-- `dump` は 1 行に 1 キー。`{"key": "<キー。数値の部分は 10 進>", "raw_key": "<base64>", "value": <JSON>}`、シェル出力は `value` の代わりに `"bytes": "<base64>"`。`raw_key` で元のキーに戻せる（入れ直しに使う）
-- `export [--out DIR]` はスレッドごとに `DIR/<リポジトリ名>/<ブランチ>.md` を書く。既定の `DIR` は `./remoru-export`
+- `dump` / `export` / `verify` は DB を読み取り専用で直接開く。WAL なので `serve` の稼働中でも開け、1 つの読み取りトランザクションで読むので一貫した内容になる。`serve` との通信（ソケットなど）は使わない
+- `dump [--out FILE]` は `VACUUM INTO` で DB の一貫した写しを 1 ファイルに書く。既定の `FILE` は `./remoru-<日時>.db`。出力先がすでにあれば断る（DB 自身を含む）。戻すときはサービスを止めて `remoru.db` を置き換え、`-wal`・`-shm` を消す
+- `export [--out DIR]` はスレッドごとに `DIR/<リポジトリ名>/<ブランチ>.md` を書く。既定の `DIR` は `./remoru-export`。書き出しは、出力先ルートを開いた FD から 1 段ずつリンクをたどらずに開き、既存のファイルは切り詰めず、同じディレクトリの一時ファイルに書いてから置き換える（失敗したら一時ファイルを消す）。シェル出力の UTF-8 の持ち越しはメッセージごとに閉じる。出力のファイル名・ディレクトリ名は 255 バイトに収まるよう UTF-8 の境界で切り詰め、切ったときは元の名前の 8 桁のハッシュを付ける
+- `verify` は `PRAGMA integrity_check`・`PRAGMA foreign_key_check` と、JSON の列が壊れていないか（`json_valid`）、シェル出力のチャンク数と `output_bytes` が合うかを調べる
 - `verify` は問題を 1 件 1 行で出し、問題があれば終了コード 1 で終わる
 - トークンの認証は `conn.hello` ごとにトークンファイルを読み直す（書き込みは一時ファイル＋`rename`）。`serve` の稼働中でも `--reissue` / `--revoke` が即座に効く
 - `--revoke` はトークンファイルを空にして `conn.hello` を全拒否する。復帰は `--reissue`（ファイルが無ければ勝手に生成し直すので、失効に削除は使わない）
@@ -195,7 +202,7 @@ effort = "medium"    # 無ければ省く
 - `--no-serve` は 4 の `tailscale serve` をしない（常駐はさせる）。`--no-wsl-task` は 5 をしない
 - 実行者のホーム・uid は `/etc/passwd` から、ログインシェルの `PATH` は `sudo -u <実行者> -i printenv PATH` で取る。取れなければ今の `PATH` を使い、そう表示する
 - データディレクトリ・リポジトリ置き場・DB・トークンの作成と書き込みは、root ではなく実行者の権限で行う（実行ファイルを `runuser` / `setpriv` / `sudo -u` で再実行する隠しサブコマンド `remoru host install-user-step`）。root が書くのは unit と、`systemctl`・`tailscale`・`schtasks.exe` の実行だけで、実行者のパスを chown しない。`--data-dir` と `--repos-root` は、同じ場所や入れ子にしない。実行者側ステップはシンボリックリンクを解決した実体で、同一・入れ子と `/mnt/*` を作成の前に拒否する
-- 実行者側ステップは、導入に成功したときの `repos_root` をデータディレクトリの `install.json`（0600）にも書く。稼働中は DB を serve が開いていて読めないので、`--repos-root` を付けた再実行は、この値と同じときだけ通し、違うとき・ファイルが無い（古い導入）ときは `sudo systemctl stop remoru` を案内して中断する
+- `--repos-root` を付けた再実行は、DB の `config.repos_root`（稼働中でも読み取り専用で読める）と同じときだけ通し、違うときは `sudo systemctl stop remoru` を案内して中断する
 - 2 回目以降の実行でも壊さない。トークンは作り直さず、unit が変わったときだけサービスを再起動する
 - WSL2 の判定：`/proc/sys/fs/binfmt_misc/WSLInterop` か `WSL_DISTRO_NAME` があれば WSL2。PID 1 が systemd でなければ systemd 無効
 - WSL2 では Tailscale を WSL2 の中に入れる
@@ -205,22 +212,21 @@ effort = "medium"    # 無ければ省く
 1. （WSL2 のみ）systemd を有効にし、WSL2 の中に Tailscale を入れてログインする
 2. （初回のみ）Tailscale の管理画面で MagicDNS と HTTPS 証明書を有効にする
 3. `remoru` を置いて `sudo remoru host install` を実行し、トークンと Web リンクを控える
-4. exe なら `remoru-client` を起動してアドレスとトークンを入れる。Web ならリンクを開いてトークンを入れる（`token --link` のリンクなら不要）
+4. Web のリンクを開いてトークンを入れる（`token --link` のリンクなら不要）
 5. AI にサインインする（ホストでログイン済みの CLI はそのまま使えるので不要）
 6. 常に使うなら、Windows の電源設定でスリープを切る（WSL2 のみ）
 
 ### 配布
 
-- `v*` のタグを push すると、GitHub Actions が下の 3 つを作り、GitHub Releases の下書きに置く。版に `-` が入るタグ（`v0.1.0-rc.1` など）はプレリリースにする。公開は手で行う
-- ホストと Linux の exe は Ubuntu 22.04 でビルドする（glibc 2.35 以降で動く。WSL2 の Ubuntu 22.04 を含む）
+- `v*` のタグを push すると、GitHub Actions が下のファイルを作り、GitHub Releases の下書きに置く。版に `-` が入るタグ（`v0.1.0-rc.1` など）はプレリリースにする。公開は手で行う
+- ホストは `CGO_ENABLED=0` で静的にビルドする（glibc の版を問わない）
 
 | ファイル | 中身 |
 |---|---|
-| `remoru-<版>-x86_64-linux.tar.gz` | ホスト。実行ファイルは `remoru`（crate 名は `remoru-host`）。Web を埋め込む |
-| `remoru-client-<版>-x86_64-linux.tar.gz` | Linux の exe |
-| `remoru-client-<版>-x86_64-windows.zip` | Windows の exe |
-| `SHA256SUMS` | 上の 3 つの SHA-256 |
+| `remoru-<版>-x86_64-linux.tar.gz` | ホスト。実行ファイルは `remoru`。Web を埋め込む |
+| `SHA256SUMS` | 上のファイルの SHA-256 |
 
+- exe のファイル（`remoru-client-…`）は exe を出す版で足す
 - 手順書は `docs/setup.md` の 1 ページ（上の「手順書」の順）
 
 ## 障害時の動き
