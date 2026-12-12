@@ -60,6 +60,7 @@ flowchart LR
 | `internal/protocol` | WebSocket のメッセージ型（型の正） |
 | `internal/gateway` | WebSocket の受付、Origin 検査、トークン認証、同時接続1台の管理 |
 | `internal/webui` | `web/dist` の配信、セキュリティヘッダ |
+| `internal/token` | ペアリングトークンの生成・保存・照合（`serve` と `token` が使う） |
 | `internal/session` | セッションごとの AI・シェルの取りまとめ、中断、履歴保存の指示 |
 | `internal/harness` | interface `Harness` と Pi・OpenCode・Claude Code の実装（`pi`・`opencode`・`claudecode` の下位パッケージ）、モデル一覧、サインインの仲介（各 CLI のログインを起動し、URL を取り出す） |
 | `internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |

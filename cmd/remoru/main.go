@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/itiwoja/remoru/internal/cli"
 )
 
 // version はリリースのビルドで -ldflags "-X main.version=…" で入れる。
@@ -37,8 +39,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		switch args[1] {
-		case "install", "serve", "token", "dump", "export", "verify":
-			// 各コマンドは M7 の Issue（#79・#83）で足す
+		case "serve":
+			return cli.Serve(args[2:], cli.OSEnv, version, stderr)
+		case "token":
+			return cli.Token(args[2:], cli.OSEnv, stdout, stderr)
+		case "install", "dump", "export", "verify":
+			// 各コマンドは #83 で足す
 			fmt.Fprintf(stderr, "remoru host %s は Go 版にまだありません\n", args[1])
 			return 1
 		}
