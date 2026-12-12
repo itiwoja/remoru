@@ -4,7 +4,10 @@ go 1.27
 
 tool github.com/gzuidhof/tygo
 
-require modernc.org/sqlite v1.64.0
+require (
+	github.com/coder/websocket v1.8.16
+	modernc.org/sqlite v1.64.0
+)
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect

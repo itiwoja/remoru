@@ -17,7 +17,8 @@ func TestRun(t *testing.T) {
 		{[]string{"--help"}, 0, "使い方", ""},
 		{nil, 2, "", "使い方"},
 		{[]string{"host"}, 2, "", "使い方"},
-		{[]string{"host", "serve"}, 1, "", "まだありません"},
+		{[]string{"host", "dump"}, 1, "", "まだありません"},
+		{[]string{"host", "token", "--bogus"}, 2, "", "flag provided but not defined"},
 		{[]string{"nope"}, 2, "", "知らないコマンド"},
 	}
 	for _, c := range cases {
