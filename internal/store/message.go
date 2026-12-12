@@ -58,9 +58,14 @@ func insertMessage(ctx context.Context, tx *sql.Tx, sessionID string, msg NewMes
 		h := string(*msg.Harness)
 		harness = &h
 	}
-	return scanMessage(tx.QueryRowContext(ctx, `INSERT INTO messages (session_id, seq, role, kind, content, harness, model, effort, status, exit_code, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING `+messageCols,
-		sessionID, seq, msg.Role, msg.Kind, msg.Content, harness, msg.Model, msg.Effort, msg.Status, msg.ExitCode, msg.CreatedAt))
+	// シェルは出力が来る前から 0 バイト・切り捨て無しとして持つ（hist の表示で区別しないため）
+	var outBytes, outTrunc any
+	if msg.Kind == protocol.HistKindShell {
+		outBytes, outTrunc = 0, false
+	}
+	return scanMessage(tx.QueryRowContext(ctx, `INSERT INTO messages (session_id, seq, role, kind, content, harness, model, effort, status, exit_code, output_bytes, output_truncated, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING `+messageCols,
+		sessionID, seq, msg.Role, msg.Kind, msg.Content, harness, msg.Model, msg.Effort, msg.Status, msg.ExitCode, outBytes, outTrunc, msg.CreatedAt))
 }
 
 // AppendMessage はメッセージを追加する。seq の採番と last_activity_at の更新を同じトランザクションで行う。
