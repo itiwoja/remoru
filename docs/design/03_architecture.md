@@ -30,6 +30,7 @@ flowchart LR
 | 用途 | 採用 |
 |---|---|
 | 言語 | ホストは Go（最新の安定版）。標準ライブラリを優先し、足すライブラリは下の表のものだけ |
+| Web のフォント | M PLUS 2・M PLUS 1 Code の TTF（exe と共有）を `web/src/style.css` の `@font-face` から参照し、Vite が `web/dist/assets/` に書き出してホストに埋め込む。CSP（`default-src 'self'`）が Google Fonts と `data:` のフォントを止めるため、`client.html` の `<link>` は使わない（ホストのバイナリが約 8MB 増える）。TTF は今 `crates/remoru-client/fonts/` にあり、Rust 版を main から外すときにリポジトリ直下の `fonts/` へ移す。ホストは `.ttf` を `font/ttf` で返す |
 | Web クライアント | TypeScript ＋ Vite。UI フレームワークは使わない |
 | Web の配信 | `net/http` ＋ `embed`（`web/dist` をホストのバイナリに埋め込む）。圧縮は `github.com/klauspost/compress/gzhttp` |
 | 型の共有 | 正は Go の `internal/protocol` の struct。`tygo` で `web/src/protocol.gen.ts` を生成する。tygo で表せない判別共用体（`Part`）は、生成設定に TS の定義を手で書いて足す。JSON の形が Rust 版と同じことは、メッセージごとの JSON のゴールデンテストで確かめる |

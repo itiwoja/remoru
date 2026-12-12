@@ -39,6 +39,8 @@ pub struct DisplayRow {
     pub selected: bool,
     pub expanded: bool,
     pub tree: bool,
+    /// ワークツリーの並びの最後（モックでは下に 6px の余白が付く）
+    pub last: bool,
     pub can_add: bool,
     pub can_delete: bool,
 }
@@ -63,9 +65,10 @@ pub fn display_rows(model: &AppModel) -> Vec<DisplayRow> {
             selected: false,
             expanded,
             tree: false,
+            last: false,
         });
         if expanded && let Some(trees) = model.main.sidebar.trees.get(&repo.repo_id) {
-            for tree in trees {
+            for (i, tree) in trees.iter().enumerate() {
                 out.push(DisplayRow {
                     name: if tree.is_main {
                         repo.name.clone()
@@ -84,6 +87,7 @@ pub fn display_rows(model: &AppModel) -> Vec<DisplayRow> {
                     }),
                     expanded: false,
                     tree: true,
+                    last: i + 1 == trees.len(),
                     can_add: false,
                     can_delete: !tree.is_main
                         && tree.session_id.as_ref().is_some_and(|s| !s.is_empty()),
@@ -107,6 +111,7 @@ pub fn sync(window: &ui::AppWindow, model: &AppModel) {
                 selected: r.selected,
                 expanded: r.expanded,
                 tree: r.tree,
+                last: r.last,
                 can_add: r.can_add,
                 can_delete: r.can_delete,
             })

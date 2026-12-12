@@ -1,12 +1,17 @@
 import { Theme } from "theme.slint";
 import { Tr } from "strings.slint";
-import { ImeInput } from "widgets.slint";
+import { FieldInput } from "widgets.slint";
+import { FieldLabel } from "delete-confirm.slint";
 export global TreeCreateState { in property <bool> visible: false; }
 export component TreeCreateForm inherits VerticalLayout {
     in-out property <string> branch;
     in-out property <string> base;
-    Text { text: Tr.s.tree-branch; color: Theme.text; }
-    ImeInput { height: 32px; text <=> root.branch; }
-    Text { text: Tr.s.tree-base-branch; color: Theme.text; }
-    ImeInput { height: 32px; text <=> root.base; }
+    spacing: 0px;
+    FieldLabel { text: Tr.s.tree-branch; }
+    Rectangle { height: 4px; }
+    FieldInput { mono: true; text <=> root.branch; }
+    Rectangle { height: 22px; }
+    FieldLabel { text: Tr.s.tree-base-branch; }
+    Rectangle { height: 4px; }
+    FieldInput { mono: true; text <=> root.base; }
 }
