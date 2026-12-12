@@ -13,11 +13,11 @@ DB に置かないもの：
 
 - ドライバは `modernc.org/sqlite`（純 Go。cgo を使わず、静的な単一バイナリにする）
 - 開くたびに `PRAGMA journal_mode=WAL`・`foreign_keys=ON`・`busy_timeout=5000`・`synchronous=NORMAL` を設定する
-- 書き込みは 1 つの接続（1 つの goroutine）に集めて順に行う。読み取りは別の接続のプールで行い、書き込みを待たない
+- 書き込みは 1 つの接続（`SetMaxOpenConns(1)`）に集めて順に行う。トランザクションは `BEGIN IMMEDIATE` で始める。読み取りは別の接続のプール（`query_only`）で行い、書き込みを待たない
 - WAL なので、`serve` の稼働中でも別のプロセス（`dump` / `export` / `verify`）が読み取り専用で開いて一貫した内容を読める
 - `repo_id` と `session_id` は ULID（TEXT）
 - 時刻は UTC の epoch ミリ秒（INTEGER）
-- 構造のある値（パートの中身・ジャーナルのイベント・`harness_sessions`・ホスト設定の値）は UTF-8 の JSON（TEXT）。読んだときに足りないフィールドは既定値で埋める。シェル出力だけは BLOB
+- 構造のある値（パートの中身・ジャーナルの data・`harness_sessions`・ホスト設定の値）は UTF-8 の JSON（TEXT）。読んだときに足りないフィールドは既定値で埋める。シェル出力だけは BLOB
 - 削除は物理削除だけ。親の行を消したら子の行は `ON DELETE CASCADE` で消える
 - ブランチ名は TEXT のまま持ち、`/` で分けない
 
@@ -45,7 +45,7 @@ DB に置かないもの：
 | `repo_id` | TEXT | `repos.id`（`ON DELETE CASCADE`） |
 | `branch` | TEXT | |
 | `worktree_path` | TEXT | |
-| `last_seq` | INTEGER | このセッションで最後に振った `seq` |
+| `last_seq` | INTEGER | このセッションで最後に振った `seq`。セッションを作ったときは 0 |
 | `harness_sessions` | TEXT | ハーネスごとの会話 ID の JSON。`{ "pi": "…", "claude-code": "…" }`。続きから再開するのに使う |
 | `rewind_generation` | INTEGER | 巻き戻し回数。旧実行が後から `harness_sessions` を書き戻すのを防ぐ世代番号 |
 | `created_at` | INTEGER | |
@@ -78,12 +78,12 @@ AI の応答を、届いた順に追記で持つ。大きな JSON を書き直�
 
 | 列 | 型 | 中身 |
 |---|---|---|
-| `session_id`・`seq` | | `messages` への外部キー（`ON DELETE CASCADE`） |
+| `session_id`・`seq` | | `messages` への外部キー（`ON DELETE CASCADE`）。親のメッセージが無ければ書かない |
 | `part_no` | INTEGER | 応答の中の連番 |
 | `kind` | TEXT | 下の表 |
 | `data` | TEXT | 下の表のフィールドの JSON |
 
-- `PRIMARY KEY (session_id, seq, part_no)`
+- `PRIMARY KEY (session_id, seq, part_no)`。`data` には `kind` 以外のフィールドを入れる
 
 | `kind` | フィールド | 画面 |
 |---|---|---|
@@ -109,7 +109,8 @@ AI の応答を、届いた順に追記で持つ。大きな JSON を書き直�
 | 列 | 型 | 中身 |
 |---|---|---|
 | `seq` | INTEGER PRIMARY KEY AUTOINCREMENT | 通し番号。`AUTOINCREMENT` なので、掃除して空になっても番号は戻らない |
-| `event` | TEXT | イベントの JSON |
+| `type` | TEXT | イベントの `type`（`chat.done` など） |
+| `data` | TEXT | イベントの data の JSON |
 | `created_at` | INTEGER | |
 
 ### `config`
