@@ -1367,8 +1367,11 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
   function submit(text: string): boolean {
     const sent = submitInner(text);
-    // 送ったら会話の一番下へ移す（描画が済んでから）
-    if (sent) requestAnimationFrame(() => (threadEl.scrollTop = threadEl.scrollHeight));
+    // 送ったら会話の一番下へ移し、以後の出力にも付いていく（描画が済んでから）
+    if (sent) {
+      followBottom = true;
+      requestAnimationFrame(scrollThreadToBottom);
+    }
     return sent;
   }
 
@@ -1837,6 +1840,33 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     }
   }
 
+  // 一番下を見ている間は、出力が増えるたびに一番下へ付いていく。上へ戻したらやめる
+  const FOLLOW_THRESHOLD_PX = 40;
+  let followBottom = true;
+  function scrollThreadToBottom(): void {
+    threadEl.scrollTop = threadEl.scrollHeight;
+  }
+  threadEl.addEventListener(
+    "scroll",
+    () => {
+      followBottom =
+        threadEl.scrollHeight - threadEl.scrollTop - threadEl.clientHeight <= FOLLOW_THRESHOLD_PX;
+    },
+    { passive: true, signal },
+  );
+  let followFrame = 0;
+  function followIfNeeded(): void {
+    if (disposed || !followBottom || followFrame) return;
+    followFrame = requestAnimationFrame(() => {
+      followFrame = 0;
+      if (!disposed && followBottom) scrollThreadToBottom();
+    });
+  }
+  const followObserver = new MutationObserver(followIfNeeded);
+  followObserver.observe(threadEl, { childList: true, subtree: true, characterData: true });
+  // 図（img）が読み込まれて高さが変わったときも付いていく
+  threadEl.addEventListener("load", followIfNeeded, { capture: true, signal });
+
   const threadObserver = new MutationObserver(() => {
     if (disposed || isMutatingThread) return;
     if (editingState && !threadEl.contains(editingState.wrapEl)) {
@@ -2224,6 +2254,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       ac.abort();
       unsubMessage();
       threadObserver.disconnect();
+      followObserver.disconnect();
+      if (followFrame) cancelAnimationFrame(followFrame);
       for (const timer of copyTimers) {
         clearTimeout(timer);
       }

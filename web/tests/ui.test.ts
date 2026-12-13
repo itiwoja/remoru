@@ -18,7 +18,6 @@ function loadBodyFromIndexHtml(): void {
   document.body.innerHTML = bodyHtml;
   document.body.className = "";
   document.documentElement.removeAttribute("data-theme");
-  document.documentElement.removeAttribute("data-fs");
   document.documentElement.removeAttribute("style");
   document.documentElement.lang = "ja";
 }
@@ -453,15 +452,17 @@ describe("Web UI (#9)", () => {
   });
 
   describe("7. SCR-014 設定とスラッシュコマンド", () => {
-    it("言語・文字サイズ・テーマは localStorage(remoru.ui) から復元され、送信は Enter のみ", () => {
+    it("言語・テーマは localStorage(remoru.ui) から復元され、送信は Enter のみ", () => {
       localStorage.setItem(
         "remoru.ui",
-        JSON.stringify({ lang: "en", fontSize: "large", theme: "dark" }),
+        JSON.stringify({ lang: "en", fontSize: "small", theme: "dark" }),
       );
       ui = initUi({});
 
       expect(document.documentElement.lang).toBe("en");
-      expect(document.documentElement.dataset.fs).toBe("large");
+      // 文字の大きさの設定は無くなった（古い保存値は読み捨てる）
+      expect(document.documentElement.dataset.fs).toBeUndefined();
+      expect("fontSize" in ui.getSettings()).toBe(false);
       expect(document.documentElement.dataset.theme).toBe("dark");
       expect("sendKey" in ui.getSettings()).toBe(false);
 
@@ -518,7 +519,7 @@ describe("Web UI (#9)", () => {
       expect(ui.handleSlashCommand("/nope")).toContain("不明なコマンド");
     });
 
-    it("SCR-014 設定：言語・文字サイズ・テーマが即反映され localStorage(remoru.ui) に残る（送信キーは無い）", () => {
+    it("SCR-014 設定：言語・テーマが即反映され localStorage(remoru.ui) に残る（送信キーは無い）", () => {
       ui = initUi({});
       document.getElementById("railSettings")!.click();
       expect(document.getElementById("settings")!.classList.contains("open")).toBe(true);
@@ -530,8 +531,7 @@ describe("Web UI (#9)", () => {
       expect(document.documentElement.lang).toBe("en");
       expect(document.getElementById("settingsTitle")!.textContent).toBe(t("en", "settings.title"));
 
-      document.querySelector<HTMLButtonElement>('#fontSizeSwitch button[data-fs="small"]')!.click();
-      expect(document.documentElement.dataset.fs).toBe("small");
+      expect(document.getElementById("fontSizeSwitch")).toBeNull();
       document.querySelector<HTMLButtonElement>('#themeSwitch button[data-theme="dark"]')!.click();
       expect(document.documentElement.dataset.theme).toBe("dark");
       expect(
@@ -540,7 +540,6 @@ describe("Web UI (#9)", () => {
 
       expect(JSON.parse(localStorage.getItem("remoru.ui")!)).toMatchObject({
         lang: "en",
-        fontSize: "small",
         theme: "dark",
       });
       // 送信は Enter のまま
@@ -677,7 +676,6 @@ describe("Web UI (#9)", () => {
         "pane-general",
         "pane-providers",
         "langSwitch",
-        "fontSizeSwitch",
         "themeSwitch",
       ];
       for (const id of requiredIds) {
@@ -719,7 +717,7 @@ describe("Web UI (#9)", () => {
       expect(document.getElementById("extSearch")).toBeNull();
     });
 
-    it("主要 CSS 変数と 3 段階の文字サイズ（13 / 14 / 15.5px）が style.css に定義されている", async () => {
+    it("主要 CSS 変数と文字の大きさ（15.5px）が style.css に定義されている", async () => {
       const fsMod = "node:fs";
       const urlMod = "node:url";
       const pathMod = "node:path";
@@ -768,9 +766,8 @@ describe("Web UI (#9)", () => {
 
       expect(css).toContain('data-theme="dark"');
       expect(css).toContain('data-theme="system"');
-      expect(css).toContain("13px");
-      expect(css).toContain("14px");
-      expect(css).toContain("15.5px");
+      expect(css).toContain("font: 15.5px/1.6 var(--sans)");
+      expect(css).not.toContain("data-fs");
     });
   });
 

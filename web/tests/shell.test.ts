@@ -552,7 +552,7 @@ describe("SCR-005 シェルモードとシェルカード", () => {
     expect(firstCard?.querySelector(".shell-truncated")).toBeNull();
   });
 
-  it("実行中に設定（言語・文字サイズ・テーマ）を変えてもカード・出力・終了状態が残る", async () => {
+  it("実行中に設定（言語・テーマ）を変えてもカード・出力・終了状態が残る", async () => {
     uiController = initUi();
     const existingHistory: HistMessage[] = [
       {
@@ -606,8 +606,7 @@ describe("SCR-005 シェルモードとシェルカード", () => {
       }),
     );
 
-    // 実行中に文字サイズ・テーマ・言語を変更して applyI18n() のスレッド再描画を起こす
-    uiController.setSettings({ fontSize: "large" });
+    // 実行中にテーマ・言語を変更して applyI18n() のスレッド再描画を起こす
     uiController.setSettings({ theme: "dark" });
     uiController.setSettings({ lang: "en" });
     await Promise.resolve();

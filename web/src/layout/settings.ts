@@ -1,7 +1,7 @@
 import { type Lang, UI_STORAGE_KEY } from "../core";
 import type { UiSettings } from "./types";
 
-/** 画面の設定（言語・文字の大きさ・テーマ・ペインの幅と開閉）を localStorage に保存する。 */
+/** 画面の設定（言語・テーマ・ペインの幅と開閉）を localStorage に保存する。 */
 
 export const CLOSE_GAP = 60;
 export const MAIN_MIN = 360;
@@ -10,7 +10,6 @@ export const DEFAULT_FILES_W = 400;
 
 const DEFAULT_SETTINGS: UiSettings = {
   lang: "ja",
-  fontSize: "medium",
   theme: "system",
   sidebarWidth: DEFAULT_SIDEBAR_W,
   filePaneWidth: DEFAULT_FILES_W,
@@ -31,10 +30,6 @@ export function loadSettings(): UiSettings {
           : "ja";
     return {
       lang: savedLang,
-      fontSize:
-        parsed.fontSize === "small" || parsed.fontSize === "large" || parsed.fontSize === "medium"
-          ? parsed.fontSize
-          : "medium",
       theme:
         parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "system"
           ? parsed.theme

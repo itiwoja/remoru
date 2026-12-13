@@ -53,10 +53,6 @@
     --accent-line: #7a4527;
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 20px rgba(0, 0, 0, .35);
   }
-  html[data-fs="small"] body { font-size: 13px; }
-  html[data-fs="large"] body { font-size: 15.5px; }
-  html[data-fs="small"] .md { font-size: 13px; }
-  html[data-fs="large"] .md { font-size: 15.5px; }
   :root[data-theme="dark"] .mermaid-box { background: #2f2a25; }
   :root[data-theme="dark"] .brand-mark rect[fill] { fill: #2b251f; }
   * { box-sizing: border-box; }
@@ -64,7 +60,7 @@
   body {
     background: var(--bg);
     color: var(--text);
-    font: 14px/1.6 var(--sans);
+    font: 15.5px/1.6 var(--sans);
     display: flex;
     overflow: hidden;
   }
@@ -843,7 +839,7 @@
   .preview-error pre { margin: 8px 0 0; font: 12px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; }
   /* Markdown */
   .md {
-    padding: 20px 22px 32px; font-size: 14px; line-height: 1.75; color: var(--text); overflow-wrap: anywhere;
+    padding: 20px 22px 32px; font-size: 15.5px; line-height: 1.75; color: var(--text); overflow-wrap: anywhere;
     -webkit-user-select: text; user-select: text;
   }
   .md > :first-child { margin-top: 0; }
@@ -1050,15 +1046,6 @@
           </div>
         </div>
         <div class="setting-group">
-          <div class="field-label" data-i18n="fontSize"></div>
-          <div class="field-desc" data-i18n="fontSizeDesc"></div>
-          <div class="segmented cols3" id="fontSizeSwitch">
-            <button data-fs="small" data-i18n="fontSizeSmall"></button>
-            <button data-fs="medium" data-i18n="fontSizeMedium"></button>
-            <button data-fs="large" data-i18n="fontSizeLarge"></button>
-          </div>
-        </div>
-        <div class="setting-group">
           <div class="field-label" data-i18n="theme"></div>
           <div class="field-desc" data-i18n="themeDesc"></div>
           <div class="segmented cols3" id="themeSwitch">
@@ -1168,11 +1155,6 @@ const I18N = {
     emptySub: "{host} の {path} で作業します",
     language: "言語",
     languageDesc: "画面に表示する言語を選びます",
-    fontSize: "文字の大きさ",
-    fontSizeDesc: "会話と入力欄の文字の大きさを変えます",
-    fontSizeSmall: "小",
-    fontSizeMedium: "標準",
-    fontSizeLarge: "大",
     theme: "外観",
     themeDesc: "ダーク・ライト・システムから選びます",
     themeLight: "ライト",
@@ -1304,11 +1286,6 @@ const I18N = {
     emptySub: "Working in {path} on {host}",
     language: "Language",
     languageDesc: "Choose the language used in the interface",
-    fontSize: "Text size",
-    fontSizeDesc: "Change the size of chat and input text",
-    fontSizeSmall: "Small",
-    fontSizeMedium: "Medium",
-    fontSizeLarge: "Large",
     theme: "Appearance",
     themeDesc: "Choose light, dark, or system",
     themeLight: "Light",
@@ -1431,7 +1408,6 @@ projects.forEach((p) => {
 
 const state = {
   lang: load("lang") || "ja",
-  fontSize: load("fontSize") || "medium",
   theme: load("theme") || "system",
   harness: "pi",
   effort: load("effort") || "medium",
@@ -1544,11 +1520,7 @@ function loadThread() {
 }
 
 /* ---- 文言の適用 ---- */
-/* ---- 一般設定：文字・外観・送信 ---- */
-function applyFontSize() {
-  document.documentElement.dataset.fs = state.fontSize;
-  document.querySelectorAll("#fontSizeSwitch button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.fs === state.fontSize));
-}
+/* ---- 一般設定：外観・送信 ---- */
 function applyTheme() {
   const dark = state.theme === "dark" || (state.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -1567,7 +1539,6 @@ function applyI18n() {
   document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => (el.placeholder = t(el.dataset.i18nPlaceholder)));
   document.querySelectorAll("#langSwitch button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.lang === state.lang));
   glide($("langThumb"), $("langSwitch").querySelector('[aria-pressed="true"]'));
-  applyFontSize();
   applyTheme();
   renderProjects();
   renderEffort();
@@ -3191,13 +3162,6 @@ $("langSwitch").addEventListener("click", (e) => {
   state.lang = b.dataset.lang;
   save("lang", state.lang);
   applyI18n();
-});
-$("fontSizeSwitch").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  state.fontSize = b.dataset.fs;
-  save("fontSize", state.fontSize);
-  applyFontSize();
 });
 $("themeSwitch").addEventListener("click", (e) => {
   const b = e.target.closest("button");

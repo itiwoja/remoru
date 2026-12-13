@@ -82,10 +82,6 @@
   :root[data-theme="system"] .brand-mark text { fill: #ece3d8; }
 }
 
-html[data-fs="small"] body { font-size: 13px; }
-html[data-fs="medium"] body { font-size: 14px; }
-html[data-fs="large"] body { font-size: 15.5px; }
-
 :root[data-theme="dark"] .brand-mark rect[fill] { fill: #2b251f; }
 /* ダークでは墨の「る」が地に沈むので、exe（Theme.brand-ink）と同じ明るい色にする */
 :root[data-theme="dark"] .brand-mark text { fill: #ece3d8; }
@@ -99,7 +95,7 @@ html { overflow: hidden; }
 body {
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.6 var(--sans);
+  font: 15.5px/1.6 var(--sans);
   display: flex;
   overflow: hidden;
   overflow: clip;
@@ -203,14 +199,27 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 .row-action-btn svg { width: 13px; height: 13px; }
 .row-action-btn:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
 .row-action-btn:disabled { opacity: .4; cursor: default; }
-/* client.html の行には操作ボタンが無いので、マウスのある端末ではホバー・フォーカスのときだけ出す */
+/* client.html の行には操作ボタンが無いので、マウスのある端末ではホバー・フォーカスのときだけ出す。
+   隠れている間も幅を取ると名前が早く「…」になるので、行の右端に重ねて出し、名前には幅を全部使わせる */
 @media (hover: hover) {
+  .project-row, .worktree-row { --row-bg: var(--panel-2); }
+  .worktree-row:has(> .worktree.active) { --row-bg: var(--accent-soft); }
+  .project-row:hover > .project,
+  .worktree-row:hover > .worktree:not(.active) { background: var(--panel-2); }
   .project-row > .project-actions,
-  .worktree-row > .row-action-btn { opacity: 0; transition: opacity .12s; }
+  .worktree-row > .row-action-btn {
+    position: absolute; top: 0; right: 0; bottom: 0; z-index: 2;
+    display: flex; align-items: center; padding: 0 4px 0 18px; border-radius: 0 8px 8px 0;
+    background: linear-gradient(to right, transparent, var(--row-bg) 16px);
+    opacity: 0; pointer-events: none; transition: opacity .12s;
+  }
+  .worktree-row > .row-action-btn:hover:not(:disabled) {
+    background: linear-gradient(to right, transparent, var(--row-bg) 16px);
+  }
   .project-row:hover > .project-actions,
   .project-row:focus-within > .project-actions,
   .worktree-row:hover > .row-action-btn,
-  .worktree-row:focus-within > .row-action-btn { opacity: 1; }
+  .worktree-row:focus-within > .row-action-btn { opacity: 1; pointer-events: auto; }
 }
 
 .chev { width: 14px; height: 14px; color: var(--text-3); transition: transform .15s ease; }
@@ -310,7 +319,7 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 
 .msg-ai { display: flex; flex-direction: column; gap: 12px; }
 .msg-ai p { margin: 0; white-space: pre-wrap; }
-/* AI の本文（Markdown。見た目はモックのプレビューの .md に合わせ、チャットの文字の大きさに従う） */
+/* AI の本文（Markdown。見た目はモックのプレビューの .md に合わせ、文字の大きさは body に従う） */
 .md { line-height: 1.75; overflow-wrap: anywhere; min-width: 0; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }

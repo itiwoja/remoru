@@ -7,7 +7,7 @@ import { saveSettings } from "./settings";
 import type { UiClient, UiSettings } from "./types";
 
 /**
- * SCR-014 設定：「一般」（言語・文字の大きさ・テーマ・トークンの削除）と
+ * SCR-014 設定：「一般」（言語・テーマ・トークンの削除）と
  * 「プロバイダー」（SCR-016。AI のプロバイダーの登録）の 2 タブ。
  */
 
@@ -20,7 +20,6 @@ export interface SettingsModal {
   /** 開いているモーダルが変わったとき。プロバイダーのタブの読み込み・片づけを合わせる */
   syncVisibility(): void;
   setConnected(connected: boolean): void;
-  applyFontSize(): void;
   applyTheme(): void;
   applyI18n(): void;
 }
@@ -51,7 +50,6 @@ export function mountSettingsModal(options: SettingsModalOptions): SettingsModal
   const paneProviders = getEl<HTMLElement>("pane-providers");
   const langSwitch = getEl<HTMLElement>("langSwitch");
   const langThumb = document.getElementById("langThumb");
-  const fontSizeSwitch = getEl<HTMLElement>("fontSizeSwitch");
   const themeSwitch = getEl<HTMLElement>("themeSwitch");
   const forgetTokenBtn = getEl<HTMLButtonElement>("forgetTokenBtn");
 
@@ -148,11 +146,6 @@ export function mountSettingsModal(options: SettingsModalOptions): SettingsModal
     options.applyAllI18n();
     if (changed) options.onLangChange?.(settings.lang);
   });
-  bindSwitch<UiSettings["fontSize"]>(fontSizeSwitch, "fs", ["small", "medium", "large"], (fs) => {
-    settings.fontSize = fs;
-    saveSettings(settings);
-    applyFontSize();
-  });
   bindSwitch<UiSettings["theme"]>(themeSwitch, "theme", ["light", "dark", "system"], (theme) => {
     settings.theme = theme;
     saveSettings(settings);
@@ -173,13 +166,6 @@ export function mountSettingsModal(options: SettingsModalOptions): SettingsModal
     { signal },
   );
 
-  function applyFontSize(): void {
-    document.documentElement.dataset.fs = settings.fontSize;
-    fontSizeSwitch.querySelectorAll<HTMLButtonElement>("button[data-fs]").forEach((b) => {
-      b.setAttribute("aria-pressed", String(b.dataset.fs === settings.fontSize));
-    });
-  }
-
   function applyTheme(): void {
     document.documentElement.dataset.theme = settings.theme;
     themeSwitch.querySelectorAll<HTMLButtonElement>("button[data-theme]").forEach((b) => {
@@ -194,11 +180,6 @@ export function mountSettingsModal(options: SettingsModalOptions): SettingsModal
     setText("tabProvidersLabel", msg("settings.tabProviders"));
     setText("langLabel", msg("settings.language"));
     setText("langDesc", msg("settings.languageDesc"));
-    setText("fontSizeLabel", msg("settings.fontSize"));
-    setText("fontSizeDesc", msg("settings.fontSizeDesc"));
-    setText("fsSmallBtn", msg("settings.fontSizeSmall"));
-    setText("fsMediumBtn", msg("settings.fontSizeMedium"));
-    setText("fsLargeBtn", msg("settings.fontSizeLarge"));
     setText("themeLabel", msg("settings.theme"));
     setText("themeDesc", msg("settings.themeDesc"));
     setText("themeLightBtn", msg("settings.themeLight"));
@@ -230,7 +211,6 @@ export function mountSettingsModal(options: SettingsModalOptions): SettingsModal
     setConnected(connected) {
       providerPane.setConnected(connected);
     },
-    applyFontSize,
     applyTheme,
     applyI18n,
   };

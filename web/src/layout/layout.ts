@@ -328,7 +328,6 @@ export function initUi(options: UiOptions = {}): UiController {
     deleteConfirmModal.applyI18n();
 
     syncRail();
-    settingsModal.applyFontSize();
     settingsModal.applyTheme();
     renderConn();
     renderProjects();

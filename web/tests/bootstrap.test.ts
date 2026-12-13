@@ -228,7 +228,7 @@ describe("M2 の起動結線", () => {
     expect(threadEl.querySelector('[data-role="hist-load-more"]')).not.toBeNull();
 
     // ui.ts の設定変更（applyI18n）が走っても #thread が上書きされないこと
-    mod.ui.setSettings({ fontSize: "large" });
+    mod.ui.setSettings({ theme: "dark" });
     expect(threadEl.textContent).toContain("起動結線の質問");
     expect(threadEl.textContent).toContain("起動結線からの応答");
 

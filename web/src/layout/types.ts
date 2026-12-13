@@ -21,12 +21,10 @@ import type {
   WorktreeInfo,
 } from "../protocol.gen";
 
-export type FontSize = "small" | "medium" | "large";
 export type ThemeMode = "light" | "dark" | "system";
 
 export interface UiSettings {
   lang: Lang;
-  fontSize: FontSize;
   theme: ThemeMode;
   sidebarWidth: number;
   filePaneWidth: number;

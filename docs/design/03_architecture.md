@@ -147,7 +147,6 @@ token = "…"
 last_host = "dev-server-01"  # 起動時に自動で接続する先（最後に接続できた hosts.name）
 language = "ja"      # ja / en。無ければ OS のロケールが ja なら ja、それ以外は en
 theme = "system"     # light / dark / system
-font_size = "normal" # small / normal / large
 sidebar_width = 264
 file_pane_width = 400
 

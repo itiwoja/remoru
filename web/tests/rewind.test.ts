@@ -576,7 +576,6 @@ describe("Issue #49: 発言の編集・再送信（rewind）", () => {
       getSettings: () => ({
         lang: "ja" as Lang,
         theme: "dark" as const,
-        fontSize: "medium" as const,
         sidebarOpen: true,
         filesOpen: false,
       }),
