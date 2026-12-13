@@ -214,7 +214,8 @@
   }
   .menu-btn:hover { color: var(--text); background: var(--panel-2); }
 
-  .thread { flex: 1; overflow-y: auto; }
+  .thread { flex: 1; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; }
+  .thread::-webkit-scrollbar { display: none; width: 0; height: 0; }
   .thread-inner { max-width: 760px; margin: 0 auto; padding: 32px 24px 24px; display: flex; flex-direction: column; gap: 24px; }
 
   .empty {

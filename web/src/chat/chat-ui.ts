@@ -1366,6 +1366,13 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   }
 
   function submit(text: string): boolean {
+    const sent = submitInner(text);
+    // 送ったら会話の一番下へ移す（描画が済んでから）
+    if (sent) requestAnimationFrame(() => (threadEl.scrollTop = threadEl.scrollHeight));
+    return sent;
+  }
+
+  function submitInner(text: string): boolean {
     slashSuppressed = true;
     hideSlashMenu();
     const localCommand = text.trim().toLowerCase();
