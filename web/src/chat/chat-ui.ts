@@ -1,4 +1,5 @@
 import { applyHttpFeatureGuard } from "../conn";
+import { markdownSource, setMarkdown } from "../markdown";
 import {
   buildPartElement,
   defaultShouldSend,
@@ -1038,7 +1039,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       if (part.kind === "text") {
         const lastBeforeThinking = run.thinkingEl.previousElementSibling as HTMLElement | null;
         if (lastBeforeThinking && lastBeforeThinking.dataset.partKind === "text") {
-          lastBeforeThinking.textContent = (lastBeforeThinking.textContent ?? "") + part.text;
+          setMarkdown(lastBeforeThinking, markdownSource(lastBeforeThinking) + part.text, { mermaid: true });
         } else {
           const el = buildPartElement(part, renderOpts);
           run.cardEl.insertBefore(el, run.thinkingEl);
@@ -1654,7 +1655,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     if (!wrap) return "";
     if (wrap.classList.contains("msg-ai")) {
       return Array.from(wrap.querySelectorAll<HTMLElement>(':scope > [data-part-kind="text"]'))
-        .map((el) => el.textContent ?? "")
+        .map((el) => markdownSource(el))
         .join("\n\n");
     }
     return wrap.querySelector<HTMLElement>(".msg-user")?.textContent ?? "";

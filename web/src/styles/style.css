@@ -309,6 +309,39 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 
 .msg-ai { display: flex; flex-direction: column; gap: 12px; }
 .msg-ai p { margin: 0; white-space: pre-wrap; }
+/* AI の本文（Markdown。見た目はモックのプレビューの .md に合わせ、チャットの文字の大きさに従う） */
+.md { line-height: 1.75; overflow-wrap: anywhere; min-width: 0; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.msg-ai .md p { white-space: normal; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { line-height: 1.35; margin: 1.4em 0 .6em; font-weight: 600; }
+.md h1 { font-size: 1.45em; padding-bottom: .3em; border-bottom: 1px solid var(--border); }
+.md h2 { font-size: 1.25em; padding-bottom: .25em; border-bottom: 1px solid var(--border); }
+.md h3 { font-size: 1.1em; }
+.md h4, .md h5, .md h6 { font-size: 1em; }
+.md p, .md ul, .md ol, .md table, .md blockquote, .md pre, .md .mermaid-box { margin: 0 0 1em; }
+.md ul, .md ol { padding-left: 1.5em; }
+.md li + li { margin-top: .2em; }
+.md li > ul, .md li > ol { margin: .2em 0 0; }
+.md li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.3em; }
+.md input[type="checkbox"] { accent-color: var(--accent); margin: 0 .45em 0 0; vertical-align: -1px; }
+.md a { color: var(--accent-hover); text-underline-offset: 2px; }
+.md code { font: .88em var(--mono); background: var(--code-bg); border: 1px solid var(--border); border-radius: 5px; padding: .05em .35em; }
+.md pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow-x: auto; white-space: pre; }
+.md pre code { background: none; border: 0; padding: 0; font-size: 12.5px; line-height: 1.6; }
+.md blockquote { padding: .1em 0 .1em 12px; border-left: 3px solid var(--accent-line); color: var(--text-2); }
+.md table { border-collapse: collapse; display: block; overflow-x: auto; font-size: .93em; }
+.md th, .md td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; }
+.md th { background: var(--panel-2); font-weight: 600; }
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 1.5em 0; }
+/* Mermaid の図（data: の画像） */
+.mermaid-box { padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: #fffdf8; overflow-x: auto; text-align: center; }
+.mermaid-box[data-state="loading"] { min-height: 120px; }
+.mermaid-box > img { max-width: 100%; height: auto; }
+.mermaid-box > .mermaid-error { color: var(--del); font-size: 13px; text-align: left; }
+.mermaid-box > pre { text-align: left; margin: 8px 0 0; }
+:root[data-theme="dark"] .mermaid-box { background: #2f2a25; }
+@media (prefers-color-scheme: dark) { :root[data-theme="system"] .mermaid-box { background: #2f2a25; } }
 /* AI の返答の下のボタン（コピー） */
 .msg-ai > .msg-actions { margin: -6px 0 0 -5px; }
 /* 会話の要約：横線つきの区切り。押すと要約の本文を開く */

@@ -14,5 +14,9 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "marked": "^18.4.1",
+    "mermaid": "^12.4.1"
   }
 }
