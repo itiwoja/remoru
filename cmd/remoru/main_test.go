@@ -17,7 +17,8 @@ func TestRun(t *testing.T) {
 		{[]string{"--help"}, 0, "使い方", ""},
 		{nil, 2, "", "使い方"},
 		{[]string{"host"}, 2, "", "使い方"},
-		{[]string{"host", "dump"}, 1, "", "まだありません"},
+		{[]string{"host", "dump", "--bogus"}, 2, "", "flag provided but not defined"},
+		{[]string{"host", "verify", "extra"}, 2, "", "余分な引数"},
 		{[]string{"host", "token", "--bogus"}, 2, "", "flag provided but not defined"},
 		{[]string{"nope"}, 2, "", "知らないコマンド"},
 	}

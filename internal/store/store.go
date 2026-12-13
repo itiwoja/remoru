@@ -95,6 +95,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 // Close は DB を閉じる。
 func (s *Store) Close() error {
+	if s.w == nil {
+		return s.r.Close()
+	}
 	return errors.Join(s.r.Close(), s.w.Close())
 }
 
@@ -162,13 +165,20 @@ func (s *Store) migrateWith(ctx context.Context, all []string) error {
 
 // SchemaVersion は DB のスキーマの版（`PRAGMA user_version`）を返す。
 func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
+	db := s.w
+	if db == nil {
+		db = s.r
+	}
 	var v int
-	err := s.w.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v)
+	err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v)
 	return v, err
 }
 
 // writeTx は書き込み用の接続でトランザクションを開き、fn がエラーを返したら巻き戻す。
 func (s *Store) writeTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	if s.w == nil {
+		return ErrReadOnly
+	}
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return err

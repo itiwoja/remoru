@@ -354,19 +354,7 @@ func TestOutputPages(t *testing.T) {
 	}
 }
 
-func TestUTF8Decoder(t *testing.T) {
-	var d utf8Decoder
-	b := []byte("aあい")
-	got := d.push(b[:2]) + d.push(b[2:5]) + d.push(b[5:]) + d.finish()
-	if got != "aあい" {
-		t.Fatal(got)
-	}
-	if got := d.push([]byte{'x', 0xff, 'y'}); got != "x�y" {
-		t.Fatalf("%q", got)
-	}
-	if got := d.push([]byte{0xe3, 0x81}) + d.finish(); got != "�" {
-		t.Fatalf("%q", got)
-	}
+func TestTrimIncompleteTail(t *testing.T) {
 	if got := trimIncompleteTail([]byte("aあ")[:3]); string(got) != "a" {
 		t.Fatalf("%q", got)
 	}

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/itiwoja/remoru/internal/cli"
+	"github.com/itiwoja/remoru/internal/install"
 )
 
 // version はリリースのビルドで -ldflags "-X main.version=…" で入れる。
@@ -43,10 +45,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return cli.Serve(args[2:], cli.OSEnv, version, stderr)
 		case "token":
 			return cli.Token(args[2:], cli.OSEnv, stdout, stderr)
-		case "install", "dump", "export", "verify":
-			// 各コマンドは #83 で足す
-			fmt.Fprintf(stderr, "remoru host %s は Go 版にまだありません\n", args[1])
-			return 1
+		case "dump":
+			return cli.Dump(args[2:], cli.OSEnv, time.Now, stdout, stderr)
+		case "export":
+			return cli.Export(args[2:], cli.OSEnv, stdout, stderr)
+		case "verify":
+			return cli.Verify(args[2:], cli.OSEnv, stdout, stderr)
+		case "install":
+			return cli.Install(args[2:], install.RealSystem{}, stdout, stderr)
+		case install.UserStepCommand: // install が実行者の権限で呼ぶ隠しサブコマンド
+			return cli.InstallUserStep(args[2:], stdout, stderr)
 		}
 	}
 	fmt.Fprintf(stderr, "知らないコマンドです: %s\n\n%s", args[0], usage)
