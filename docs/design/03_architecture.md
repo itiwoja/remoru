@@ -40,7 +40,7 @@ flowchart LR
 | ID | ULID（`github.com/oklog/ulid/v2`） |
 | git | git CLI を子プロセスで呼ぶ（clone・worktree） |
 | ハーネス共通 | interface `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、その作業ディレクトリで使えるスラッシュコマンドの一覧、プロバイダーの一覧・登録・削除・ログイン。ハーネスを足すときはこれを1つ実装する |
-| Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`、effort は `--thinking`（モデルの `thinkingLevelMap`）。使えるツールは Pi の標準に任せるが、検索は `rg` 拡張を標準として組み込みの `grep` を `--exclude-tools` で外し、MCP は `--no-mcp` で全部無効にする。設定ディレクトリはユーザーの pi-config（`~/.pi/agent`）を `--agent-dir` で明示する。ログインは Pi の CLI に機械向けの口が無いため、ホストに埋め込んだ小さな ESM のスクリプトを `node` で起動し、Pi のパッケージ（`pi` の実体から上へたどって `package.json` の名前で見つける）の SDK `ModelRuntime` の `login` を呼ぶ。スクリプトとホストは標準入出力の 1 行 1 JSON で話す（進み具合・入力の求めを出し、答えを受け取る）。ログインできるプロバイダーの一覧も同じスクリプトで取る |
+| Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`、effort は `--thinking`（モデルの `thinkingLevelMap`）。ツールと MCP は Pi の設定（`~/.pi/agent`）に任せ、remoru からは引数で変えない（端末の `pi` と同じに動く）。MCP のサインインは今は端末の `pi` の `/mcp` で行う。設定ディレクトリはユーザーの pi-config（`~/.pi/agent`）を `--agent-dir` で明示する。ログインは Pi の CLI に機械向けの口が無いため、ホストに埋め込んだ小さな ESM のスクリプトを `node` で起動し、Pi のパッケージ（`pi` の実体から上へたどって `package.json` の名前で見つける）の SDK `ModelRuntime` の `login` を呼ぶ。スクリプトとホストは標準入出力の 1 行 1 JSON で話す（進み具合・入力の求めを出し、答えを受け取る）。ログインできるプロバイダーの一覧も同じスクリプトで取る |
 | ハーネスの中断 | SIGTERM のあと、5 秒待って SIGKILL |
 | シェル | `os/exec`。`Setpgid` でプロセスグループを作って起動する |
 | ファイルの変化 | AI・シェルの実行の前と後にワークツリーを走査し（`.git` を除く。シンボリックリンクはたどらない）、大きさ・更新時刻・inode が変わったファイルの SHA-256 を比べる。同じセッションで実行が重なったら前の状態を共有する。fsnotify は Linux でサブディレクトリまで監視できず、ディレクトリごとに監視を足す仕組みが要るので使わない |

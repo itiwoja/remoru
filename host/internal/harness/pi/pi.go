@@ -70,9 +70,9 @@ func (p *Pi) Models(ctx context.Context) ([]protocol.AiModel, error) {
 
 // Commands は cwd で get_commands を呼んで使えるスラッシュコマンドを返す。
 // 拡張・プロンプトテンプレート・スキルのコマンドが `/名前` で prompt として送れる。
-// 起動は実行時と同じ設定（--agent-dir・--exclude-tools grep・--no-mcp）でそろえる。
+// 起動は実行時と同じ設定（--agent-dir）でそろえる。
 func (p *Pi) Commands(ctx context.Context, cwd string) ([]protocol.AiCommand, error) {
-	args := []string{"--mode", "rpc", "--no-session", "--exclude-tools", "grep", "--no-mcp"}
+	args := []string{"--mode", "rpc", "--no-session"}
 	if dir := p.agentDir(); dir != "" {
 		args = append([]string{"--agent-dir", dir}, args...)
 	}

@@ -90,7 +90,7 @@ read rest`)
 	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))
 	home, _ := os.UserHomeDir()
-	wantArgs := "--agent-dir " + filepath.Join(home, ".pi", "agent") + " --mode rpc --exclude-tools grep --no-mcp --model google/x --thinking low --session-id s-1"
+	wantArgs := "--agent-dir " + filepath.Join(home, ".pi", "agent") + " --mode rpc --model google/x --thinking low --session-id s-1"
 	if strings.TrimSpace(string(args)) != wantArgs {
 		t.Fatal(string(args))
 	}
@@ -220,7 +220,7 @@ read rest`)
 	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))
 	home, _ := os.UserHomeDir()
-	want := "--agent-dir " + filepath.Join(home, ".pi", "agent") + " --mode rpc --no-session --exclude-tools grep --no-mcp"
+	want := "--agent-dir " + filepath.Join(home, ".pi", "agent") + " --mode rpc --no-session"
 	if strings.TrimSpace(string(args)) != want {
 		t.Fatal(string(args))
 	}
