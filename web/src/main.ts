@@ -143,6 +143,7 @@ export const shellUi: ShellUiController = mountShellUi({
   transport: client,
   getLang: () => ui.getSettings().lang,
   shouldSend: (e) => ui.shouldSend(e),
+  isConnected: () => store.getState().phase === "connected",
 });
 
 // #17 のチャット UI は shellUi の後に生成し、! コマンドをシェル側へ優先させる。
@@ -241,6 +242,7 @@ store.subscribe((state) => {
   if (ui.getSettings().lang !== state.lang) {
     ui.setSettings({ lang: state.lang });
   }
+  // setLang は送信ボタンの状態も整え直すので、接続状態が変わったときにもここで呼ぶ
   shellUi.setLang(state.lang);
   chatUi?.setLang(state.lang);
   chatUi?.setPlainHttp(state.isPlainHttp);

@@ -23,6 +23,8 @@ export interface TreeCreateModalOptions {
   client: UiClient;
   modals: ModalHost;
   msg: (key: Key) => string;
+  /** 切断中はホストへ送らず、そのことを出す。省略時は接続中とみなす */
+  isConnected?: () => boolean;
   getRepos: () => ReadonlyArray<RepoInfo>;
   /** 作れたあと（モーダルは閉じてある） */
   onCreated: (repoId: string, branch: string, sessionId: string | null) => Promise<void>;
@@ -78,6 +80,11 @@ export function mountTreeCreateModal(options: TreeCreateModalOptions): TreeCreat
       clearError();
 
       if (!client.createWorktree) return;
+      if (options.isConnected && !options.isConnected()) {
+        errorEl.textContent = msg("error.offline");
+        errorEl.hidden = false;
+        return;
+      }
       submitBtn.disabled = true;
 
       try {

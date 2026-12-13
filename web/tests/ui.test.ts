@@ -10,7 +10,7 @@ import type {
   WorktreeInfo,
 } from "../src/protocol.gen";
 import { t } from "../src/core";
-import { initUi, type UiClient, type UiController } from "../src/layout";
+import { initUi, isValidRepoUrl, type UiClient, type UiController } from "../src/layout";
 
 function loadBodyFromIndexHtml(): void {
   const match = indexHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
@@ -197,6 +197,7 @@ describe("Web UI (#9)", () => {
 
       const client: UiClient = { loadThread };
       ui = initUi({ client });
+      ui.setConnected(true);
       ui.setRepos(repos, worktrees);
 
       const wt1 = document.querySelector<HTMLButtonElement>('.worktree[data-session="sess-1"]')!;
@@ -360,6 +361,7 @@ describe("Web UI (#9)", () => {
       const loadThread = vi.fn().mockResolvedValue([]);
 
       ui = initUi({ client: { createWorktree, loadThread } });
+      ui.setConnected(true);
       ui.setRepos(
         [{ repoId: "r1", name: "remoru", defaultBranch: "main", harness: "pi", status: "ready" }],
         {
@@ -402,6 +404,7 @@ describe("Web UI (#9)", () => {
     it("リポジトリ削除確認で対象名と repo.deleteWarning を表示し、やめる・削除するがある", async () => {
       const deleteRepo = vi.fn().mockResolvedValue(undefined);
       ui = initUi({ client: { deleteRepo } });
+      ui.setConnected(true);
       ui.setRepos(
         [{ repoId: "r1", name: "my-secret-repo", defaultBranch: "main", harness: "pi", status: "ready" }],
         { r1: [] },
@@ -429,6 +432,7 @@ describe("Web UI (#9)", () => {
     it("ワークツリー削除確認で対象名と tree.deleteWarning を表示する", async () => {
       const deleteWorktree = vi.fn().mockResolvedValue(undefined);
       ui = initUi({ client: { deleteWorktree } });
+      ui.setConnected(true);
 
       ui.openDeleteConfirmModal({ kind: "worktree", sessionId: "sess-99", name: "feat/cleanup" });
 
@@ -532,6 +536,7 @@ describe("Web UI (#9)", () => {
         .mockResolvedValueOnce({ repoId: "r-new", status: "cloning" });
 
       ui = initUi({ client: { addRepo } });
+      ui.setConnected(true);
       ui.setRepos(
         [{ repoId: "r1", name: "existing", defaultBranch: "main", harness: "pi", status: "ready" }],
         { r1: [] },
@@ -845,6 +850,7 @@ describe("Web UI (#9)", () => {
       };
 
       ui = initUi({ client });
+      ui.setConnected(true);
       ui.setRepos(
         [{ repoId: "r1", name: "remoru", defaultBranch: "main", harness: "pi", status: "ready" }],
         {
@@ -923,6 +929,7 @@ describe("Web UI (#9)", () => {
       };
 
       ui = initUi({ client });
+      ui.setConnected(true);
       ui.setRepos(
         [{ repoId: "r1", name: "remoru", defaultBranch: "main", harness: "pi", status: "ready" }],
         {
@@ -960,6 +967,7 @@ describe("Web UI (#9)", () => {
       const loadThread = vi.fn().mockResolvedValue([]);
 
       ui = initUi({ client: { createWorktree, listWorktrees, loadThread } });
+      ui.setConnected(true);
       ui.setRepos(
         [
           { repoId: "r1", name: "repo-one", defaultBranch: "main", harness: "pi", status: "ready" },
@@ -1016,6 +1024,7 @@ describe("Web UI (#9)", () => {
       });
 
       ui = initUi({ client: { createWorktree } });
+      ui.setConnected(true);
       ui.setRepos(
         [
           { repoId: "r1", name: "repo-one", defaultBranch: "main", harness: "pi", status: "ready" },
@@ -1163,6 +1172,64 @@ describe("Web UI (#9)", () => {
       enBtnBefore.click();
       expect(jaBtnBefore.textContent).toBe(t("en", "settings.languageJa"));
       expect(enBtnBefore.textContent).toBe(t("en", "settings.languageEn"));
+    });
+  });
+
+  describe("リポジトリ登録の URL と切断中の扱い", () => {
+    it("ホストと同じく https:// ・ ssh:// ・ scp 形式だけを通す", () => {
+      for (const ok of [
+        "https://github.com/org/repo.git",
+        "ssh://git@github.com/org/repo.git",
+        "git@github.com:org/repo.git",
+      ]) {
+        expect(isValidRepoUrl(ok), ok).toBe(true);
+      }
+      for (const ng of [
+        "http://example.com/org/repo.git",
+        "git://example.com/org/repo.git",
+        "file:///home/user/repo",
+        "file://localhost/home/user/repo",
+        "/home/user/repo",
+        "ext::sh -c touch% /tmp/x",
+        "-uhttps://x/y",
+        "https:///repo",
+        "git@-oProxy:org/repo",
+        "github.com:org/repo",
+      ]) {
+        expect(isValidRepoUrl(ng), ng).toBe(false);
+      }
+    });
+
+    it("切断中は登録を送らず、clone の失敗ではなく未接続と出す", () => {
+      const addRepo = vi.fn();
+      ui = initUi({ client: { addRepo } });
+      ui.openRepoAddModal();
+      const urlInput = document.getElementById("repoUrlInput") as HTMLInputElement;
+      const form = document.getElementById("repoAddForm") as HTMLFormElement;
+      const errBox = document.getElementById("repoAddError")!;
+      const retryBtn = document.getElementById("repoAddRetryBtn") as HTMLButtonElement;
+
+      urlInput.value = "https://github.com/org/new.git";
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      expect(addRepo).not.toHaveBeenCalled();
+      expect(errBox.hidden).toBe(false);
+      expect(errBox.textContent).toBe(t("ja", "error.offline"));
+      expect(retryBtn.hidden).toBe(true);
+    });
+
+    it("ホストの応答が来ないまま失敗したときも clone の失敗とは言わない", async () => {
+      const addRepo = vi.fn().mockRejectedValue(new Error("timeout"));
+      ui = initUi({ client: { addRepo } });
+      ui.setConnected(true);
+      ui.openRepoAddModal();
+      const urlInput = document.getElementById("repoUrlInput") as HTMLInputElement;
+      const form = document.getElementById("repoAddForm") as HTMLFormElement;
+      const errBox = document.getElementById("repoAddError")!;
+
+      urlInput.value = "https://github.com/org/new.git";
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(errBox.hidden).toBe(false));
+      expect(errBox.textContent).toBe(t("ja", "error.unknown"));
     });
   });
 });

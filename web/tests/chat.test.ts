@@ -1232,4 +1232,78 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       expect(writeText).not.toHaveBeenCalled();
     });
   });
+
+  describe("モデルメニューと送信ボタンの仕上げ", () => {
+    it("モデルの段は縦に送る入れ物に入り、ボタンにフォーカスがあるまま Esc で閉じる", async () => {
+      const many: AiModel[] = Array.from({ length: 40 }, (_, i) => ({
+        id: `provider/model-${i}`,
+        efforts: [],
+        defaultEffort: null,
+      }));
+      const ctx = setupChat({ repoHarness: "pi", modelsByHarness: { pi: many } });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.dom.effortBtn.focus();
+      ctx.dom.effortBtn.click();
+      expect(ctx.dom.effortMenu.hidden).toBe(false);
+      const list = ctx.dom.effortMenu.querySelector<HTMLElement>(".effort-models");
+      expect(list?.querySelectorAll("[data-model]").length).toBe(40);
+
+      ctx.dom.effortBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(ctx.dom.effortMenu.hidden).toBe(true);
+      expect(ctx.dom.effortBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(ctx.dom.effortBtn);
+    });
+
+    it("Pi の off / minimal / xhigh も辞書の文言で出し、知らない段階はそのまま出す", async () => {
+      const ctx = setupChat({
+        repoHarness: "pi",
+        modelsByHarness: {
+          pi: [
+            {
+              id: "openai/gpt-x",
+              efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "ultra"],
+              defaultEffort: "medium",
+            },
+          ],
+        },
+      });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      const labels = Array.from(
+        ctx.dom.effortMenu.querySelectorAll<HTMLButtonElement>("[data-effort]"),
+        (b) => b.textContent,
+      );
+      expect(labels).toEqual([
+        t("ja", "chat.effortOff"),
+        t("ja", "chat.effortMinimal"),
+        t("ja", "chat.effortLow"),
+        t("ja", "chat.effortMedium"),
+        t("ja", "chat.effortHigh"),
+        t("ja", "chat.effortXhigh"),
+        "ultra",
+      ]);
+    });
+
+    it("シェルモードでも、ワークツリーを選んでいないときと切断中は送信ボタンを押せない", async () => {
+      const ctx = setupChat({ sessionId: null });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.dom.inputEl.value = "!ls";
+      ctx.dom.inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(ctx.dom.sendBtn.disabled).toBe(true);
+
+      ctx.setSessionFlag("sess-1", "pi");
+      await flushMicrotasks();
+      ctx.dom.inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(ctx.dom.sendBtn.disabled).toBe(false);
+
+      ctx.setConnected(false);
+      ctx.controller.setLang("ja");
+      expect(ctx.dom.sendBtn.disabled).toBe(true);
+    });
+  });
 });
