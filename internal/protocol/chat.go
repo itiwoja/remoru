@@ -161,6 +161,17 @@ type ChatSend struct {
 	RewindFromSeq *uint64 `json:"rewindFromSeq,omitzero" tstype:"number | null"`
 }
 
+// ChatNew は `chat.new` の data。
+type ChatNew struct {
+	SessionID string `json:"sessionId"`
+}
+
+// ChatResume は `chat.resume` の data。
+type ChatResume struct {
+	SessionID string      `json:"sessionId"`
+	Harness   HarnessKind `json:"harness"`
+}
+
 // ChatCompact は `chat.compact` の data。
 type ChatCompact struct {
 	SessionID string      `json:"sessionId"`

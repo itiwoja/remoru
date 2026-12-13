@@ -28,6 +28,9 @@ func (f *fake) Models(context.Context) ([]protocol.AiModel, error) {
 func (f *fake) Commands(context.Context, string) ([]protocol.AiCommand, error) {
 	return []protocol.AiCommand{{Name: "skill:foo", Description: "foo のスキル", Source: "skill"}}, nil
 }
+func (f *fake) Resume(context.Context, string) (string, error) {
+	return "resumed-session", nil
+}
 func (f *fake) Providers(context.Context) (protocol.AiProvidersResponse, error) {
 	return protocol.AiProvidersResponse{
 		Providers:  []protocol.AiProvider{{ID: "anthropic", Name: "Anthropic", KeyStatus: protocol.AiKeyStatusNone}},

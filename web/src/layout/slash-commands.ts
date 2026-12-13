@@ -4,8 +4,8 @@ import type { AiCommand } from "../protocol.gen";
 /**
  * 入力欄の `/` コマンド。
  *
- * ローカルコマンドは無い。候補はハーネス側で使えるコマンド（拡張・プロンプトテンプレート・スキル）だけを出し、
- * 選んだものはそのまま AI へ送る。ハーネス側に無い名前は不明なコマンドとして案内する。
+ * ローカルコマンドの `/new`・`/resume` と、ハーネス側で使えるコマンド
+ * （拡張・プロンプトテンプレート・スキル）を出す。ハーネス側のものはそのまま AI へ送る。
  */
 
 export interface SlashCommandDeps {
@@ -28,20 +28,28 @@ export interface SlashSuggestionItem {
  */
 export function listSlashSuggestions(
   text: string,
-  deps: { harnessCommands?: ReadonlyArray<AiCommand> },
+  deps: { harnessCommands?: ReadonlyArray<AiCommand>; msg?: (key: Key) => string },
 ): SlashSuggestionItem[] {
   const trimmed = text.trimStart();
   if (!trimmed.startsWith("/")) return [];
   if (/\s/.test(trimmed)) return [];
 
   const prefix = trimmed.toLowerCase();
-  return (deps.harnessCommands ?? [])
+  const local = ["new", "resume"]
+    .filter((name) => `/${name}`.startsWith(prefix))
+    .map((name) => ({
+      insertText: `/${name}`,
+      label: `/${name}`,
+      detail: deps.msg?.(name === "new" ? "slash.newDescription" : "slash.resumeDescription") ?? "",
+    }));
+  const harness = (deps.harnessCommands ?? [])
     .filter((c) => `/${c.name}`.toLowerCase().startsWith(prefix))
     .map((c) => ({
       insertText: `/${c.name} `,
       label: `/${c.name}`,
       detail: c.description ?? "",
     }));
+  return [...local, ...harness];
 }
 
 /** `/` 始まりなら処理して案内文を返し、ハーネス側コマンドと通常入力は null（通常送信） */
@@ -52,6 +60,6 @@ export function handleSlashCommand(text: string, deps: SlashCommandDeps): string
   const [rawName] = trimmed.split(/\s+/);
   const name = (rawName ?? "").toLowerCase();
   const isHarness = (deps.harnessCommands ?? []).some((c) => `/${c.name}`.toLowerCase() === name);
-  if (isHarness) return null;
+  if (name === "/new" || name === "/resume" || isHarness) return null;
   return formatTemplate(deps.msg("slash.unknown"), { command: name });
 }

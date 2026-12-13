@@ -118,6 +118,25 @@ func (s *Store) RewindAndAppendChat(ctx context.Context, sessionID string, fromS
 	return out, err
 }
 
+// ClearConversation は履歴をすべて消し、ハーネス会話を初期化して世代を進める。
+// last_seq は戻さない。セッションが無ければ ErrNotFound。
+func (s *Store) ClearConversation(ctx context.Context, sessionID string) error {
+	return s.writeTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ?`, sessionID); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE sessions SET harness_sessions = '{}', rewind_generation = rewind_generation + 1 WHERE id = ?`, sessionID)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err == nil && n == 0 {
+			return ErrNotFound
+		}
+		return err
+	})
+}
+
 // UpdateMessageStatus は status と、exitCode が nil でなければ exit_code だけを書き換える。
 func (s *Store) UpdateMessageStatus(ctx context.Context, sessionID string, seq uint64, status protocol.HistStatus, exitCode *int64) (Message, error) {
 	var m Message

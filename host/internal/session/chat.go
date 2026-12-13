@@ -106,6 +106,10 @@ func (c *Chat) Handle(ctx context.Context, req protocol.Envelope) {
 	switch req.Type {
 	case "chat.send":
 		c.send(ctx, req)
+	case "chat.new":
+		c.newConversation(ctx, req)
+	case "chat.resume":
+		c.resume(ctx, req)
 	case "chat.compact":
 		c.compact(ctx, req)
 	case "chat.abort":
@@ -129,6 +133,76 @@ func (c *Chat) abort(req protocol.Envelope) {
 	}
 	c.mu.Unlock()
 	// 終わっている・知らない runId でも成功を返す
+	c.dc.ReplyEmpty(req)
+}
+
+// newConversation は現在のスレッドの履歴とハーネス会話を初期化する。
+func (c *Chat) newConversation(ctx context.Context, req protocol.Envelope) {
+	var p protocol.ChatNew
+	if !c.dc.Decode(req, &p) {
+		return
+	}
+	sess, ok := c.session(ctx, req, p.SessionID)
+	if !ok {
+		return
+	}
+	release := c.dc.Gate.Exclusive(sess.ID, c.rewindAbortTimeout)
+	if release == nil {
+		c.dc.ReplyError(req, protocol.ErrorCodeInternal, "実行開始処理の完了待ちがタイムアウトしたため新しい会話を始められませんでした", nil)
+		return
+	}
+	defer release()
+	if !c.dc.AbortRunsAndWait([]string{sess.ID}, c.rewindAbortTimeout) {
+		c.dc.ReplyError(req, protocol.ErrorCodeInternal, "実行中タスクの中断が期限内に終わらなかったため新しい会話を始められませんでした", nil)
+		return
+	}
+	if err := c.dc.Store.ClearConversation(ctx, sess.ID); err != nil {
+		c.dc.ReplyError(req, protocol.ErrorCodeInternal, err.Error(), nil)
+		return
+	}
+	c.dc.ReplyEmpty(req)
+}
+
+// resume はワークツリーの最新のハーネス会話を次の送信から再開する。
+func (c *Chat) resume(ctx context.Context, req protocol.Envelope) {
+	var p protocol.ChatResume
+	if !c.dc.Decode(req, &p) {
+		return
+	}
+	sess, ok := c.session(ctx, req, p.SessionID)
+	if !ok {
+		return
+	}
+	h := c.harnesses.Get(p.Harness)
+	if h == nil {
+		c.dc.ReplyError(req, protocol.ErrorCodeHarnessUnavailable, "指定されたハーネスは利用できません", nil)
+		return
+	}
+	if c.hasRun(sess.ID) {
+		c.dc.ReplyError(req, protocol.ErrorCodeInvalidParam, "このスレッドでは AI が実行中です", nil)
+		return
+	}
+	release := c.dc.Gate.TryStart(sess.ID)
+	if release == nil {
+		c.dc.ReplyError(req, protocol.ErrorCodeInternal, "このセッションは履歴を変更中のため会話を再開できません", nil)
+		return
+	}
+	defer release()
+	sid, err := h.Resume(ctx, sess.WorktreePath)
+	if err != nil {
+		he := harness.AsError(err)
+		c.dc.ReplyError(req, he.Code(), he.Error(), nil)
+		return
+	}
+	updated, err := c.dc.Store.SetHarnessSessionIfGeneration(ctx, sess.ID, p.Harness, sid, sess.RewindGeneration)
+	if err != nil {
+		c.dc.ReplyError(req, protocol.ErrorCodeInternal, err.Error(), nil)
+		return
+	}
+	if !updated {
+		c.dc.ReplyError(req, protocol.ErrorCodeInternal, "会話の世代が変わったため再開できませんでした", nil)
+		return
+	}
 	c.dc.ReplyEmpty(req)
 }
 

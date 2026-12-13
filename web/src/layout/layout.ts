@@ -370,7 +370,7 @@ export function initUi(options: UiOptions = {}): UiController {
   const slashCommand = (text: string): string | null =>
     handleSlashCommand(text, { harnessCommands: harnessSlashCommands, msg });
   const slashSuggestions = (text: string) =>
-    listSlashSuggestions(text, { harnessCommands: harnessSlashCommands });
+    listSlashSuggestions(text, { harnessCommands: harnessSlashCommands, msg });
   const isConnected = (): boolean => connected;
   const settingsModal = mountSettingsModal({
     signal,

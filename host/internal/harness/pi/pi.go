@@ -60,7 +60,7 @@ func (*Pi) Kind() protocol.HarnessKind { return protocol.HarnessKindPi }
 
 // Models は get_available_models のモデルを返す。
 func (p *Pi) Models(ctx context.Context) ([]protocol.AiModel, error) {
-	args := append([]string{"--mode", "rpc", "--no-session"}, p.ExtraArgs...)
+	args := append(p.withAgentDir([]string{"--mode", "rpc", "--no-session"}), p.ExtraArgs...)
 	line, err := p.queryRPC(ctx, "", args, rpcIDModels, "get_available_models")
 	if err != nil {
 		return nil, err
@@ -72,16 +72,37 @@ func (p *Pi) Models(ctx context.Context) ([]protocol.AiModel, error) {
 // 拡張・プロンプトテンプレート・スキルのコマンドが `/名前` で prompt として送れる。
 // 起動は実行時と同じ設定（--agent-dir）でそろえる。
 func (p *Pi) Commands(ctx context.Context, cwd string) ([]protocol.AiCommand, error) {
-	args := []string{"--mode", "rpc", "--no-session"}
-	if dir := p.agentDir(); dir != "" {
-		args = append([]string{"--agent-dir", dir}, args...)
-	}
-	args = append(args, p.ExtraArgs...)
+	args := append(p.withAgentDir([]string{"--mode", "rpc", "--no-session"}), p.ExtraArgs...)
 	line, err := p.queryRPC(ctx, cwd, args, rpcIDCommands, "get_commands")
 	if err != nil {
 		return nil, err
 	}
 	return parseCommands(line)
+}
+
+// Resume は cwd の最新の会話を開き、その会話 ID を返す。
+func (p *Pi) Resume(ctx context.Context, cwd string) (string, error) {
+	args := append(p.withAgentDir([]string{"--mode", "rpc", "--continue"}), p.ExtraArgs...)
+	line, err := p.queryRPC(ctx, cwd, args, rpcIDState, "get_state")
+	if err != nil {
+		return "", err
+	}
+	o, err := decodeObj(line)
+	if err != nil {
+		return "", err
+	}
+	if ok, _ := o.boolean("success"); !ok {
+		msg, _ := o.str("error")
+		if msg == "" {
+			msg = "再開できる会話がありません"
+		}
+		return "", harness.Errorf(harness.KindNotFound, "%s", msg)
+	}
+	sid := o.sub("data").s("sessionId")
+	if sid == "" {
+		return "", harness.Errorf(harness.KindNotFound, "再開できる会話がありません")
+	}
+	return sid, nil
 }
 
 // agentDir は Pi に渡す --agent-dir の値を返す。ホームが取れなければ空を返す。
@@ -96,6 +117,14 @@ func (p *Pi) agentDir() string {
 	return filepath.Join(home, ".pi", "agent")
 }
 
+// withAgentDir はすべての Pi CLI 起動にホストの設定ディレクトリを明示する。
+func (p *Pi) withAgentDir(args []string) []string {
+	if dir := p.agentDir(); dir != "" {
+		return append([]string{"--agent-dir", dir}, args...)
+	}
+	return args
+}
+
 // Start は `pi --mode rpc` を起動し、get_state と prompt を送る。
 // 設定はユーザーの pi-config（~/.pi/agent）を --agent-dir で明示して読み込む。
 func (p *Pi) Start(req harness.RunRequest) (*harness.Run, error) {
@@ -103,10 +132,7 @@ func (p *Pi) Start(req harness.RunRequest) (*harness.Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := buildRunArgs(req)
-	if dir := p.agentDir(); dir != "" {
-		args = append([]string{"--agent-dir", dir}, args...)
-	}
+	args := p.withAgentDir(buildRunArgs(req))
 	cmd := exec.Command(bin, append(args, p.ExtraArgs...)...)
 	cmd.Dir = req.Cwd
 	proc, err := harness.Start(cmd, harness.Pipes{Stdin: true, Stdout: true, Stderr: true})

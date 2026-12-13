@@ -240,6 +240,19 @@ export interface ChatSend {
   rewindFromSeq?: number | null;
 }
 /**
+ * ChatNew は `chat.new` の data。
+ */
+export interface ChatNew {
+  sessionId: string;
+}
+/**
+ * ChatResume は `chat.resume` の data。
+ */
+export interface ChatResume {
+  sessionId: string;
+  harness: HarnessKind;
+}
+/**
  * ChatCompact は `chat.compact` の data。
  */
 export interface ChatCompact {

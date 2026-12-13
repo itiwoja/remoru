@@ -26,6 +26,8 @@ import type {
   ChatAbort,
   ChatCompact,
   ChatCompactResponse,
+  ChatNew,
+  ChatResume,
   ChatSend,
   ChatSendResponse,
   Envelope,
@@ -248,6 +250,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   let truncatedNotice = false;
   // スラッシュコマンドの結果（次の通常送信かセッション切替まで残す）
   let localNotice: string | null = null;
+  let localCommandPending = false;
   // 入力中のスラッシュコマンド候補の表示状態
   let slashItems: SlashSuggestion[] = [];
   let slashIndex = 0;
@@ -1314,9 +1317,60 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     return true;
   }
 
+  /** `/new`・`/resume` は AI に送らず、ホストの会話状態だけを変える。 */
+  function submitLocalSessionCommand(name: "/new" | "/resume"): boolean {
+    const sessionId = currentSessionId;
+    const selection = getSelection();
+    if (
+      localCommandPending ||
+      activeRun !== null ||
+      !sessionId ||
+      !options.isConnected() ||
+      (name === "/resume" && !selection)
+    ) {
+      return false;
+    }
+    localCommandPending = true;
+    runOutcome = null;
+    truncatedNotice = false;
+    localNotice = null;
+    if (inputEl.value.trim() === name) inputEl.value = "";
+    renderNotices();
+    syncComposerState();
+
+    const request =
+      name === "/new"
+        ? transport.request("chat.new", { sessionId } satisfies ChatNew)
+        : transport.request("chat.resume", {
+            sessionId,
+            harness: selection!.harness,
+          } satisfies ChatResume);
+    void request
+      .then(() => {
+        if (disposed || sessionId !== currentSessionId) return;
+        localNotice = msg(name === "/new" ? "slash.newDone" : "slash.resumeDone");
+        if (name === "/new") options.reloadHistory();
+      })
+      .catch((err) => {
+        if (disposed || sessionId !== currentSessionId) return;
+        runOutcome = { status: "failed", error: extractErrorBody(err) };
+      })
+      .finally(() => {
+        localCommandPending = false;
+        if (disposed) return;
+        renderNotices();
+        syncComposerState();
+      });
+    return true;
+  }
+
   function submit(text: string): boolean {
     slashSuppressed = true;
     hideSlashMenu();
+    const localCommand = text.trim().toLowerCase();
+    if (localCommand === "/new" || localCommand === "/resume") {
+      return submitLocalSessionCommand(localCommand);
+    }
     // `/` 始まりはホストへ送らず、ローカルのスラッシュコマンドとして処理する
     if (options.onSlashCommand && text.trimStart().startsWith("/")) {
       const message = options.onSlashCommand(text);

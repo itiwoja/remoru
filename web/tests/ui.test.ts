@@ -452,7 +452,7 @@ describe("Web UI (#9)", () => {
     });
   });
 
-  describe("7. SCR-014 設定とスラッシュコマンド（ハーネス側のみ）", () => {
+  describe("7. SCR-014 設定とスラッシュコマンド", () => {
     it("言語・文字サイズ・テーマは localStorage(remoru.ui) から復元され、送信は Enter のみ", () => {
       localStorage.setItem(
         "remoru.ui",
@@ -471,7 +471,7 @@ describe("Web UI (#9)", () => {
       expect(ui.shouldSend(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true }))).toBe(false);
     });
 
-    it("ローカルコマンドは無く、未知の / は案内を返し通常文は null", () => {
+    it("未知の / は案内を返し通常文は null", () => {
       ui = initUi({});
 
       for (const cmd of ["/lang ja", "/theme", "/font small", "/help", "/forget-token", "/settings", "/send enter", "/nope"]) {
@@ -485,10 +485,10 @@ describe("Web UI (#9)", () => {
       expect(ui.handleSlashCommand("ふつうの文")).toBeNull();
     });
 
-    it("`/` 入力中の候補はハーネス側コマンドだけ（何も無ければ空）", () => {
+    it("`/` 入力中は /new・/resume を候補に出す", () => {
       ui = initUi({});
 
-      expect(ui.getSlashSuggestions("/")).toEqual([]);
+      expect(ui.getSlashSuggestions("/").map((s) => s.label)).toEqual(["/new", "/resume"]);
       expect(ui.getSlashSuggestions("/lang")).toEqual([]);
       expect(ui.getSlashSuggestions("")).toEqual([]);
     });
@@ -502,7 +502,7 @@ describe("Web UI (#9)", () => {
       ]);
 
       const all = ui.getSlashSuggestions("/");
-      expect(all.map((s) => s.label)).toEqual(["/skill:foo", "/fix-tests", "/lang"]);
+      expect(all.map((s) => s.label)).toEqual(["/new", "/resume", "/skill:foo", "/fix-tests", "/lang"]);
       expect(all.find((s) => s.label === "/skill:foo")).toMatchObject({
         insertText: "/skill:foo ",
         detail: "foo のスキル",

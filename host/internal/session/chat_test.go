@@ -22,6 +22,36 @@ const (
 	other = protocol.HarnessKind("other")
 )
 
+func TestChatNewClearsHistoryAndResumeRestoresLatestHarnessSession(t *testing.T) {
+	h := newFake(pi)
+	h.push(plan{steps: []step{{sid: "old-session"}, {done: ptr(harness.Completed(nil))}}})
+	f := newFixture(t, h)
+	run := f.send(pi, "hello")
+	f.finished(run.RunID)
+	if f.messageCount() != 2 {
+		t.Fatalf("messages = %d", f.messageCount())
+	}
+
+	if r := f.do("chat.new", protocol.ChatNew{SessionID: f.sid}); r.Error != nil {
+		t.Fatal(r.Error)
+	}
+	if f.messageCount() != 0 {
+		t.Fatalf("messages after chat.new = %d", f.messageCount())
+	}
+	sess, err := f.dc.Store.GetSession(context.Background(), f.sid)
+	if err != nil || len(sess.HarnessSessions) != 0 || sess.RewindGeneration != 1 {
+		t.Fatalf("session after chat.new = %+v, err = %v", sess, err)
+	}
+
+	if r := f.do("chat.resume", protocol.ChatResume{SessionID: f.sid, Harness: pi}); r.Error != nil {
+		t.Fatal(r.Error)
+	}
+	sess, err = f.dc.Store.GetSession(context.Background(), f.sid)
+	if err != nil || sess.HarnessSessions[pi] != "resumed-session" {
+		t.Fatalf("session after chat.resume = %+v, err = %v", sess, err)
+	}
+}
+
 func TestChatStreamsPartsUpsertsToolsAndSavesSessionID(t *testing.T) {
 	h := newFake(pi)
 	usage := &protocol.Usage{Input: 10, Output: 20}

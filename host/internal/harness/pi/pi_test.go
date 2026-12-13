@@ -212,7 +212,7 @@ func TestStartStopsBackgroundDescendantOnNormalExit(t *testing.T) {
 	}
 }
 
-const modelsResponder = `[ "$*" = "--mode rpc --no-session" ] || exit 9
+const modelsResponder = `echo "$@" > "$(dirname "$0")/args"
 read req
 echo '{"type":"response","id":"other","command":"get_available_models","success":true,"data":{"models":[]}}'
 echo '{"type":"event"}'
@@ -221,11 +221,18 @@ read rest`
 
 func TestModelsFromCLI(t *testing.T) {
 	p, dir := fakePi(t, modelsResponder)
+	p.AgentDir = filepath.Join(dir, "host-pi")
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(dir, "other-pi"))
 	fx, _ := os.ReadFile("testdata/available_models.json")
 	os.WriteFile(filepath.Join(dir, "models.json"), []byte(strings.TrimSpace(string(fx))), 0o644)
 	models, err := p.Models(context.Background())
 	if err != nil || len(models) != 5 {
 		t.Fatal(models, err)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	want := "--agent-dir " + p.AgentDir + " --mode rpc --no-session"
+	if strings.TrimSpace(string(args)) != want {
+		t.Fatalf("args = %q, want %q", args, want)
 	}
 }
 
@@ -248,6 +255,21 @@ read rest`)
 	cwd, _ := os.ReadFile(filepath.Join(dir, "cwd"))
 	if real, _ := filepath.EvalSymlinks(work); strings.TrimSpace(string(cwd)) != real {
 		t.Fatal(string(cwd))
+	}
+}
+
+func TestResumeFromCLI(t *testing.T) {
+	p, dir := fakePi(t, `echo "$@" > "$(dirname "$0")/args"
+read req
+echo '{"type":"response","id":"remoru-state","command":"get_state","success":true,"data":{"sessionId":"latest-session"}}'
+read rest`)
+	sid, err := p.Resume(context.Background(), t.TempDir())
+	if err != nil || sid != "latest-session" {
+		t.Fatalf("sid = %q, err = %v", sid, err)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	if !strings.Contains(string(args), "--mode rpc --continue") {
+		t.Fatalf("args = %s", args)
 	}
 }
 

@@ -71,6 +71,9 @@ func (f *fakeHarness) Models(context.Context) ([]protocol.AiModel, error) {
 func (f *fakeHarness) Commands(context.Context, string) ([]protocol.AiCommand, error) {
 	return nil, nil
 }
+func (f *fakeHarness) Resume(context.Context, string) (string, error) {
+	return "resumed-session", nil
+}
 func (f *fakeHarness) Providers(context.Context) (protocol.AiProvidersResponse, error) {
 	return protocol.AiProvidersResponse{}, nil
 }

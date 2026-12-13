@@ -435,6 +435,26 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       expect(sendCalls).toHaveLength(0);
     });
 
+    it("/new は履歴を再読込し、/resume は最新会話の再開をホストへ依頼する", async () => {
+      const ctx = setupChat();
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.dom.inputEl.value = "/new";
+      expect(ctx.controller.submit("/new")).toBe(true);
+      await flushMicrotasks();
+      expect(ctx.transport.request).toHaveBeenCalledWith("chat.new", { sessionId: "sess-1" });
+      expect(ctx.reloadHistory).toHaveBeenCalledTimes(1);
+      expect(ctx.dom.inputEl.value).toBe("");
+      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "slash.newDone"));
+
+      expect(ctx.controller.submit("/resume")).toBe(true);
+      await flushMicrotasks();
+      expect(ctx.transport.request).toHaveBeenCalledWith("chat.resume", { sessionId: "sess-1", harness: "pi" });
+      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "slash.resumeDone"));
+      expect(ctx.transport.request.mock.calls.filter(([type]) => type === "chat.send")).toHaveLength(0);
+    });
+
     it("スラッシュコマンドは AI へ送らず案内を出し、入力を消す（切断中でも実行できる）", async () => {
       const onSlashCommand = vi.fn((text: string) => (text.startsWith("/theme") ? "theme: dark" : null));
       const ctx = setupChat({ connected: false, onSlashCommand });

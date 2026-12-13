@@ -22,6 +22,8 @@ type Harness interface {
 	// Commands は cwd で使えるスラッシュコマンド（拡張・テンプレート・スキルなど）を返す。
 	// 返すコマンドは `/` を付けて prompt として送れるものだけ。
 	Commands(ctx context.Context, cwd string) ([]protocol.AiCommand, error)
+	// Resume は cwd の最新の会話 ID を返す。会話が無ければ KindNotFound のエラー。
+	Resume(ctx context.Context, cwd string) (string, error)
 	// Providers は登録できるプロバイダと、それぞれのクレデンシャルの状態を返す（キーそのものは返さない）。
 	Providers(ctx context.Context) (protocol.AiProvidersResponse, error)
 	// SaveProvider は組み込みのプロバイダの API キー、またはカスタムのプロバイダをハーネスの保存先に登録する。
