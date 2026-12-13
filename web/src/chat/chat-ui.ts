@@ -22,19 +22,32 @@ import type {
   AiModelsResponse,
   AiSigninStatusResponse,
   ChatAbort,
-  ChatChunk,
-  ChatDone,
   ChatSend,
   ChatSendResponse,
-  ConnWelcome,
   Envelope,
   ErrorBody,
-  ErrorCode,
   HarnessKind,
   HarnessStatus,
   HistMessage,
   Part,
 } from "../protocol.gen";
+import {
+  isAiSigninStatusData,
+  isChatChunkData,
+  isChatDoneData,
+  isConnWelcomeData,
+  isSigninErrorCode,
+  parsePositiveSeq,
+} from "./guards";
+import { createRunNotifier } from "./notifier";
+import {
+  isHarnessKind,
+  readFreshMap,
+  readSavedSelections,
+  type SavedChatSelection,
+  writeFreshMap,
+  writeSavedSelection,
+} from "./storage";
 
 export interface ChatUiTransport {
   request<T = unknown>(type: string, data: unknown): Promise<T>;
@@ -83,12 +96,6 @@ export interface ChatUiController {
   destroy(): void;
 }
 
-interface SavedChatSelection {
-  harness: HarnessKind;
-  model: string;
-  effort: string | null;
-}
-
 interface LiveChatRun {
   sessionId: string;
   runId: string | null;
@@ -119,35 +126,8 @@ interface RunOutcome {
   error: ErrorBody | null;
 }
 
-const STORAGE_KEY = "remoru.chat";
-const FRESH_KEY = "remoru.chat.fresh";
-
-function readFreshMap(): Map<string, boolean> {
-  const map = new Map<string, boolean>();
-  try {
-    const raw = JSON.parse(localStorage.getItem(FRESH_KEY) ?? "{}") as unknown;
-    if (raw && typeof raw === "object") {
-      for (const [k, v] of Object.entries(raw)) if (typeof v === "boolean") map.set(k, v);
-    }
-  } catch {
-    // 壊れた値は無視
-  }
-  return map;
-}
-
-function writeFreshMap(map: Map<string, boolean>): void {
-  try {
-    localStorage.setItem(FRESH_KEY, JSON.stringify(Object.fromEntries(map)));
-  } catch {
-    // 保存できなくても動作は続ける
-  }
-}
 const COPY_FEEDBACK_MS = 1_500;
 const ALL_HARNESSES: ReadonlyArray<HarnessKind> = ["pi", "opencode", "claude-code"];
-
-function isHarnessKind(value: unknown): value is HarnessKind {
-  return value === "pi" || value === "opencode" || value === "claude-code";
-}
 
 function formatEffortLabel(lang: Lang, effort: string): string {
   if (effort === "low") return t(lang, "chat.effortLow");
@@ -167,85 +147,6 @@ function defaultNow(): number {
   return typeof performance !== "undefined" && typeof performance.now === "function"
     ? performance.now()
     : Date.now();
-}
-
-function isSigninErrorCode(code: ErrorCode | null | undefined): boolean {
-  return code === "HARNESS_NOT_SIGNED_IN" || code === "HARNESS_UNAVAILABLE";
-}
-
-function isAiSigninStatusData(data: unknown): data is AiSigninStatusResponse {
-  if (!data || typeof data !== "object") return false;
-  const rec = data as Record<string, unknown>;
-  return Array.isArray(rec.statuses);
-}
-
-function isConnWelcomeData(data: unknown): data is ConnWelcome {
-  if (!data || typeof data !== "object") return false;
-  const rec = data as Record<string, unknown>;
-  return Array.isArray(rec.capabilities) && Array.isArray(rec.activeRuns);
-}
-
-function isChatChunkData(data: unknown): data is ChatChunk {
-  if (!data || typeof data !== "object") return false;
-  const rec = data as Record<string, unknown>;
-  return (
-    typeof rec.sessionId === "string" &&
-    typeof rec.runId === "string" &&
-    Boolean(rec.part && typeof rec.part === "object")
-  );
-}
-
-function isChatDoneData(data: unknown): data is ChatDone {
-  if (!data || typeof data !== "object") return false;
-  const rec = data as Record<string, unknown>;
-  return (
-    typeof rec.sessionId === "string" &&
-    typeof rec.runId === "string" &&
-    (rec.status === "completed" || rec.status === "aborted" || rec.status === "failed")
-  );
-}
-
-function readSavedSelections(): Record<string, SavedChatSelection> {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return {};
-    }
-    const out: Record<string, SavedChatSelection> = {};
-    for (const [sid, val] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!val || typeof val !== "object" || Array.isArray(val)) continue;
-      const rec = val as Record<string, unknown>;
-      if (!isHarnessKind(rec.harness) || typeof rec.model !== "string") continue;
-      const effort =
-        rec.effort === null || typeof rec.effort === "string" ? rec.effort : null;
-      out[sid] = {
-        harness: rec.harness,
-        model: rec.model,
-        effort,
-      };
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function writeSavedSelection(sessionId: string, sel: SavedChatSelection): void {
-  try {
-    const all = readSavedSelections();
-    all[sessionId] = sel;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
-  } catch {
-    // ストレージ制限時は無視
-  }
-}
-
-function parsePositiveSeq(raw: string | undefined): number | null {
-  if (!raw) return null;
-  const n = Number(raw);
-  return Number.isInteger(n) && n >= 1 ? n : null;
 }
 
 export function mountChatUi(options: ChatUiOptions): ChatUiController {
@@ -299,9 +200,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     if (parkedRuns.get(run.sessionId) === run) parkedRuns.delete(run.sessionId);
   }
   const remoteActiveRunsBySession = new Map<string, ActiveRun>();
-  const notifiableRunIds = new Set<string>();
-  const notifiedRunIds = new Set<string>();
-  let permissionRequested = false;
   let isComposing = false;
   let isMutatingThread = false;
   const copyTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -317,6 +215,18 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   const currentPlainHttp = (): boolean =>
     plainHttpOverride !== null ? plainHttpOverride : options.isPlainHttp();
   const msg = (key: Key): string => t(currentLang(), key);
+  const notifier = createRunNotifier({
+    isPlainHttp: currentPlainHttp,
+    isInactive: isInactiveFn,
+    title: () => msg("chat.notificationTitle"),
+    bodyTemplate: () => msg("chat.notificationBody"),
+    getThreadLabel: options.getThreadLabel,
+    onClick: (sessionId) => {
+      options.onSelectThread?.(sessionId);
+      options.onFocusThread();
+    },
+    notify: options.notify,
+  });
 
   function availableHarnesses(): HarnessKind[] {
     if (capabilities.length > 0) return capabilities;
@@ -947,72 +857,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     }
   }
 
-  function requestNotificationPermissionIfNeeded(): void {
-    if (currentPlainHttp()) return;
-    if (options.notify) return;
-    if (permissionRequested) return;
-    if (typeof Notification === "undefined") return;
-    if (Notification.permission !== "default") return;
-    permissionRequested = true;
-    try {
-      void Promise.resolve(Notification.requestPermission()).catch(() => {});
-    } catch {
-      // 非対応環境は無視
-    }
-  }
-
-  function sendNotification(done: ChatDone): void {
-    if (done.status !== "completed" && done.status !== "failed") return;
-    if (currentPlainHttp()) return;
-    if (!notifiableRunIds.has(done.runId)) return;
-    if (notifiedRunIds.has(done.runId)) return;
-    if (!isInactiveFn()) return;
-
-    notifiedRunIds.add(done.runId);
-    const title = msg("chat.notificationTitle");
-    const threadLabel = options.getThreadLabel?.(done.sessionId) || done.sessionId;
-    const body = msg("chat.notificationBody").replace("{thread}", threadLabel);
-    const onClick = () => {
-      if (typeof window !== "undefined" && typeof window.focus === "function") {
-        window.focus();
-      }
-      options.onSelectThread?.(done.sessionId);
-      options.onFocusThread();
-    };
-
-    if (options.notify) {
-      options.notify(title, body, onClick);
-      return;
-    }
-
-    if (typeof Notification === "undefined") return;
-
-    const showNative = () => {
-      try {
-        const n = new Notification(title, { body });
-        n.onclick = () => {
-          onClick();
-          n.close?.();
-        };
-      } catch {
-        // 通知作成失敗時は無視
-      }
-    };
-
-    if (Notification.permission === "granted") {
-      showNative();
-    } else if (Notification.permission === "default" && !permissionRequested) {
-      permissionRequested = true;
-      void Promise.resolve(Notification.requestPermission())
-        .then((perm) => {
-          if (perm === "granted") {
-            showNative();
-          }
-        })
-        .catch(() => {});
-    }
-  }
-
   function sendAbortRequest(run: LiveChatRun): void {
     if (!run.runId) return;
     run.abortRequested = true;
@@ -1090,7 +934,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       inputEl.value = "";
     }
 
-    requestNotificationPermissionIfNeeded();
+    notifier.requestPermissionIfNeeded();
 
     let pendingRewindEls: HTMLElement[] = [];
     if (rewindFromSeq !== null) {
@@ -1159,7 +1003,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
         run.runId = res.runId;
         run.cardEl.dataset.runId = res.runId;
-        notifiableRunIds.add(res.runId);
+        notifier.track(res.runId);
         if (run.rewindFromSeq !== null) {
           // 巻き戻しで全ハーネスの会話 ID がクリアされるため、全ハーネスを未記憶扱いに戻す
           for (const h of ALL_HARNESSES) {
@@ -1241,11 +1085,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       }
     }
     // conn.welcome 時点で既に終了している runId は再同期 replay 扱いとして通知対象から外す
-    for (const runId of Array.from(notifiableRunIds)) {
-      if (!activeChatRunIds.has(runId)) {
-        notifiableRunIds.delete(runId);
-      }
-    }
+    notifier.retainOnly(activeChatRunIds);
     restoreActiveRunForCurrentSession();
   }
 
@@ -1322,8 +1162,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       }
 
       // 通知判定（notifiableRunIds から消す前に判定する）
-      sendNotification(done);
-      notifiableRunIds.delete(done.runId);
+      notifier.notifyDone(done);
+      notifier.untrack(done.runId);
 
       const parkedDone = parkedRuns.get(done.sessionId);
       if (parkedDone && parkedDone.runId === done.runId) {
