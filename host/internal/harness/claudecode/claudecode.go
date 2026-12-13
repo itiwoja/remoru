@@ -3,7 +3,7 @@
 // 仕様：docs/design/03_architecture.md「技術」の Claude Code・ハーネスの中断。
 // 実行ごとに `claude -p` を起動し、標準入力でユーザーの入力を渡して、標準出力の 1 行 1 JSON を読む。
 // 続きは `--resume <会話 ID>`。権限の確認は `bypassPermissions` ですべて許可する。
-// ログイン・API キーは Claude Code 自身に任せる（ホストで `claude auth login` 済みのものを使う）。
+// ログインは `claude auth login` を画面から動かす（Login）。トークンは Claude Code が保存する。
 package claudecode
 
 import (
@@ -159,8 +159,11 @@ func projectDirName(abs string) string {
 
 const providerID = "anthropic"
 
+// loginLabel は「ログイン」に添えるハーネスの表記。
+var loginLabel = "Claude account"
+
 // Providers は Claude Code のログインの状態を 1 件で返す（`claude auth status`）。
-// キーの登録・ログインは Claude Code に任せ、ここでは状態だけを見せる。
+// ログインは Login（`claude auth login`）で画面から行う。API キーは画面からは登録しない。
 func (c *ClaudeCode) Providers(ctx context.Context) (protocol.AiProvidersResponse, error) {
 	status := protocol.AiKeyStatusNone
 	if os.Getenv("ANTHROPIC_API_KEY") != "" {
@@ -175,7 +178,7 @@ func (c *ClaudeCode) Providers(ctx context.Context) (protocol.AiProvidersRespons
 	}
 	return protocol.AiProvidersResponse{
 		Providers: []protocol.AiProvider{{
-			ID: providerID, Name: "Anthropic", KeyStatus: status, Models: []string{},
+			ID: providerID, Name: "Anthropic", KeyStatus: status, Models: []string{}, LoginLabel: &loginLabel,
 		}},
 		CustomAPIs: []string{},
 	}, nil
@@ -191,11 +194,7 @@ func (c *ClaudeCode) authStatus(ctx context.Context) (authStatus, error) {
 	if err != nil {
 		return authStatus{}, err
 	}
-	timeout := c.StatusTimeout
-	if timeout <= 0 {
-		timeout = defaultStatusTimeout
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, c.statusTimeout())
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, append([]string{"auth", "status"}, c.ExtraArgs...)...).Output()
 	var st authStatus
@@ -209,18 +208,102 @@ func (c *ClaudeCode) authStatus(ctx context.Context) (authStatus, error) {
 	return st, nil
 }
 
-func loginOnHost() error {
-	return harness.Errorf(harness.KindInvalidParam, "Claude Code のログインは、ホストで `claude auth login` を実行してください")
+// SaveProvider は使わない（API キーは Claude Code の設定か環境変数で渡す）。
+func (*ClaudeCode) SaveProvider(context.Context, protocol.AiProviderSave) error {
+	return harness.Errorf(harness.KindInvalidParam, "Claude Code の API キーは画面からは登録できません")
 }
 
-// SaveProvider は使わない（ログインは Claude Code に任せる）。
-func (*ClaudeCode) SaveProvider(context.Context, protocol.AiProviderSave) error { return loginOnHost() }
+// DeleteProvider は Claude Code からログアウトする（`claude auth logout`）。
+func (c *ClaudeCode) DeleteProvider(ctx context.Context, id string) error {
+	if id != providerID {
+		return harness.Errorf(harness.KindNotFound, "プロバイダーがありません: %s", id)
+	}
+	bin, err := harness.ResolveBinary(c.Command)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.statusTimeout())
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, append([]string{"auth", "logout"}, c.ExtraArgs...)...).CombinedOutput()
+	if err != nil {
+		return &harness.Error{Kind: harness.KindCommandFailed, Msg: "claude auth logout: " + lastLine(string(out)), Err: err}
+	}
+	return nil
+}
 
-// DeleteProvider は使わない（ログアウトは Claude Code に任せる）。
-func (*ClaudeCode) DeleteProvider(context.Context, string) error { return loginOnHost() }
+// ログインの方法（`claude auth login` の --claudeai / --console）
+const (
+	methodClaudeAI = "claudeai"
+	methodConsole  = "console"
+	methodPromptID = "method"
+)
 
-// Login は使わない（ホストで `claude auth login` する）。
-func (*ClaudeCode) Login(context.Context, string, harness.LoginIO) error { return loginOnHost() }
+// Login は `claude auth login` を動かし、出した URL を画面へ中継して、画面で貼ったコードを返す。
+// 先に、サブスクリプションと Anthropic Console のどちらでログインするかを選んでもらう。
+func (c *ClaudeCode) Login(ctx context.Context, id string, lio harness.LoginIO) error {
+	if id != providerID {
+		return harness.Errorf(harness.KindInvalidParam, "このプロバイダーはアカウントでログインできません: %s", id)
+	}
+	bin, err := harness.ResolveBinary(c.Command)
+	if err != nil {
+		return err
+	}
+	lio.Step(protocol.AiLoginStep{
+		Kind: protocol.AiLoginStepPrompt, PromptID: methodPromptID, Input: protocol.AiLoginInputSelect,
+		Message: "Select login method",
+		Options: []protocol.AiLoginOption{
+			{ID: methodClaudeAI, Label: "Claude account with subscription", Description: "Pro, Max, Team, or Enterprise"},
+			{ID: methodConsole, Label: "Anthropic Console account", Description: "API usage billing"},
+		},
+	})
+	var method string
+	for method == "" {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case a := <-lio.Answers:
+			if a.PromptID == methodPromptID && (a.Value == methodClaudeAI || a.Value == methodConsole) {
+				method = a.Value
+			}
+		}
+	}
+	cmd := exec.Command(bin, append([]string{"auth", "login", "--" + method}, c.ExtraArgs...)...)
+	cmd.Env = loginEnv(os.Environ())
+	return harness.CLILogin{
+		Cmd:           cmd,
+		Instructions:  "Open this page, sign in, and copy the code shown.",
+		PromptMessage: "Paste code here",
+		Placeholder:   "code#state",
+		PromptEchoes:  []string{"Paste code here if prompted >"},
+	}.Run(ctx, lio)
+}
+
+// loginEnv はホストの画面でブラウザを開かせない環境（ログインのページは画面の端末で開く）。
+func loginEnv(env []string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		switch k {
+		case "BROWSER", "DISPLAY", "WAYLAND_DISPLAY":
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "BROWSER=false")
+}
+
+func (c *ClaudeCode) statusTimeout() time.Duration {
+	if c.StatusTimeout > 0 {
+		return c.StatusTimeout
+	}
+	return defaultStatusTimeout
+}
+
+// lastLine は CLI の出力の最後の空でない行。
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return harness.TruncateChars(strings.TrimSpace(lines[len(lines)-1]), 500)
+}
 
 // buildRunArgs は `claude -p` の引数を組み立てる。
 func buildRunArgs(req harness.RunRequest) []string {

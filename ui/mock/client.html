@@ -1063,6 +1063,15 @@
       </div>
       <!-- SCR-016 プロバイダー：組み込みは API キーを登録、カスタムは接続先とモデルを登録 -->
       <div class="settings-pane modal-body" role="tabpanel" id="pane-providers" aria-labelledby="tab-providers" hidden>
+        <!-- ホストに複数のハーネスがあるときだけ出す。Claude Code・Antigravity はログインだけで、カスタムの欄は隠す -->
+        <div class="setting-group">
+          <div class="field-label" id="providerHarnessLabel" data-i18n="providerHarness"></div>
+          <div class="segmented cols3" role="group" aria-labelledby="providerHarnessLabel">
+            <button type="button" aria-pressed="true">Pi</button>
+            <button type="button" aria-pressed="false">Claude Code</button>
+            <button type="button" aria-pressed="false">Antigravity</button>
+          </div>
+        </div>
         <div class="provider-notice" id="providerNotice" role="status" hidden></div>
         <div class="setting-group">
           <div class="field-label" data-i18n="providerBuiltin"></div>
@@ -1167,6 +1176,7 @@ const I18N = {
     tabExtensions: "拡張機能",
     tabProviders: "プロバイダー",
     forgetToken: "このブラウザからトークンを消す",
+    providerHarness: "ハーネス",
     providerBuiltin: "組み込みのプロバイダー",
     providerBuiltinDesc: "API キーを登録すると、そのプロバイダーのモデルを選べるようになります。キーはホストの Pi の設定に保存し、この画面には戻しません",
     providerCustom: "カスタムのプロバイダー",
@@ -1298,6 +1308,7 @@ const I18N = {
     tabExtensions: "Extensions",
     tabProviders: "Providers",
     forgetToken: "Remove token from this browser",
+    providerHarness: "Harness",
     providerBuiltin: "Built-in providers",
     providerBuiltinDesc: "Register an API key to use that provider's models. The key is saved in Pi's settings on the host and is never sent back to this screen",
     providerCustom: "Custom providers",

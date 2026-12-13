@@ -135,6 +135,10 @@
         </div>
       </div>
       <div class="settings-pane modal-body" role="tabpanel" id="pane-providers" aria-labelledby="tab-providers" hidden>
+        <div class="setting-group" id="providerHarnessGroup" hidden>
+          <div class="field-label" id="providerHarnessLabel"></div>
+          <div class="segmented" id="providerHarnessSwitch" role="group" aria-labelledby="providerHarnessLabel"></div>
+        </div>
         <div class="provider-status" id="providerStatus" role="status" hidden>
           <span id="providerStatusText"></span>
           <button type="button" class="btn btn-ghost" id="providerRetryBtn" hidden></button>
@@ -145,7 +149,7 @@
           <div class="field-desc" id="providerBuiltinDesc"></div>
           <div class="provider-list" id="providerBuiltinList" role="list"></div>
         </div>
-        <div class="setting-group">
+        <div class="setting-group" id="providerCustomGroup">
           <div class="field-label" id="providerCustomLabel"></div>
           <div class="field-desc" id="providerCustomDesc"></div>
           <div class="provider-list" id="providerCustomList" role="list"></div>

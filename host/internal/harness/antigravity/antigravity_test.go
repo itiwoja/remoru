@@ -272,8 +272,39 @@ func TestStartAbort(t *testing.T) {
 	}
 }
 
-func TestLoginIsLeftToAntigravity(t *testing.T) {
-	if err := New().Login(context.Background(), providerID, harness.LoginIO{}); harness.AsError(err).Kind != harness.KindInvalidParam {
+func TestLogin(t *testing.T) {
+	a := fakeAgy(t, `[ "$1 $2" = "login --no-browser" ] || exit 3
+printf 'Open this URL in a browser to sign in with Google:\n\n  https://accounts.google.com/o/oauth2/auth?state=x\n\nPaste the authorization code (or full callback URL) and press Enter:\n'
+read code
+[ "$code" = good ] && { echo "Signed in."; exit 0; }
+echo 'Error: token exchange failed: oauth2: "invalid_grant"' >&2; exit 1
+`)
+	for _, tc := range []struct {
+		code, err string
+	}{{"good", ""}, {"bad", `token exchange failed: oauth2: "invalid_grant"`}} {
+		ch := make(chan protocol.AiLoginAnswer, 1)
+		var steps []protocol.AiLoginStep
+		err := a.Login(context.Background(), providerID, harness.LoginIO{
+			Step: func(s protocol.AiLoginStep) {
+				steps = append(steps, s)
+				if s.Kind == protocol.AiLoginStepPrompt {
+					ch <- protocol.AiLoginAnswer{PromptID: s.PromptID, Value: tc.code}
+				}
+			},
+			Answers: ch,
+		})
+		if len(steps) != 2 || steps[0].URL != "https://accounts.google.com/o/oauth2/auth?state=x" {
+			t.Fatalf("%+v", steps)
+		}
+		if tc.err == "" && err != nil || tc.err != "" && harness.AsError(err).Msg != tc.err {
+			t.Fatal(tc.code, err)
+		}
+	}
+}
+
+func TestLogout(t *testing.T) {
+	a := fakeAgy(t, `[ "$1" = logout ] && exit 0; echo nope; exit 1`)
+	if err := a.DeleteProvider(context.Background(), providerID); err != nil {
 		t.Fatal(err)
 	}
 }

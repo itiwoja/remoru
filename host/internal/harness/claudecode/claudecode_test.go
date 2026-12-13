@@ -316,9 +316,78 @@ func TestStartEOFWithoutResult(t *testing.T) {
 	}
 }
 
-func TestLoginIsLeftToClaudeCode(t *testing.T) {
-	c := New()
-	if err := c.Login(context.Background(), providerID, harness.LoginIO{}); harness.AsError(err).Kind != harness.KindInvalidParam {
+// loginSteps は Login を動かし、届いた進み具合を返す。answer は入力の求めに答える値（ID ごと）。
+func loginSteps(t *testing.T, c *ClaudeCode, answers map[string]string) ([]protocol.AiLoginStep, error) {
+	t.Helper()
+	ch := make(chan protocol.AiLoginAnswer, 4)
+	var steps []protocol.AiLoginStep
+	errc := make(chan error, 1)
+	stepc := make(chan protocol.AiLoginStep, 16)
+	go func() {
+		errc <- c.Login(context.Background(), providerID, harness.LoginIO{Step: func(s protocol.AiLoginStep) { stepc <- s }, Answers: ch})
+	}()
+	for {
+		select {
+		case s := <-stepc:
+			steps = append(steps, s)
+			if s.Kind == protocol.AiLoginStepPrompt {
+				ch <- protocol.AiLoginAnswer{PromptID: s.PromptID, Value: answers[s.PromptID]}
+			}
+		case err := <-errc:
+			return steps, err
+		case <-time.After(30 * time.Second):
+			t.Fatal("ログインが終わりません")
+		}
+	}
+}
+
+const fakeLogin = `[ "$1 $2 $3" = "auth login --console" ] || { echo "Error: bad args: $*"; exit 3; }
+printf 'Opening browser to sign in\nIf the browser did not open, visit:\nhttps://claude.ai/oauth/authorize?x=1\nPaste code here if prompted > '
+read code
+[ "$code" = "good#s" ] && { echo "Login successful."; exit 0; }
+echo "Couldn't log in: That code wasn't accepted."; exit 1
+`
+
+func TestLogin(t *testing.T) {
+	c := fakeClaude(t, fakeLogin)
+	steps, err := loginSteps(t, c, map[string]string{methodPromptID: methodConsole, harness.CLILoginPromptID: "good#s"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(steps) != 3 || steps[0].Input != protocol.AiLoginInputSelect || steps[1].URL != "https://claude.ai/oauth/authorize?x=1" ||
+		steps[2].PromptID != harness.CLILoginPromptID {
+		t.Fatalf("%+v", steps)
+	}
+}
+
+func TestLoginRejectedCode(t *testing.T) {
+	c := fakeClaude(t, fakeLogin)
+	_, err := loginSteps(t, c, map[string]string{methodPromptID: methodConsole, harness.CLILoginPromptID: "bad"})
+	he := harness.AsError(err)
+	if he.Kind != harness.KindCommandFailed || he.Msg != "Couldn't log in: That code wasn't accepted." {
+		t.Fatal(err)
+	}
+}
+
+func TestLoginOtherProvider(t *testing.T) {
+	if err := New().Login(context.Background(), "openai", harness.LoginIO{}); harness.AsError(err).Kind != harness.KindInvalidParam {
+		t.Fatal(err)
+	}
+}
+
+func TestLogout(t *testing.T) {
+	c := fakeClaude(t, `[ "$1 $2" = "auth logout" ] && exit 0; exit 1`)
+	if err := c.DeleteProvider(context.Background(), providerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteProvider(context.Background(), "x"); harness.AsError(err).Kind != harness.KindNotFound {
+		t.Fatal(err)
+	}
+}
+
+func TestLoginEnvHidesBrowser(t *testing.T) {
+	env := loginEnv([]string{"HOME=/h", "DISPLAY=:0", "BROWSER=firefox", "WAYLAND_DISPLAY=w"})
+	if !slices.Equal(env, []string{"HOME=/h", "BROWSER=false"}) {
+		t.Fatal(env)
 	}
 }

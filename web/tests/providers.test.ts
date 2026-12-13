@@ -276,6 +276,37 @@ describe("SCR-016 プロバイダー（設定のタブ）", () => {
     expect(document.getElementById("providerStatus")!.hidden).toBe(true);
   });
 
+  it("ホストに複数のハーネスがあれば切り替えて、そのハーネスの一覧を読む（カスタムを持たないハーネスでは欄を隠す）", async () => {
+    const claude: AiProvider = { ...anthropic, keyStatus: "oauth", apiKey: false, loginLabel: "Claude account" };
+    const listProviders = vi.fn(async (h: string) =>
+      h === "pi" ? response([anthropic, ollama]) : { providers: [claude], customApis: [] },
+    );
+    open({ listProviders }, { getHarnesses: () => ["pi", "claude-code", "antigravity"] });
+    await flush();
+
+    const group = document.getElementById("providerHarnessGroup")!;
+    expect(group.hidden).toBe(false);
+    const buttons = [...group.querySelectorAll<HTMLButtonElement>("[data-provider-harness]")];
+    expect(buttons.map((b) => b.textContent)).toEqual(["Pi", "Claude Code", "Antigravity"]);
+    expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
+    expect(document.getElementById("providerCustomGroup")!.hidden).toBe(false);
+
+    buttons[1].click();
+    await flush();
+    expect(listProviders).toHaveBeenLastCalledWith("claude-code");
+    expect(group.querySelector('[data-provider-harness="claude-code"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(document.getElementById("providerCustomGroup")!.hidden).toBe(true);
+    expect(document.getElementById("providerBuiltinDesc")!.textContent).toBe(t("ja", "provider.builtinDescClaudeCode"));
+    expect(row("anthropic").querySelector("[data-login-provider]")!.textContent).toBe(t("ja", "provider.relogin"));
+    expect(row("anthropic").querySelector("[data-delete-provider]")).not.toBeNull();
+  });
+
+  it("ハーネスが 1 つなら切り替えを出さない", async () => {
+    open({ listProviders: vi.fn().mockResolvedValue(response([anthropic])) });
+    await flush();
+    expect(document.getElementById("providerHarnessGroup")!.hidden).toBe(true);
+  });
+
   describe("アカウントでのログイン", () => {
     function loginClient(extra: { startLogin?: Mock<(req: AiLoginStart) => Promise<string>> } = {}) {
       let listener: ((ev: AiLoginStepEvent) => void) | null = null;

@@ -3,7 +3,7 @@
 // 仕様：docs/design/03_architecture.md「技術」の Antigravity・ハーネスの中断。
 // 実行ごとに `agy` を起動し、入力は標準入力（`--input-format stream-json` の 1 行）で渡して、標準出力の 1 行 1 JSON を読む。
 // 続きは `--conversation <会話 ID>`。権限の確認は `--dangerously-skip-permissions` ですべて許可する。
-// ログインは Antigravity 自身に任せる（ホストで `agy` を起動して済ませたものを使う）。
+// ログインは `agy login --no-browser` を画面から動かす（Login）。トークンは Antigravity が保存する。
 package antigravity
 
 import (
@@ -74,17 +74,20 @@ func (a *Antigravity) Models(ctx context.Context) ([]protocol.AiModel, error) {
 	if err != nil {
 		return nil, err
 	}
-	timeout := a.ModelsTimeout
-	if timeout <= 0 {
-		timeout = defaultModelsTimeout
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, a.modelsTimeout())
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, append([]string{"models"}, a.ExtraArgs...)...).Output()
 	if err != nil {
 		return nil, &harness.Error{Kind: harness.KindCommandFailed, Msg: "agy models", Err: err}
 	}
 	return parseModels(string(out)), nil
+}
+
+func (a *Antigravity) modelsTimeout() time.Duration {
+	if a.ModelsTimeout > 0 {
+		return a.ModelsTimeout
+	}
+	return defaultModelsTimeout
 }
 
 // parseModels は `agy models` の出力（`ID<TAB>表示名` の行）をモデルの一覧にする。
@@ -190,8 +193,11 @@ func (a *Antigravity) Resume(_ context.Context, cwd string) (string, error) {
 
 const providerID = "google"
 
+// loginLabel は「ログイン」に添えるハーネスの表記。
+var loginLabel = "Google account"
+
 // Providers は Antigravity のログインの状態を 1 件で返す。モデルの一覧が取れればログイン済みとみなす。
-// ログインは Antigravity に任せ、ここでは状態だけを見せる。
+// ログインは Login（`agy login --no-browser`）で画面から行う。
 func (a *Antigravity) Providers(ctx context.Context) (protocol.AiProvidersResponse, error) {
 	status := protocol.AiKeyStatusNone
 	ms, err := a.Models(ctx)
@@ -202,25 +208,53 @@ func (a *Antigravity) Providers(ctx context.Context) (protocol.AiProvidersRespon
 		return protocol.AiProvidersResponse{}, err
 	}
 	return protocol.AiProvidersResponse{
-		Providers:  []protocol.AiProvider{{ID: providerID, Name: "Google", KeyStatus: status, Models: []string{}}},
+		Providers:  []protocol.AiProvider{{ID: providerID, Name: "Google", KeyStatus: status, Models: []string{}, LoginLabel: &loginLabel}},
 		CustomAPIs: []string{},
 	}, nil
 }
 
-func loginOnHost() error {
-	return harness.Errorf(harness.KindInvalidParam, "Antigravity のログインは、ホストで `agy` を起動して済ませてください")
-}
-
-// SaveProvider は使わない（ログインは Antigravity に任せる）。
+// SaveProvider は使わない（Antigravity は Google のアカウントでログインして使う）。
 func (*Antigravity) SaveProvider(context.Context, protocol.AiProviderSave) error {
-	return loginOnHost()
+	return harness.Errorf(harness.KindInvalidParam, "Antigravity の API キーは画面からは登録できません")
 }
 
-// DeleteProvider は使わない（ログアウトは Antigravity に任せる）。
-func (*Antigravity) DeleteProvider(context.Context, string) error { return loginOnHost() }
+// DeleteProvider は Antigravity からログアウトする（`agy logout`）。
+func (a *Antigravity) DeleteProvider(ctx context.Context, id string) error {
+	if id != providerID {
+		return harness.Errorf(harness.KindNotFound, "プロバイダーがありません: %s", id)
+	}
+	bin, err := harness.ResolveBinary(a.Command)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, a.modelsTimeout())
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, append([]string{"logout"}, a.ExtraArgs...)...).CombinedOutput()
+	if err != nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		msg := harness.TruncateChars(strings.TrimSpace(lines[len(lines)-1]), 500)
+		return &harness.Error{Kind: harness.KindCommandFailed, Msg: "agy logout: " + msg, Err: err}
+	}
+	return nil
+}
 
-// Login は使わない（ホストで `agy` を起動してログインする）。
-func (*Antigravity) Login(context.Context, string, harness.LoginIO) error { return loginOnHost() }
+// Login は `agy login --no-browser` を動かし、出した URL を画面へ中継して、画面で貼ったコードを返す。
+func (a *Antigravity) Login(ctx context.Context, id string, lio harness.LoginIO) error {
+	if id != providerID {
+		return harness.Errorf(harness.KindInvalidParam, "このプロバイダーはアカウントでログインできません: %s", id)
+	}
+	bin, err := harness.ResolveBinary(a.Command)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(bin, append([]string{"login", "--no-browser"}, a.ExtraArgs...)...)
+	return harness.CLILogin{
+		Cmd:           cmd,
+		Instructions:  "Open this URL in a browser to sign in with Google:",
+		PromptMessage: "Paste the authorization code (or full callback URL)",
+		Placeholder:   "https://antigravity.google/oauth-callback?code=…",
+	}.Run(ctx, lio)
+}
 
 // buildRunArgs は `agy` の引数を組み立てる。入力は標準入力で渡すので `--print=` は空にする。
 func buildRunArgs(req harness.RunRequest) []string {
@@ -253,7 +287,7 @@ func promptText(req harness.RunRequest) string {
 
 // inputLine は標準入力へ書く 1 行（`--input-format stream-json` の利用者の発言）。
 func inputLine(text string) []byte {
-	b, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]any{"content": text}})
+	b, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]any{"content": text}}, json.Deterministic(true))
 	return b
 }
 

@@ -105,7 +105,7 @@ Claude Code も Pi と同じく、ホストの `claude` CLI を、ホストの�
 - モデルの欄の「Claude Code」の下には、最新のモデルを指す別名（`fable`・`opus`・`sonnet`・`haiku`）を並べる。Claude Code はモデルの一覧を返す口を持たないため。effort は `low`〜`max`（`haiku` は出さない）。`claude` が `PATH` に無ければモデルを出さない
 - 入力欄の `/` には、そのワークツリーで使えるカスタムコマンド（`commands/**/*.md`）とスキル（`skills/<名前>/SKILL.md`）を出す（ユーザーの設定とプロジェクトの `.claude` から。同じ名前はプロジェクトが勝つ）
 - `/new`・`/resume`・要約は Pi と同じ部品で動く。`/resume` はそのワークツリーの最新の Claude Code の会話を再開する
-- ログインは画面からは行わない。ホストで `claude auth login` を済ませておく（未ログインで送ったら Claude Code のエラーがそのまま出る）。設定のプロバイダー（SCR-016）は Pi のもの
+- ログインは設定のプロバイダー（SCR-016）で「Claude Code」を選んで行う。ホストで `claude auth login` を動かし、先にサブスクリプション（`--claudeai`）か Anthropic Console（`--console`）かを選んでもらってから、出た URL を画面に出し、ブラウザで表示されたコードを貼ってもらう。「削除」は `claude auth logout`。状態は `claude auth status`（`ANTHROPIC_API_KEY` があれば「環境変数」）。API キーは画面からは登録しない。未ログインで送ったら Claude Code のエラーがそのまま出る
 
 ### Antigravity
 
@@ -115,7 +115,7 @@ Antigravity も同じく、ホストの `agy` CLI を、ホストのユーザー
 - 入力欄の `/` には、ワークフロー（`~/.gemini/config/global_workflows/*.md`・ワークスペースの `.agent/workflows`・`.agents/workflows`）とスキル（`~/.agents/skills`・ワークスペースの `.agents/skills`）を出す。同じ名前はワークスペースが勝つ
 - `/resume` はそのワークツリーの最新の Antigravity の会話（`~/.gemini/antigravity-cli/cache/last_conversations.json`）を再開する。要約は `/compact` を送り、区切りのカードを出す（Antigravity は要約の本文とトークン数を返さないので、カードはそれらを出さない）
 - Antigravity は編集の差分を返さないので、編集したファイルのカードは出さない（作業の行だけ）
-- ログインは画面からは行わない。ホストで `agy` を起動して済ませておく
+- ログインは設定のプロバイダー（SCR-016）で「Antigravity」を選んで行う。ホストで `agy login --no-browser` を動かし、出た URL を画面に出して、Google でサインインしたあとのコード（またはコールバックの URL）を貼ってもらう。「削除」は `agy logout`。`agy models` が取れればログイン済みとみなす
 
 ### シェル（`!`）
 
@@ -140,11 +140,11 @@ Antigravity も同じく、ホストの `agy` CLI を、ホストのユーザー
 
 ### AI の認証
 
-ログインはハーネス自身の手順を画面から動かす（Pi は SDK の `ModelRuntime.login`）。remoru は進み具合（開く URL・デバイスコード・入力の求め）を画面に中継し、ユーザーの入力をハーネスへ返すだけで、トークンは扱わない。未ログインのまま送った場合は Pi のエラーがそのまま出る
+ログインはハーネス自身の手順を画面から動かす（Pi は SDK の `ModelRuntime.login`、Claude Code は `claude auth login`、Antigravity は `agy login --no-browser`）。remoru は進み具合（開く URL・デバイスコード・入力の求め）を画面に中継し、ユーザーの入力をハーネスへ返すだけで、トークンは扱わない。未ログインのまま送った場合はハーネスのエラーがそのまま出る
 
 ### AI のプロバイダー登録
 
-設定の「プロバイダー」タブ（SCR-016）から、ハーネスのプロバイダーを登録する。
+設定の「プロバイダー」タブ（SCR-016）から、ハーネスのプロバイダーを登録する。ホストに複数のハーネスがあれば、タブの上でハーネスを切り替える。Claude Code・Antigravity はそれぞれのアカウントのログインとログアウトだけで、API キーとカスタムのプロバイダーは扱わない（下の Pi の決まりのうち、ログインの進め方・同時に 1 つ・期限・クレデンシャルを remoru に置かないことは同じ）。
 
 - 組み込みのプロバイダー（Anthropic・OpenAI・Google Gemini・OpenRouter など、API キー 1 つで使えるもの）は API キーを貼って登録する。変更・削除もできる。ハーネス自身のログインで入ったもの（OAuth）は状態を出し、削除（ログアウト）だけできる
 - アカウントでログインできるプロバイダー（ChatGPT Plus/Pro の OpenAI Codex・GitHub Copilot など。一覧はハーネスから取る）は「ログイン」で始める。ログインの間は、開く URL（新しいタブで開く・コピー）、デバイスコード（コピー）、ハーネスが求める入力（貼り付けるリダイレクト URL・選択肢など）を行の中に出す。ホストは別のマシンなので、ブラウザでのログインのコールバックはホストに届かない。デバイスコードの方法があればそれを選び、無ければ最後に開いたページの URL を貼ってもらう
