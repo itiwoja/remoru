@@ -126,10 +126,10 @@ func TestParseModelsNonReasoningAndNonChat(t *testing.T) {
 
 func TestBuildRunArgs(t *testing.T) {
 	got := buildRunArgs(harness.RunRequest{Cwd: "/tmp", Model: "google/x", Effort: "high", Text: "hi", SessionID: "sess-123"})
-	if strings.Join(got, " ") != "--mode rpc --exclude-tools grep --no-mcp --model google/x --thinking high --session-id sess-123" {
+	if strings.Join(got, " ") != "--mode rpc --model google/x --thinking high --session-id sess-123" {
 		t.Fatal(got)
 	}
-	if strings.Join(buildRunArgs(harness.RunRequest{}), " ") != "--mode rpc --exclude-tools grep --no-mcp" {
+	if strings.Join(buildRunArgs(harness.RunRequest{}), " ") != "--mode rpc" {
 		t.Fatal()
 	}
 }

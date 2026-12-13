@@ -67,10 +67,9 @@ func (o obj) u64(k string) (uint64, bool) {
 }
 
 // buildRunArgs は `pi --mode rpc` の引数を組み立てる。
-// 検索はホストの Pi 拡張が提供する `rg` を標準にし、組み込みの `grep` は外す。
-// MCP は Remoru では使わないので `--no-mcp` で全部無効にする（遅延登録も含む）。
+// ツールと MCP は Pi の設定に任せ、remoru からは変えない（remoru は Pi のラッパー）。
 func buildRunArgs(req harness.RunRequest) []string {
-	args := []string{"--mode", "rpc", "--exclude-tools", "grep", "--no-mcp"}
+	args := []string{"--mode", "rpc"}
 	if req.Model != "" {
 		args = append(args, "--model", req.Model)
 	}

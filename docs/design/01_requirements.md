@@ -80,7 +80,8 @@ remoru は Pi のラッパーで、自前のツールも MCP も持たない。�
 | `/copy` | AI の返答のコピーボタン | 予定 |
 | `/session` | トークン数の表示 | 一部 |
 | `/fork`・`/clone`・`/tree` | 発言からの分岐 | 必要になってから |
-| `/name`・`/export`・`/share`・`/import`・`/bug`・`/trust`・`/mcp`・`/llama` | — | 置かない（必要になってから決める） |
+| `/mcp` | — | 置かない。MCP は Pi の設定のまま使い、サインインは端末の `pi` で行う（画面は必要になってから） |
+| `/name`・`/export`・`/share`・`/import`・`/bug`・`/trust`・`/llama` | — | 置かない（必要になってから決める） |
 | `/settings`・`/hotkeys`・`/scoped-models`・`/reload`・`/changelog`・`/debug`・`/quit` | — | 置かない（端末の UI 向け。`/reload` は候補を取るたびに読み直すので要らない） |
 
 ### シェル（`!`）
