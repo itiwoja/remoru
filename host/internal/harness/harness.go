@@ -19,6 +19,9 @@ type Harness interface {
 	Kind() protocol.HarnessKind
 	// Models は使えるモデルと effort の段階を返す。
 	Models(ctx context.Context) ([]protocol.AiModel, error)
+	// Commands は cwd で使えるスラッシュコマンド（拡張・テンプレート・スキルなど）を返す。
+	// 返すコマンドは `/` を付けて prompt として送れるものだけ。
+	Commands(ctx context.Context, cwd string) ([]protocol.AiCommand, error)
 	// Start は実行を始める。終わり方によらず Run.Done に 1 回だけ結果が届く。
 	Start(req RunRequest) (*Run, error)
 }

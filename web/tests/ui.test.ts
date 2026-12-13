@@ -453,7 +453,7 @@ describe("Web UI (#9)", () => {
   });
 
   describe("7. 設定はスラッシュコマンドで即時反映・localStorage 永続化（旧 SCR-014 モーダルの後継）", () => {
-    it("言語・文字サイズ・テーマ・送信キーが /lang /font /theme /send で即反映され localStorage(remoru.ui) に残り再読込で復元される", () => {
+    it("言語・文字サイズ・テーマが /lang /font /theme で即反映され localStorage(remoru.ui) に残り再読込で復元される", () => {
       ui = initUi({});
 
       // 言語を en へ
@@ -475,10 +475,10 @@ describe("Web UI (#9)", () => {
       ui.handleSlashCommand("/theme system");
       expect(document.documentElement.dataset.theme).toBe("system");
 
-      // 送信キーを ctrl-enter へ
-      ui.handleSlashCommand("/send ctrl-enter");
-      expect(ui.shouldSend(new KeyboardEvent("keydown", { key: "Enter" }))).toBe(false);
-      expect(ui.shouldSend(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }))).toBe(true);
+      // 送信は Enter のみ（修飾キー付きは改行）
+      expect(ui.shouldSend(new KeyboardEvent("keydown", { key: "Enter" }))).toBe(true);
+      expect(ui.shouldSend(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }))).toBe(false);
+      expect(ui.shouldSend(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true }))).toBe(false);
 
       // localStorage の remoru.ui に保存されている
       const saved = JSON.parse(localStorage.getItem("remoru.ui")!);
@@ -486,8 +486,8 @@ describe("Web UI (#9)", () => {
         lang: "en",
         fontSize: "large",
         theme: "system",
-        sendKey: "ctrl-enter",
       });
+      expect(saved.sendKey).toBeUndefined();
 
       // 再初期化して復元されること
       ui.destroy();
@@ -496,15 +496,18 @@ describe("Web UI (#9)", () => {
       expect(document.documentElement.lang).toBe("en");
       expect(document.documentElement.dataset.fs).toBe("large");
       expect(document.documentElement.dataset.theme).toBe("system");
-      expect(ui.getSettings().sendKey).toBe("ctrl-enter");
+      expect("sendKey" in ui.getSettings()).toBe(false);
     });
 
-    it("/settings で現在値が返り、引数なしは現在値と候補、不正な値・不明なコマンドは変えずに案内を返す", () => {
+    it("引数なしは現在値と候補、不正な値・不明なコマンドは変えずに案内を返す", () => {
       ui = initUi({});
 
-      const current = ui.handleSlashCommand("/settings")!;
-      expect(current).toContain("ja");
-      expect(current).toContain("/theme");
+      // /settings は無い（各コマンドの引数なしで現在値を出す）
+      const unknown = ui.handleSlashCommand("/settings")!;
+      expect(unknown).toContain("/settings");
+      expect(unknown).toContain("不明なコマンド");
+      // /send も無い（送信は Enter のみ）
+      expect(ui.handleSlashCommand("/send enter")).toContain("不明なコマンド");
 
       expect(ui.handleSlashCommand("/theme")).toContain("system");
       expect(ui.handleSlashCommand("/theme bogus")).toContain("bogus");
@@ -520,11 +523,9 @@ describe("Web UI (#9)", () => {
       const all = ui.getSlashSuggestions("/");
       expect(all.map((s) => s.label)).toEqual([
         "/help",
-        "/settings",
         "/lang ja|en",
         "/font small|medium|large",
         "/theme light|dark|system",
-        "/send enter|ctrl-enter|shift-enter",
         "/forget-token",
       ]);
       // 引数が要るコマンドは末尾の空白まで補完して引数候補に進む
@@ -542,6 +543,32 @@ describe("Web UI (#9)", () => {
       expect(ui.getSlashSuggestions("/help x")).toEqual([]);
       expect(ui.getSlashSuggestions("ふつうの文")).toEqual([]);
       expect(ui.getSlashSuggestions("")).toEqual([]);
+    });
+
+    it("ハーネス側コマンドが候補に出て、実行は素通し（null）し、ローカルと重なる名前はローカル優先", () => {
+      ui = initUi({});
+      ui.setHarnessSlashCommands([
+        { name: "skill:foo", description: "foo のスキル", source: "skill" },
+        { name: "fix-tests", description: "テストを直す", source: "prompt" },
+        { name: "lang", description: "ローカルと重なる", source: "extension" },
+      ]);
+
+      const all = ui.getSlashSuggestions("/");
+      expect(all.map((s) => s.label)).toContain("/skill:foo");
+      expect(all.find((s) => s.label === "/skill:foo")).toMatchObject({
+        insertText: "/skill:foo ",
+        detail: "foo のスキル",
+      });
+      // /lang はローカル側だけ出て重複しない
+      expect(all.filter((s) => s.label.startsWith("/lang"))).toHaveLength(1);
+      expect(ui.getSlashSuggestions("/skill").map((s) => s.label)).toEqual(["/skill:foo"]);
+      expect(ui.getSlashSuggestions("/fix-tests x")).toEqual([]);
+
+      // ハーネス側はローカルで処理せず AI へ送る
+      expect(ui.handleSlashCommand("/skill:foo やって")).toBeNull();
+      expect(ui.handleSlashCommand("/fix-tests")).toBeNull();
+      expect(ui.handleSlashCommand("/lang ja")).not.toBeNull();
+      expect(ui.handleSlashCommand("/nope")).toContain("不明なコマンド");
     });
 
     it("設定ボタンも設定モーダルも無い", () => {

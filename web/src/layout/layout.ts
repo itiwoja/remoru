@@ -12,6 +12,7 @@ import {
   t,
 } from "../core";
 import type {
+  AiCommand,
   FileEntry,
   FileReadResponse,
   HistMessage,
@@ -294,10 +295,9 @@ export function initUi(options: UiOptions = {}): UiController {
   );
 
   // ---------- 設定の適用 ----------
+  // 送信は Enter のみ。Shift / Ctrl / Cmd を伴う Enter は改行
   function shouldSend(e: KeyboardEvent): boolean {
     if (e.key !== "Enter" || e.isComposing) return false;
-    if (settings.sendKey === "ctrl-enter") return e.ctrlKey || e.metaKey;
-    if (settings.sendKey === "shift-enter") return e.shiftKey;
     return !e.shiftKey && !e.ctrlKey && !e.metaKey;
   }
 
@@ -367,9 +367,12 @@ export function initUi(options: UiOptions = {}): UiController {
   });
   const closeModal = (): void => modals.close();
 
+  // ハーネス側のスラッシュコマンド（セッションごとに差し替わる）
+  let harnessSlashCommands: ReadonlyArray<AiCommand> = [];
   const slashCommand = (text: string): string | null =>
     handleSlashCommand(text, {
       settings,
+      harnessCommands: harnessSlashCommands,
       msg,
       applyAllI18n: () => applyI18n(),
       applyFontSize,
@@ -377,7 +380,8 @@ export function initUi(options: UiOptions = {}): UiController {
       onLangChange: options.onLangChange,
       onForgetToken: options.onForgetToken,
     });
-  const slashSuggestions = (text: string) => listSlashSuggestions(text, { settings, msg });
+  const slashSuggestions = (text: string) =>
+    listSlashSuggestions(text, { settings, msg, harnessCommands: harnessSlashCommands });
   const isConnected = (): boolean => connected;
   const repoAddModal = mountRepoAddModal({ signal, client, modals, msg, isConnected, getRepos: () => repos });
   const treeCreateModal = mountTreeCreateModal({
@@ -1070,6 +1074,9 @@ export function initUi(options: UiOptions = {}): UiController {
     openDeleteConfirmModal,
     handleSlashCommand: slashCommand,
     getSlashSuggestions: slashSuggestions,
+    setHarnessSlashCommands: (commands) => {
+      harnessSlashCommands = [...commands];
+    },
     closeModal,
     setSidebarCollapsed,
     setFilesOpen,

@@ -74,6 +74,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | type | 向き | data |
 |---|---|---|
 | `ai.models` | C→H | `harness`（`pi`）。応答：`models[]`（`id`・`efforts[]`・`defaultEffort`）。`efforts[]` はハーネスの段階名そのまま（対応しなければ空） |
+| `ai.commands` | C→H | `sessionId`。応答：`commands[]`（`name`（`/` なし。スキルは `skill:` 付き）・`description`・`source`（`extension` / `prompt` / `skill` など））。そのワークツリーで `/name` と打ってハーネスへ prompt として送れるものだけ（ハーネス組み込みの対話専用コマンドは含まない） |
 | `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`、`rewindFromSeq`（任意・null 可。指定するとその `seq` 以降の履歴を消して送り直す）。応答：`runId`、`harnessContextFresh`（このハーネスがこのスレッドで初めて使われるか、巻き戻しにより会話 ID を作り直したためそれまでの会話を知らないとき true） |
 | `chat.chunk` | H→C | `sessionId`、`runId`、`chunkIndex`、`part`。`part` は `{ kind: "text", text }`（本文の追加分）/ `{ kind: "tool", toolId, name, summary, state }`（作業の行。同じ `toolId` は上書き）/ `{ kind: "file_edit", path, added, removed }`。形は [04 のパート](04_data.md) と同じ |
 | `chat.done` ★ | H→C | `sessionId`、`runId`、`status`（`completed` / `aborted` / `failed`）、`error`、`usage`（`input`・`output` のトークン数。取れなければ null）、`truncated`（[再同期](#再接続と再同期)のために貯めた `chat.chunk` を上限で省いたとき true） |

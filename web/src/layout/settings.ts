@@ -1,7 +1,7 @@
 import { type Lang, UI_STORAGE_KEY } from "../core";
 import type { UiSettings } from "./types";
 
-/** 画面の設定（言語・文字の大きさ・テーマ・送信キー・ペインの幅と開閉）を localStorage に保存する。 */
+/** 画面の設定（言語・文字の大きさ・テーマ・ペインの幅と開閉）を localStorage に保存する。 */
 
 export const CLOSE_GAP = 60;
 export const MAIN_MIN = 360;
@@ -12,7 +12,6 @@ const DEFAULT_SETTINGS: UiSettings = {
   lang: "ja",
   fontSize: "medium",
   theme: "system",
-  sendKey: "enter",
   sidebarWidth: DEFAULT_SIDEBAR_W,
   filePaneWidth: DEFAULT_FILES_W,
   sidebarCollapsed: false,
@@ -40,10 +39,6 @@ export function loadSettings(): UiSettings {
         parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "system"
           ? parsed.theme
           : "system",
-      sendKey:
-        parsed.sendKey === "ctrl-enter" || parsed.sendKey === "shift-enter" || parsed.sendKey === "enter"
-          ? parsed.sendKey
-          : "enter",
       sidebarWidth:
         typeof parsed.sidebarWidth === "number" && Number.isFinite(parsed.sidebarWidth)
           ? parsed.sidebarWidth

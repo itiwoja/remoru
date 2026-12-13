@@ -68,6 +68,9 @@ func (f *fakeHarness) Kind() protocol.HarnessKind { return f.kind }
 func (f *fakeHarness) Models(context.Context) ([]protocol.AiModel, error) {
 	return nil, nil
 }
+func (f *fakeHarness) Commands(context.Context, string) ([]protocol.AiCommand, error) {
+	return nil, nil
+}
 func (f *fakeHarness) Start(req harness.RunRequest) (*harness.Run, error) {
 	f.mu.Lock()
 	f.reqs = append(f.reqs, req)

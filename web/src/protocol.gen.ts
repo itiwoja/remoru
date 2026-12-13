@@ -49,6 +49,30 @@ export interface AiModelsResponse {
   models: AiModel[];
 }
 /**
+ * AiCommands は `ai.commands` の data。
+ */
+export interface AiCommands {
+  sessionId: string;
+}
+/**
+ * AiCommand は `ai.commands` の応答に入るハーネス側のコマンド1件。
+ * Name は `/` を付けない名前（スキルは `skill:` 付き）。
+ */
+export interface AiCommand {
+  name: string;
+  description: string;
+  /**
+   * extension / prompt / skill など、ハーネス側の出どころ
+   */
+  source: string;
+}
+/**
+ * AiCommandsResponse は `ai.commands` の応答の data。
+ */
+export interface AiCommandsResponse {
+  commands: AiCommand[];
+}
+/**
  * ChatSend は `chat.send` の data。
  */
 export interface ChatSend {
