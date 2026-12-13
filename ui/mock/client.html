@@ -83,7 +83,6 @@
     position: relative;
     flex: none;
     background: var(--sidebar);
-    border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     padding: 12px;
@@ -95,26 +94,32 @@
   @media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
   /* ---------- 左端：縦のタブレール（PC ライクの操作） ---------- */
   .rail {
-    width: 48px; flex: none; z-index: 45;
-    background: var(--sidebar); border-right: 1px solid var(--border);
-    display: flex; flex-direction: column; align-items: center; gap: 6px;
-    padding: 10px 0;
+    width: 64px; flex: none; z-index: 45;
+    background: var(--sidebar);
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    padding: 12px 0;
   }
   .rail-tab {
-    position: relative; width: 36px; height: 36px;
-    display: grid; place-items: center; border-radius: 9px; color: var(--text-3);
+    position: relative; width: 40px; height: 40px;
+    display: grid; place-items: center; border-radius: 12px; color: var(--text-3);
   }
+  /* 左端の列は画面の端から少し離す */
+  .rail:not(.rail-right) .rail-tab { margin-left: 6px; }
   .rail-tab:hover { color: var(--text); background: var(--panel-2); }
   .rail-tab[aria-pressed="true"] { color: var(--accent-hover); background: var(--accent-soft); }
   .rail-tab[aria-pressed="true"]::before {
     content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px;
     width: 3px; border-radius: 2px; background: var(--accent);
   }
-  .rail-tab svg { width: 19px; height: 19px; }
+  .rail-tab svg { width: 22px; height: 22px; }
   .rail-space { flex: 1; }
+  /* 右端のレール：右パネル（ファイル）の開閉だけを置く */
+  .rail-right .rail-tab[aria-pressed="true"]::before { left: auto; right: -6px; }
+  /* パネルの開閉と設定は左右レールに一本化。パネル内の閉じるボタンとサイドバー下部の設定はスマホ幅のドロワー用だけ残す */
+  @media (min-width: 801px) { .collapse-btn, .files-close, #openSettings { display: none; } }
   .brand {
     display: flex; align-items: center; gap: 8px;
-    padding: 6px 8px 12px; font-weight: 600; font-size: 15px;
+    padding: 6px 8px 12px 14px; font-weight: 600; font-size: 15px;
   }
   /* アプリのアイコン：紙色の地に、墨の筆文字の「る」と朱の点 */
   .brand-mark { width: 24px; height: 24px; flex: none; display: block; }
@@ -184,7 +189,7 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .wt-branch svg { margin: 0; width: 11px; height: 11px; }
-  .sidebar-footer { border-top: 1px solid var(--border); padding-top: 8px; margin-top: 4px; }
+  .sidebar-footer { padding-top: 8px; margin-top: 4px; }
   /* サーバーの接続状況：接続中は緑の点がゆっくり脈打つ。未接続は赤い点で止まる */
   .conn { display: flex; align-items: center; gap: 10px; padding: 6px 10px 8px; font-size: 13px; color: var(--text-2); }
   .conn-dot { position: relative; width: 16px; height: 16px; display: grid; place-items: center; flex: none; }
@@ -381,7 +386,7 @@
   .effort-btn .chev-sm { width: 12px; height: 12px; color: var(--text-3); transition: transform .2s; }
   .effort-btn[aria-expanded="true"] .chev-sm { transform: rotate(180deg); }
   .effort-menu {
-    position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 10; min-width: 260px; padding: 5px;
+    position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 10; min-width: 200px; padding: 5px;
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
     box-shadow: 0 12px 32px rgba(60, 30, 15, .14);
     transform-origin: bottom right; animation: effort-pop .16s ease-out;
@@ -394,45 +399,57 @@
   }
   .effort-item { position: relative; z-index: 1; }
   /* 選んでいることはハイライトだけで示す。ほかの行は、マウスを乗せても文字が濃くなるだけ */
-  .effort-item:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+  /* フォーカスをオレンジの枠で囲まない（選択済みと紛らわしいため）。文言の太さで示す */
+  .effort-item:focus-visible { outline: none; }
+  .effort-item:focus .name { color: var(--text); font-weight: 600; }
   .model-hl { border-radius: 8px; background: var(--panel-2); }
   .effort-item .grow { flex: 1; min-width: 0; }
   .effort-item .name { font-size: 13px; color: var(--text-2); transition: color .2s; }
   .effort-item:hover .name, .effort-item[aria-checked="true"] .name { color: var(--text); }
   .effort-sep { height: 1px; background: var(--border); margin: 5px 6px; }
   .effort-section[hidden] { display: none; }
-  .effort-harness {
-    display: flex; gap: 3px; margin: 2px 6px 4px; padding: 3px;
-    border-radius: 10px; background: var(--panel-2);
-  }
-  .effort-harness button {
-    flex: 1; padding: 5px 8px; border-radius: 7px; font-size: 12px;
-    color: var(--text-2); white-space: nowrap; transition: background .15s, color .15s;
-  }
-  .effort-harness button:hover { color: var(--text); }
-  .effort-harness button[aria-checked="true"] {
-    background: var(--panel); color: var(--text); font-weight: 600;
-    box-shadow: 0 1px 3px rgba(60, 30, 15, .14);
-  }
   .effort-empty { padding: 8px 10px; font-size: 12.5px; color: var(--text-3); }
-  /* エフォート：切り替えスイッチ。選んだところへ白い背景がすべって動く */
-  .eseg {
+  /* エフォート：スライダー。軌道の上の点が段で、白いサムが選んでいる段の上にあって、その文言が上に出る */
+  .eslider { position: relative; margin: 4px 16px 4px; padding-top: 16px; touch-action: none; }
+  .eslider-label {
+    position: absolute; top: 0; left: 0; z-index: 2; width: calc(100% / var(--effort-cols, 4));
+    text-align: center; white-space: nowrap; pointer-events: none;
+    font-size: 11.5px; font-weight: 600; line-height: 1.2; color: var(--text);
+    transition: transform .25s cubic-bezier(.3, .7, .2, 1);
+  }
+  .eslider-rail {
     position: relative; display: grid; grid-template-columns: repeat(var(--effort-cols, 4), 1fr);
-    margin: 4px 8px 0; padding: 3px; border-radius: 11px; background: var(--panel-2);
+    height: 30px; align-items: center; cursor: pointer;
   }
-  .eseg-thumb {
-    position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--effort-cols, 4));
-    border-radius: 8px; background: var(--panel); box-shadow: 0 1px 3px rgba(60, 30, 15, .14);
-    transition: transform .3s cubic-bezier(.3, .7, .2, 1);
+  .eslider-track {
+    position: absolute; top: 50%;
+    left: max(2px, calc(100% / (var(--effort-cols, 4) * 2) - 16px));
+    right: max(2px, calc(100% / (var(--effort-cols, 4) * 2) - 16px));
+    height: 30px; transform: translateY(-50%); border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--border); box-sizing: border-box;
   }
-  .eseg button {
-    position: relative; z-index: 1; padding: 6px 0; border-radius: 8px;
-    font-size: 12.5px; color: var(--text-2); transition: color .2s;
+  .eslider-thumb {
+    position: absolute; top: 50%; left: 0; width: calc(100% / var(--effort-cols, 4));
+    display: flex; justify-content: center; pointer-events: none;
+    transition: transform .25s cubic-bezier(.3, .7, .2, 1);
   }
-  .eseg button:hover { color: var(--text); }
-  .eseg button[aria-checked="true"] { color: var(--text); font-weight: 600; }
-  .eseg button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
-  @media (prefers-reduced-motion: reduce) { .eseg-thumb { transition: none; } }
+  .eslider-thumb::after {
+    content: ""; width: 26px; height: 26px; border-radius: 50%; box-sizing: border-box;
+    background: var(--panel); border: 1px solid var(--border);
+    box-shadow: 0 1px 4px rgba(60, 30, 15, .25);
+  }
+  .eslider button {
+    position: relative; z-index: 1; height: 30px; display: flex; align-items: center; justify-content: center;
+    border-radius: 999px; background: none;
+  }
+  .eslider-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); opacity: .65;
+    transition: opacity .2s;
+  }
+  .eslider button[aria-checked="true"] .eslider-dot { opacity: 0; }
+  .eslider button:focus-visible { outline: none; }
+  .eslider button:focus-visible .eslider-dot { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .eslider-thumb, .eslider-label { transition: none; } }
   @media (prefers-reduced-motion: reduce) { .effort-menu { animation: none; } .effort-btn .chev-sm { transition: none; } }
   @media (max-width: 800px) { .effort-btn { padding: 5px 7px; } }
 
@@ -575,7 +592,7 @@
   /* ---------- 右：ファイル（モック） ---------- */
   .files {
     width: var(--files-w); flex: none; margin-right: calc(-1 * var(--files-w)); visibility: hidden; position: relative;
-    background: var(--panel); border-left: 1px solid var(--border);
+    background: var(--panel);
     display: flex; flex-direction: column; min-height: 0;
     transition: margin-right .2s ease, visibility .2s;
   }
@@ -647,7 +664,7 @@
   .files-btn:hover, .files-close:hover { color: var(--text); background: var(--panel-2); }
   .files-close { padding: 4px; border-radius: 6px; color: var(--text-3); }
   body.files-open .files-btn { display: none; }
-  /* PC 幅は左のレールのタブで開けるので、右肩のボタンは出さない */
+  /* PC 幅は右端レールのタブで開けるので、右肩のボタンは出さない */
   @media (min-width: 801px) { .files-btn { display: none; } }
   /* パネルの境目：ドラッグで幅を変える。細くしすぎると閉じる。ダブルクリックで元の幅 */
   .resizer {
@@ -800,17 +817,14 @@
 </head>
 <body>
 
-<!-- 左端：縦のタブ。プロジェクト（サイドバー）・ファイル・設定を切り替える -->
+<!-- 左端：縦のタブ。プロジェクト（サイドバー）の開閉と設定。ファイルは右端のレールで開閉する -->
 <nav class="rail" aria-label="panels">
   <button class="rail-tab" id="railChat" aria-pressed="true" data-i18n-title="closeSidebar">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
   </button>
-  <button class="rail-tab" id="railFiles" aria-pressed="false" data-i18n-title="openFiles">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
-  </button>
   <span class="rail-space" aria-hidden="true"></span>
   <button class="rail-tab" id="railSettings" data-i18n-title="settings">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+    <svg viewBox="0 0 24 24" fill="currentColor"><path transform="translate(1.5 1.5) scale(0.875)" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94L14.4 2.81c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
   </button>
 </nav>
 
@@ -839,7 +853,7 @@
   <div class="sidebar-footer">
     <div class="conn" id="conn" role="status"><span class="conn-dot" aria-hidden="true"></span><span id="connText"></span></div>
     <button class="nav-btn" id="openSettings">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+      <svg viewBox="0 0 24 24" fill="currentColor"><path transform="translate(1.5 1.5) scale(0.875)" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94L14.4 2.81c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
     <span data-i18n="settings"></span>
     </button>
   </div>
@@ -890,6 +904,13 @@
   <div class="files-body" id="filesBody"></div>
   <div class="resizer" id="filesResizer" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-title="resizeHint"></div>
 </aside>
+
+<!-- 右端：右パネル（ファイル）の開閉だけを置くレール -->
+<nav class="rail rail-right" aria-label="files panel">
+  <button class="rail-tab" id="railFiles" aria-pressed="false" data-i18n-title="openFiles">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+  </button>
+</nav>
 
 <!-- 設定 -->
 <div class="overlay" id="settings">
@@ -1007,9 +1028,12 @@ const I18N = {
     harness: "ハーネス",
     effort: "エフォート",
     model: "モデル",
+    effortOff: "オフ",
+    effortMinimal: "最小",
     effortLow: "低",
     effortMedium: "中",
     effortHigh: "高",
+    effortXhigh: "特高",
     effortMax: "最大",
     shellMock: "（試作なので、ここにコマンドの出力が入ります）",
     attach: "ファイルを添付",
@@ -1084,9 +1108,12 @@ const I18N = {
     harness: "Harness",
     effort: "Effort",
     model: "Model",
+    effortOff: "Off",
+    effortMinimal: "Minimal",
     effortLow: "Low",
     effortMedium: "Medium",
     effortHigh: "High",
+    effortXhigh: "X-High",
     effortMax: "Max",
     shellMock: "(Prototype: the command output will appear here.)",
     attach: "Attach file",
@@ -1719,7 +1746,7 @@ $("collapseBtn").addEventListener("click", () => {
   if (isNarrow()) document.body.classList.remove("nav-open");
   else setCollapsed(true);
 });
-// 左端のレールのタブ。プロジェクト（サイドバー）とファイルのパネルを切り替え、設定はモーダルで開く
+// 左右端レールのタブ。左がプロジェクト（サイドバー）、右がファイルのパネルを切り替え、設定はモーダルで開く
 $("railChat").addEventListener("click", () => setCollapsed(!document.body.classList.contains("nav-collapsed")));
 $("railFiles").addEventListener("click", () => setFilesOpen(!document.body.classList.contains("files-open")));
 $("railSettings").addEventListener("click", () => $("openSettings").click());
@@ -2702,46 +2729,85 @@ $("sendSwitch").addEventListener("click", (e) => {
   applySendMode();
 });
 
-/* ---- ハーネス・モデル・エフォート（送信ボタンの左の 3 段メニューで選ぶ） ---- */
-// ハーネスは Pi だけ（OpenCode・Claude Code は載せない）
-const HARNESSES = [
-  { id: "pi", name: "Pi" },
-];
+/* ---- モデル・エフォート（送信ボタンの左の 2 段メニューで選ぶ。ハーネスは設定から決まる） ---- */
+// efforts は Pi がモデルごとに返す使える段（thinkingLevelMap から決まる getSupportedThinkingLevels 相当）。
+// 実機の opus-5-5 / sonnet-5-5 は off・minimal が無く、haiku-5-5 は minimal が無い
 const MODELS = [
-  { id: "opus", name: "Opus 5.5" },
-  { id: "sonnet", name: "Sonnet 5.5" },
-  { id: "haiku", name: "Haiku 5.5" },
+  { id: "opus", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "sonnet", name: "Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "haiku", name: "Haiku 5.5", efforts: ["off", "low", "medium", "high", "xhigh", "max"] },
 ];
 const EFFORTS = [
+  { id: "off", key: "effortOff" },
+  { id: "minimal", key: "effortMinimal" },
   { id: "low", key: "effortLow" },
   { id: "medium", key: "effortMedium" },
   { id: "high", key: "effortHigh" },
+  { id: "xhigh", key: "effortXhigh" },
   { id: "max", key: "effortMax" },
 ];
+const THINKING_LEVELS = EFFORTS.map((x) => x.id);
+const effortLabel = (id) => t(EFFORTS.find((x) => x.id === id)?.key || "effortMedium");
+const currentModel = () => MODELS.find((x) => x.id === state.model) || MODELS[0];
+// Pi の clampThinkingLevel と同じ寄せ方：使えなければ上位→下位の近い段へ
+function clampEffort(list, requested) {
+  if (!list.length) return null;
+  if (list.includes(requested)) return requested;
+  const i = THINKING_LEVELS.indexOf(requested);
+  if (i >= 0) {
+    for (let k = i; k < THINKING_LEVELS.length; k++) if (list.includes(THINKING_LEVELS[k])) return THINKING_LEVELS[k];
+    for (let k = i - 1; k >= 0; k--) if (list.includes(THINKING_LEVELS[k])) return THINKING_LEVELS[k];
+  }
+  return list.includes("medium") ? "medium" : list[0];
+}
+
+// 選んでいるモデルで使える effort だけをスライダーの点として並べる（無ければ段ごと隠す）
+function buildEffortSection(m) {
+  const list = m.efforts || [];
+  $("effortSection").hidden = list.length === 0;
+  $("effortSection").innerHTML = list.length === 0 ? "" : `
+      <div class="effort-sep"></div>
+      <div class="effort-title">${esc(t("effort"))}</div>
+      <div class="eslider" id="effortSeg" role="radiogroup" aria-label="${esc(t("effort"))}" style="--effort-cols:${list.length}">
+        <span class="eslider-label" id="effortLabel" aria-hidden="true"></span>
+        <div class="eslider-rail" id="effortRail">
+          <span class="eslider-track"></span>
+          <span class="eslider-thumb" id="effortThumb"></span>
+          ${list.map((id) => `<button type="button" role="radio" data-effort="${id}" aria-label="${esc(effortLabel(id))}" title="${esc(effortLabel(id))}"><span class="eslider-dot" aria-hidden="true"></span></button>`).join("")}
+        </div>
+      </div>`;
+  if (!list.length) return;
+  // ドラッグでも選べる（段の並びはモデルごとに変わらないので、なぞっている途中でも作り直さない）
+  const rail = $("effortRail");
+  let dragging = false;
+  const pick = (clientX) => {
+    const r = rail.getBoundingClientRect();
+    return r.width === 0 ? 0 : Math.round(Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * (list.length - 1));
+  };
+  rail.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    dragging = true;
+    try { rail.setPointerCapture(e.pointerId); } catch {}
+    setEffortLevel(list[pick(e.clientX)]);
+  });
+  rail.addEventListener("pointermove", (e) => { if (dragging) setEffortLevel(list[pick(e.clientX)]); });
+  rail.addEventListener("pointerup", () => { dragging = false; });
+  rail.addEventListener("pointercancel", () => { dragging = false; });
+}
 
 function renderEffort() {
-  const m = MODELS.find((x) => x.id === state.model) || MODELS[0];
+  const m = currentModel();
+  state.effort = clampEffort(m.efforts || [], state.effort);
   $("modelText").textContent = m.name;
   const item = (id, sel, name) => `
       <button class="effort-item" role="menuitemradio" aria-checked="${sel}" data-model="${id}">
         <span class="grow name">${esc(name)}</span>
       </button>`;
   $("effortMenu").innerHTML = `
-    <div class="effort-title">${esc(t("harness"))}</div>
-    <div class="effort-harness" role="radiogroup" aria-label="${esc(t("harness"))}">
-      ${HARNESSES.map((h) => `<button type="button" role="menuitemradio" aria-checked="${h.id === state.harness}" data-harness="${h.id}">${esc(h.name)}</button>`).join("")}
-    </div>
-    <div class="effort-sep"></div>
     <div class="effort-title">${esc(t("model"))}</div>
     ${MODELS.map((x) => item(x.id, x.id === state.model, x.name)).join("")}
-    <div class="effort-section" data-section="effort">
-      <div class="effort-sep"></div>
-      <div class="effort-title">${esc(t("effort"))}</div>
-      <div class="eseg" id="effortSeg" role="radiogroup" aria-label="${esc(t("effort"))}">
-        <span class="eseg-thumb" id="effortThumb"></span>
-        ${EFFORTS.map((x) => `<button role="radio" data-effort="${x.id}">${esc(t(x.key))}</button>`).join("")}
-      </div>
-    </div>`;
+    <div class="effort-section" id="effortSection" data-section="effort"></div>`;
+  buildEffortSection(m);
   $("effortMenu").prepend(modelHl);
   glide(modelHl, $("effortMenu").querySelector("[data-model][aria-checked=\"true\"]"));
   updateEffort();
@@ -2749,28 +2815,43 @@ function renderEffort() {
 
 // エフォートが変わったときは、メニューを作り直さずに中身だけ書き換える（なぞっている途中でも途切れない）
 function updateEffort() {
-  const i = Math.max(0, EFFORTS.findIndex((x) => x.id === state.effort));
-  const e = EFFORTS[i];
-  $("effortText").textContent = t(e.key);
-  $("effortBtn").title = `${t("model")}：${$("modelText").textContent} / ${t("effort")}：${t(e.key)}`;
+  const list = currentModel().efforts || [];
+  if (!list.length || !state.effort) {
+    $("effortText").textContent = "";
+    $("effortBtn").title = `${t("model")}：${$("modelText").textContent}`;
+    return;
+  }
+  const i = Math.max(0, list.indexOf(state.effort));
+  $("effortText").textContent = effortLabel(state.effort);
+  $("effortBtn").title = `${t("model")}：${$("modelText").textContent} / ${t("effort")}：${effortLabel(state.effort)}`;
   if (!$("effortSeg")) return;
   $("effortSeg").querySelectorAll("button").forEach((b, k) => {
     b.setAttribute("aria-checked", k === i);
     b.tabIndex = k === i ? 0 : -1;
   });
-  $("effortThumb").style.transform = `translateX(${i * 100}%)`;
+  $("effortThumb").style.transform = `translateX(${i * 100}%) translateY(-50%)`;
+  const lbl = $("effortLabel");
+  if (lbl) {
+    lbl.textContent = effortLabel(state.effort);
+    lbl.style.transform = `translateX(${i * 100}%)`;
+  }
 }
 
-// モデルを選び直したときは、モデルの部分だけを書き換える（エフォートのスイッチは作り直さない）
+// モデルを選び直したときは、モデルとエフォートの段だけ書き換える。
+// いまの effort が新しいモデルで使えなければ Pi と同じ規則で近い段へ寄せる
 function setModel(id) {
   if (!id || id === state.model) return;
   state.model = id;
   save("model", id);
   const m = MODELS.find((x) => x.id === id);
+  if (!m) return;
+  state.effort = clampEffort(m.efforts || [], state.effort);
+  if (state.effort) save("effort", state.effort);
   $("modelText").textContent = m.name;
   $("effortMenu").querySelectorAll("[data-model]").forEach((b) => b.setAttribute("aria-checked", b.dataset.model === id));
+  buildEffortSection(m);
   glide(modelHl, $("effortMenu").querySelector(`[data-model="${id}"]`));
-  updateEffort(); // ボタンのツールチップの文言だけ合わせる
+  updateEffort();
 }
 
 function setEffortLevel(id) {
@@ -2796,13 +2877,6 @@ $("effortBtn").addEventListener("click", (e) => {
 });
 $("effortMenu").addEventListener("click", (e) => {
   e.stopPropagation();
-  const h = e.target.closest("[data-harness]");
-  if (h) {
-    state.harness = h.dataset.harness;
-    save("harness", state.harness);
-    renderEffort();
-    return;
-  }
   const mdl = e.target.closest("[data-model]");
   if (mdl) { setModel(mdl.dataset.model); mdl.focus(); return; }
   const seg = e.target.closest("#effortSeg [data-effort]");
@@ -2818,8 +2892,9 @@ $("effortMenu").addEventListener("keydown", (e) => {
   if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
   if (inSeg && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
     e.preventDefault();
-    const k = EFFORTS.findIndex((x) => x.id === state.effort) + (e.key === "ArrowRight" ? 1 : -1);
-    setEffortLevel(EFFORTS[Math.min(3, Math.max(0, k))].id);
+    const list = currentModel().efforts || [];
+    const k = list.indexOf(state.effort) + (e.key === "ArrowRight" ? 1 : -1);
+    setEffortLevel(list[Math.min(list.length - 1, Math.max(0, k))]);
     $("effortSeg").querySelector('[aria-checked="true"]').focus();
   }
   if (e.key === "Escape") { e.stopPropagation(); setEffortMenu(false); $("effortBtn").focus(); }

@@ -64,12 +64,10 @@ export function initUi(options: UiOptions = {}): UiController {
   const railFiles = getEl<HTMLButtonElement>("railFiles");
   const railSettings = getEl<HTMLButtonElement>("railSettings");
   const sidebarEl = getEl<HTMLElement>("sidebar");
-  const collapseBtn = getEl<HTMLButtonElement>("collapseBtn");
   const addProjectBtn = getEl<HTMLButtonElement>("addProject");
   const projectsEl = getEl<HTMLElement>("projects");
   const connEl = getEl<HTMLElement>("conn");
   const connTextEl = getEl<HTMLElement>("connText");
-  const openSettingsBtn = getEl<HTMLButtonElement>("openSettings");
   const sidebarResizer = getEl<HTMLElement>("sidebarResizer");
   const threadEl = getEl<HTMLElement>("thread");
   const composerEl = getEl<HTMLElement>("composer");
@@ -79,7 +77,6 @@ export function initUi(options: UiOptions = {}): UiController {
   const sendBtn = getEl<HTMLButtonElement>("send");
   const filesEl = getEl<HTMLElement>("files");
   const filesWhereEl = getEl<HTMLElement>("filesWhere");
-  const filesCloseBtn = getEl<HTMLButtonElement>("filesClose");
   const filesBodyEl = getEl<HTMLElement>("filesBody");
   const filesResizer = getEl<HTMLElement>("filesResizer");
 
@@ -171,9 +168,11 @@ export function initUi(options: UiOptions = {}): UiController {
     return other.isOpen() ? other.el.offsetWidth : 0;
   }
 
+  // 左右レール（各 64px）は常に画面に残るぶん、パネルの幅の上限から引く
+  const RAILS_W = 128;
   function maxWidth(name: "sidebar" | "files"): number {
     const pn = panels[name];
-    return Math.max(pn.min, Math.min(pn.max, window.innerWidth - otherWidth(name) - MAIN_MIN));
+    return Math.max(pn.min, Math.min(pn.max, window.innerWidth - otherWidth(name) - MAIN_MIN - RAILS_W));
   }
 
   function clampWidth(name: "sidebar" | "files", w: number): number {
@@ -309,9 +308,6 @@ export function initUi(options: UiOptions = {}): UiController {
     setText("projectsLabel", msg("sidebar.projects"));
     setTitle("addProject", msg("sidebar.addProject"));
     addProjectBtn.setAttribute("aria-label", msg("sidebar.addProject"));
-    setTitle("collapseBtn", msg("pane.closeSidebar"));
-    collapseBtn.setAttribute("aria-label", msg("pane.closeSidebar"));
-    setText("sidebarSettingsLabel", msg("sidebar.settings"));
     setTitle("sidebarResizer", msg("pane.resizeHint"));
     setTitle("filesResizer", msg("pane.resizeHint"));
 
@@ -324,8 +320,6 @@ export function initUi(options: UiOptions = {}): UiController {
     }
 
     setText("filesTitle", msg("files.title"));
-    setTitle("filesClose", msg("pane.closeFiles"));
-    filesCloseBtn.setAttribute("aria-label", msg("pane.closeFiles"));
 
     settingsModal.applyI18n();
     repoAddModal.applyI18n();
@@ -980,8 +974,7 @@ export function initUi(options: UiOptions = {}): UiController {
     { signal },
   );
 
-  // レール・ヘッダ・ボタン
-  collapseBtn.addEventListener("click", () => setSidebarCollapsed(true), { signal });
+  // レール（左端＝サイドバー、右端＝ファイル）の開閉ボタン
   railChat.addEventListener(
     "click",
     () => setSidebarCollapsed(!document.body.classList.contains("nav-collapsed")),
@@ -992,9 +985,7 @@ export function initUi(options: UiOptions = {}): UiController {
     () => setFilesOpen(!document.body.classList.contains("files-open")),
     { signal },
   );
-  filesCloseBtn.addEventListener("click", () => setFilesOpen(false), { signal });
   addProjectBtn.addEventListener("click", () => openRepoAddModal(addProjectBtn), { signal });
-  openSettingsBtn.addEventListener("click", () => openSettingsModal(openSettingsBtn), { signal });
   railSettings.addEventListener("click", () => openSettingsModal(railSettings), { signal });
 
   // グローバルキー操作

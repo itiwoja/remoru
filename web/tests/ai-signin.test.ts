@@ -858,7 +858,7 @@ describe("SCR-007 AI サインイン", () => {
       signinRef = controller;
       controller.handleStatus([{ harness: "pi", provider: "google", signedIn: false }]);
 
-      const opener = document.getElementById("openSettings") as HTMLButtonElement;
+      const opener = document.getElementById("railSettings") as HTMLButtonElement;
       opener.focus();
 
       // 一般タブで開いたとき、隠れているトークン入力欄へフォーカスを奪われない

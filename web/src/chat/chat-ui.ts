@@ -4,7 +4,6 @@ import {
   defaultShouldSend,
   errorMessageKey,
   extractErrorBody,
-  formatHarnessName,
   iconCheck,
   iconCopy,
   iconEdit,
@@ -43,7 +42,6 @@ import {
 } from "./guards";
 import { createRunNotifier } from "./notifier";
 import {
-  isHarnessKind,
   readFreshMap,
   readSavedSelections,
   type SavedChatSelection,
@@ -131,6 +129,35 @@ interface RunOutcome {
 const COPY_FEEDBACK_MS = 1_500;
 const ALL_HARNESSES: ReadonlyArray<HarnessKind> = ["pi"];
 
+// Pi の thinking level の並び（ホストが ai.models の efforts[] を作るときと同じ順序）
+const THINKING_LEVELS: ReadonlyArray<string> = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+// Pi の clampThinkingLevel と同じ寄せ方：そのまま使えれば維持し、使えなければ上位から近い段、
+// なければ下位から近い段に寄せる。使える段が無ければ null
+function clampEffort(efforts: string[], requested: string | null): string | null {
+  if (efforts.length === 0) return null;
+  if (requested !== null && efforts.includes(requested)) return requested;
+  if (requested !== null) {
+    const idx = THINKING_LEVELS.indexOf(requested);
+    if (idx >= 0) {
+      for (let i = idx; i < THINKING_LEVELS.length; i += 1) {
+        if (efforts.includes(THINKING_LEVELS[i])) return THINKING_LEVELS[i];
+      }
+      for (let i = idx - 1; i >= 0; i -= 1) {
+        if (efforts.includes(THINKING_LEVELS[i])) return THINKING_LEVELS[i];
+      }
+    }
+  }
+  return null;
+}
+
+function defaultEffortOf(model: AiModel): string | null {
+  if (model.defaultEffort !== null && model.efforts.includes(model.defaultEffort)) {
+    return model.defaultEffort;
+  }
+  return model.efforts[0] ?? null;
+}
+
 function formatEffortLabel(lang: Lang, effort: string): string {
   // 一覧はハーネスが返す（ハードコードしない）。知っている段階だけ訳し、知らないものはそのまま出す
   if (effort === "off") return t(lang, "chat.effortOff");
@@ -185,6 +212,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   let selectedHarness: HarnessKind | null = null;
   let selectedModel = "";
   let selectedEffort: string | null = null;
+  // スライダーをドラッグした直後の click を二重に処理しないための印
+  let suppressEffortClick = false;
   const modelsByHarness = new Map<HarnessKind, AiModel[]>();
   let modelsReqSeq = 0;
 
@@ -296,6 +325,13 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     return models.find((m) => m.id === selectedModel) ?? null;
   }
 
+  function selectEffort(level: string): void {
+    if (level === selectedEffort) return;
+    selectedEffort = level;
+    persistCurrentSelection();
+    renderEffortMenu();
+  }
+
   function renderEffortSummary(): void {
     const lang = currentLang();
     const sepEl = effortBtn.querySelector<HTMLElement>(".sep");
@@ -314,39 +350,14 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
   function renderEffortMenu(): void {
     const lang = currentLang();
-    const harnesses = availableHarnesses();
     const models = selectedHarness ? (modelsByHarness.get(selectedHarness) ?? []) : [];
     const modelObj = findSelectedModelObj();
     const efforts = modelObj?.efforts ?? [];
 
     effortMenu.replaceChildren();
 
-    // 1 段目：ハーネス
-    const harnessTitle = document.createElement("div");
-    harnessTitle.className = "effort-title";
-    harnessTitle.textContent = msg("chat.harness");
-    effortMenu.appendChild(harnessTitle);
-
-    const harnessGroup = document.createElement("div");
-    harnessGroup.className = "effort-harness";
-    harnessGroup.setAttribute("role", "radiogroup");
-    harnessGroup.setAttribute("aria-label", msg("chat.harness"));
-    for (const h of harnesses) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.setAttribute("role", "menuitemradio");
-      btn.setAttribute("aria-checked", String(h === selectedHarness));
-      btn.dataset.harness = h;
-      btn.textContent = formatHarnessName(h);
-      harnessGroup.appendChild(btn);
-    }
-    effortMenu.appendChild(harnessGroup);
-
-    const sep1 = document.createElement("div");
-    sep1.className = "effort-sep";
-    effortMenu.appendChild(sep1);
-
-    // 2 段目：モデル（Pi の provider/モデル名 もそのまま 2 段目に並べる）
+    // ハーネスはここでは選ばない（リポジトリの設定から決まる）。メニューはモデル → エフォートの 2 段
+    // 1 段目：モデル（Pi の provider/モデル名 もそのまま並べる）
     const modelTitle = document.createElement("div");
     modelTitle.className = "effort-title";
     modelTitle.textContent = msg("chat.model");
@@ -377,7 +388,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       effortMenu.appendChild(list);
     }
 
-    // 3 段目：effort（efforts[] が空なら隠す）
+    // 2 段目：effort（efforts[] が空なら隠す）
     const effortSection = document.createElement("div");
     effortSection.className = "effort-section";
     effortSection.dataset.section = "effort";
@@ -393,8 +404,9 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       effortTitle.textContent = msg("chat.effort");
       effortSection.appendChild(effortTitle);
 
+      // スライダー：軌道の上の点が段で、白いサムが選んでいる点に乗り、その文言がサムの上に出る
       const seg = document.createElement("div");
-      seg.className = "eseg";
+      seg.className = "eslider";
       seg.setAttribute("role", "radiogroup");
       seg.setAttribute("aria-label", msg("chat.effort"));
       seg.style.setProperty("--effort-cols", String(efforts.length));
@@ -403,22 +415,85 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         0,
         selectedEffort !== null ? efforts.indexOf(selectedEffort) : 0,
       );
+      const label = document.createElement("span");
+      label.className = "eslider-label";
+      label.setAttribute("aria-hidden", "true");
+      label.style.transform = `translateX(${selectedIdx * 100}%)`;
+      label.textContent = formatEffortLabel(lang, efforts[selectedIdx] ?? "");
+      seg.appendChild(label);
+
+      const rail = document.createElement("div");
+      rail.className = "eslider-rail";
+      const track = document.createElement("span");
+      track.className = "eslider-track";
+      track.setAttribute("aria-hidden", "true");
+      rail.appendChild(track);
       const thumb = document.createElement("span");
-      thumb.className = "eseg-thumb";
+      thumb.className = "eslider-thumb";
       thumb.setAttribute("aria-hidden", "true");
-      thumb.style.transform = `translateX(${selectedIdx * 100}%)`;
-      seg.appendChild(thumb);
+      thumb.style.transform = `translateX(${selectedIdx * 100}%) translateY(-50%)`;
+      rail.appendChild(thumb);
 
       efforts.forEach((level, idx) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.setAttribute("role", "radio");
         btn.setAttribute("aria-checked", String(level === selectedEffort));
+        btn.setAttribute("aria-label", formatEffortLabel(lang, level));
+        btn.title = formatEffortLabel(lang, level);
         btn.tabIndex = idx === selectedIdx ? 0 : -1;
         btn.dataset.effort = level;
-        btn.textContent = formatEffortLabel(lang, level);
-        seg.appendChild(btn);
+        const dot = document.createElement("span");
+        dot.className = "eslider-dot";
+        dot.setAttribute("aria-hidden", "true");
+        btn.appendChild(dot);
+        rail.appendChild(btn);
       });
+      seg.appendChild(rail);
+
+      // ドラッグでも選べる。ドラッグ中はサムと文言だけ動かし、離したときに保存して作り直す
+      let dragging = false;
+      const showIndex = (idx: number): void => {
+        const level = efforts[idx];
+        if (!level) return;
+        selectedEffort = level;
+        thumb.style.transform = `translateX(${idx * 100}%) translateY(-50%)`;
+        label.style.transform = `translateX(${idx * 100}%)`;
+        label.textContent = formatEffortLabel(lang, level);
+      };
+      const pickIndex = (clientX: number): number => {
+        const rect = rail.getBoundingClientRect();
+        if (rect.width === 0) return selectedIdx;
+        const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+        return Math.round(ratio * (efforts.length - 1));
+      };
+      rail.addEventListener("pointerdown", (e) => {
+        if (e.pointerType === "mouse" && e.button !== 0) return;
+        dragging = true;
+        suppressEffortClick = false;
+        try {
+          rail.setPointerCapture(e.pointerId);
+        } catch {
+          // つかめなくてもクリックで選べる
+        }
+        showIndex(pickIndex(e.clientX));
+      });
+      rail.addEventListener("pointermove", (e) => {
+        if (dragging) showIndex(pickIndex(e.clientX));
+      });
+      const endDrag = (): void => {
+        if (!dragging) return;
+        dragging = false;
+        persistCurrentSelection();
+        renderEffortMenu();
+        // このあと来る click はドラッグのものなので捨てる（来なかったときは時間で戻す）
+        suppressEffortClick = true;
+        setTimeout(() => {
+          suppressEffortClick = false;
+        }, 0);
+      };
+      rail.addEventListener("pointerup", endDrag);
+      rail.addEventListener("pointercancel", endDrag);
       effortSection.appendChild(seg);
     }
 
@@ -472,24 +547,14 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     }
 
     selectedModel = chosenModel.id;
-    if (chosenModel.efforts.length === 0) {
-      selectedEffort = null;
-    } else if (
+    // 保存した effort がこのモデルで使えなければ、Pi と同じ規則で近い段へ寄せる
+    const savedEffort =
       savedForSession &&
       savedForSession.harness === harness &&
-      savedForSession.model === chosenModel.id &&
-      savedForSession.effort !== null &&
-      chosenModel.efforts.includes(savedForSession.effort)
-    ) {
-      selectedEffort = savedForSession.effort;
-    } else if (
-      chosenModel.defaultEffort !== null &&
-      chosenModel.efforts.includes(chosenModel.defaultEffort)
-    ) {
-      selectedEffort = chosenModel.defaultEffort;
-    } else {
-      selectedEffort = chosenModel.efforts[0];
-    }
+      savedForSession.model === chosenModel.id
+        ? savedForSession.effort
+        : null;
+    selectedEffort = clampEffort(chosenModel.efforts, savedEffort) ?? defaultEffortOf(chosenModel);
 
     if (persist) {
       persistCurrentSelection();
@@ -545,11 +610,13 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   ): { harness: HarnessKind | null; saved: SavedChatSelection | null } {
     const harnesses = availableHarnesses();
     const saved = sessionId ? (readSavedSelections()[sessionId] ?? null) : null;
-    if (saved && (harnesses.length === 0 || harnesses.includes(saved.harness))) {
-      return { harness: saved.harness, saved };
-    }
+    // ハーネスは設定（リポジトリの harness）から決める。保存済みの選択はハーネスが一致したときだけ
+    // モデルと effort の復元に使うので、設定を変えたらそちらが勝つ
     if (repoHarness && (harnesses.length === 0 || harnesses.includes(repoHarness))) {
       return { harness: repoHarness, saved };
+    }
+    if (saved && (harnesses.length === 0 || harnesses.includes(saved.harness))) {
+      return { harness: saved.harness, saved };
     }
     if (harnesses.length > 0) {
       return { harness: harnesses[0], saved };
@@ -1662,23 +1729,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       const target = e.target as HTMLElement | null;
       if (!target) return;
 
-      const harnessBtn = target.closest<HTMLButtonElement>("[data-harness]");
-      if (harnessBtn?.dataset.harness && isHarnessKind(harnessBtn.dataset.harness)) {
-        const nextHarness = harnessBtn.dataset.harness;
-        if (nextHarness !== selectedHarness) {
-          selectedHarness = nextHarness;
-          selectedModel = "";
-          selectedEffort = null;
-          signinError = null;
-          renderEffortMenu();
-          renderNotices();
-          syncComposerState();
-          const saved = currentSessionId ? (readSavedSelections()[currentSessionId] ?? null) : null;
-          fetchModelsForHarness(nextHarness, saved, true);
-        }
-        return;
-      }
-
       const modelBtn = target.closest<HTMLButtonElement>("[data-model]");
       if (modelBtn?.dataset.model) {
         const nextModelId = modelBtn.dataset.model;
@@ -1687,10 +1737,9 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
           const mObj = findSelectedModelObj();
           if (!mObj || mObj.efforts.length === 0) {
             selectedEffort = null;
-          } else if (mObj.defaultEffort && mObj.efforts.includes(mObj.defaultEffort)) {
-            selectedEffort = mObj.defaultEffort;
           } else {
-            selectedEffort = mObj.efforts[0];
+            // Pi と同じ規則：いまの effort がこのモデルでも使えれば維持し、使えなければ近い段へ寄せる
+            selectedEffort = clampEffort(mObj.efforts, selectedEffort) ?? defaultEffortOf(mObj);
           }
           persistCurrentSelection();
           renderEffortMenu();
@@ -1701,13 +1750,39 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
       const effortItem = target.closest<HTMLButtonElement>("[data-effort]");
       if (effortItem?.dataset.effort) {
-        const nextEffort = effortItem.dataset.effort;
-        if (nextEffort !== selectedEffort) {
-          selectedEffort = nextEffort;
-          persistCurrentSelection();
-          renderEffortMenu();
+        // ドラッグで離した直後の click は捨てる
+        if (suppressEffortClick) {
+          suppressEffortClick = false;
+          return;
         }
+        selectEffort(effortItem.dataset.effort);
       }
+    },
+    { signal },
+  );
+
+  // スライダーの上で ← →（Home / End も）で段を切り替える
+  effortMenu.addEventListener(
+    "keydown",
+    (e: KeyboardEvent) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-effort]");
+      if (!btn) return;
+      const m = findSelectedModelObj();
+      if (!m || m.efforts.length === 0) return;
+      const cur = Math.max(0, m.efforts.indexOf(selectedEffort ?? ""));
+      let nextIdx: number | null = null;
+      if (e.key === "ArrowRight") nextIdx = Math.min(m.efforts.length - 1, cur + 1);
+      else if (e.key === "ArrowLeft") nextIdx = Math.max(0, cur - 1);
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = m.efforts.length - 1;
+      if (nextIdx === null) return;
+      e.preventDefault();
+      const next = m.efforts[nextIdx];
+      if (!next) return;
+      selectEffort(next);
+      Array.from(effortMenu.querySelectorAll<HTMLButtonElement>("[data-effort]")).find(
+        (b) => b.dataset.effort === next,
+      )?.focus();
     },
     { signal },
   );

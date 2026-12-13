@@ -604,15 +604,14 @@ describe("Web UI (#9)", () => {
     it("主要 id / class が web/index.html に揃っている", () => {
       const requiredIds = [
         "railChat",
+        "railRight",
         "railFiles",
         "railSettings",
         "sidebar",
-        "collapseBtn",
         "addProject",
         "projects",
         "conn",
         "connText",
-        "openSettings",
         "sidebarResizer",
         "thread",
         "composer",
@@ -627,7 +626,6 @@ describe("Web UI (#9)", () => {
         "files",
         "filesTitle",
         "filesWhere",
-        "filesClose",
         "filesBody",
         "filesResizer",
         "settings",
@@ -667,6 +665,15 @@ describe("Web UI (#9)", () => {
       for (const sel of requiredClasses) {
         expect(document.querySelector(sel), `missing ${sel}`).not.toBeNull();
       }
+
+      // パネルの開閉は左右のレールに一本化する（パネル内の重複ボタンは置かない）
+      expect(document.getElementById("collapseBtn")).toBeNull();
+      expect(document.getElementById("filesClose")).toBeNull();
+      // 設定もレール側に一本化（サイドバー下部のボタンは置かない）
+      expect(document.getElementById("openSettings")).toBeNull();
+      // 右パネルの開閉ボタンは右端レールの中にある
+      expect(document.getElementById("railRight")!.contains(document.getElementById("railFiles"))).toBe(true);
+      expect(document.getElementById("railRight")!.contains(document.getElementById("railChat"))).toBe(false);
 
       // モックから外したもの（モバイルドロワー・拡張検索）が入っていないこと
       expect(document.getElementById("menuBtn")).toBeNull();

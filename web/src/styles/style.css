@@ -116,23 +116,27 @@ svg { width: 16px; height: 16px; flex: none; }
 
 /* ---------- 左端：縦のタブレール ---------- */
 .rail {
-  width: 48px; flex: none; z-index: 45;
-  background: var(--sidebar); border-right: 1px solid var(--border);
-  display: flex; flex-direction: column; align-items: center; gap: 6px;
-  padding: 10px 0;
+  width: 64px; flex: none; z-index: 45;
+  background: var(--sidebar);
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 12px 0;
 }
 .rail-tab {
-  position: relative; width: 36px; height: 36px;
-  display: grid; place-items: center; border-radius: 9px; color: var(--text-3);
+  position: relative; width: 40px; height: 40px;
+  display: grid; place-items: center; border-radius: 12px; color: var(--text-3);
 }
+/* 左端の列は画面の端から少し離す */
+.rail:not(.rail-right) .rail-tab { margin-left: 6px; }
 .rail-tab:hover { color: var(--text); background: var(--panel-2); }
 .rail-tab[aria-pressed="true"] { color: var(--accent-hover); background: var(--accent-soft); }
 .rail-tab[aria-pressed="true"]::before {
   content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px;
   width: 3px; border-radius: 2px; background: var(--accent);
 }
-.rail-tab svg { width: 19px; height: 19px; }
+.rail-tab svg { width: 22px; height: 22px; }
 .rail-space { flex: 1; }
+/* 右端のレール：右パネル（ファイル）の開閉だけを置く */
+.rail-right .rail-tab[aria-pressed="true"]::before { left: auto; right: -6px; }
 
 /* ---------- サイドバー ---------- */
 .sidebar {
@@ -140,7 +144,6 @@ svg { width: 16px; height: 16px; flex: none; }
   position: relative;
   flex: none;
   background: var(--sidebar);
-  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   padding: 12px;
@@ -152,19 +155,9 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 
 .brand {
   display: flex; align-items: center; gap: 8px;
-  padding: 6px 8px 12px; font-weight: 600; font-size: 15px;
+  padding: 6px 8px 12px 14px; font-weight: 600; font-size: 15px;
 }
 .brand-mark { width: 24px; height: 24px; flex: none; display: block; }
-.collapse-btn { margin-left: auto; padding: 4px; border-radius: 6px; color: var(--text-3); }
-.collapse-btn:hover { color: var(--text); background: var(--panel-2); }
-
-.nav-btn {
-  display: flex; align-items: center; gap: 10px;
-  width: 100%; padding: 8px 10px; border-radius: 8px;
-  color: var(--text-2); text-align: left;
-}
-.nav-btn:hover { background: var(--panel-2); color: var(--text); }
-
 .section-label {
   display: flex; align-items: center; justify-content: space-between;
   padding: 16px 10px 6px; font-size: 12px; color: var(--text-3);
@@ -253,7 +246,7 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 .wt-branch > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .wt-branch svg { margin: 0; width: 11px; height: 11px; }
 
-.sidebar-footer { border-top: 1px solid var(--border); padding-top: 8px; margin-top: 4px; }
+.sidebar-footer { padding-top: 8px; margin-top: 4px; }
 .conn { display: flex; align-items: center; gap: 10px; padding: 6px 10px 8px; font-size: 13px; color: var(--text-2); }
 .conn-dot { position: relative; width: 16px; height: 16px; display: grid; place-items: center; flex: none; }
 .conn-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
@@ -444,7 +437,7 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 .effort-btn .chev-sm { width: 12px; height: 12px; color: var(--text-3); transition: transform .2s; }
 .effort-btn[aria-expanded="true"] .chev-sm { transform: rotate(180deg); }
 .effort-menu {
-  position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 10; min-width: 260px; padding: 5px;
+  position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 10; min-width: 200px; padding: 5px;
   /* 中身（長いモデル名・effort の段）に合わせて広げ、画面の幅は超えない */
   width: max-content; max-width: min(420px, calc(100vw - 32px));
   background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
@@ -459,45 +452,58 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border-radius: 8px; text-align: left;
   position: relative; z-index: 1;
 }
-.effort-item:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+/* フォーカスをオレンジの枠で囲まない（選択済みと紛らわしいため）。文言の太さで示す */
+.effort-item:focus-visible { outline: none; }
+.effort-item:focus .name { color: var(--text); font-weight: 600; }
 .model-hl { border-radius: 8px; background: var(--panel-2); }
 .effort-item .grow { flex: 1; min-width: 0; }
 .effort-item .name { font-size: 13px; color: var(--text-2); transition: color .2s; }
 .effort-item:hover .name, .effort-item[aria-checked="true"] .name { color: var(--text); }
 .effort-sep { height: 1px; background: var(--border); margin: 5px 6px; }
 .effort-section[hidden] { display: none; }
-.effort-harness {
-  display: flex; gap: 3px; margin: 2px 6px 4px; padding: 3px;
-  border-radius: 10px; background: var(--panel-2);
-}
-.effort-harness button {
-  flex: 1; padding: 5px 8px; border-radius: 7px; font-size: 12px;
-  color: var(--text-2); white-space: nowrap; transition: background .15s, color .15s;
-}
-.effort-harness button:hover { color: var(--text); }
-.effort-harness button[aria-checked="true"] {
-  background: var(--panel); color: var(--text); font-weight: 600;
-  box-shadow: 0 1px 3px rgba(60, 30, 15, .14);
-}
 .effort-empty { padding: 8px 10px; font-size: 12.5px; color: var(--text-3); }
-.eseg {
+/* エフォート：スライダー。軌道の上の点が段で、白いサムが選んでいる段の上にあって、その文言が上に出る */
+.eslider { position: relative; margin: 4px 16px 4px; padding-top: 16px; touch-action: none; }
+.eslider-label {
+  position: absolute; top: 0; left: 0; z-index: 2; width: calc(100% / var(--effort-cols, 4));
+  text-align: center; white-space: nowrap; pointer-events: none;
+  font-size: 11.5px; font-weight: 600; line-height: 1.2; color: var(--text);
+  transition: transform .25s cubic-bezier(.3, .7, .2, 1);
+}
+.eslider-rail {
   position: relative; display: grid; grid-template-columns: repeat(var(--effort-cols, 4), 1fr);
-  margin: 4px 8px 0; padding: 3px; border-radius: 11px; background: var(--panel-2);
+  height: 30px; align-items: center; cursor: pointer;
 }
-.eseg-thumb {
-  position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--effort-cols, 4));
-  border-radius: 8px; background: var(--panel); box-shadow: 0 1px 3px rgba(60, 30, 15, .14);
-  transition: transform .3s cubic-bezier(.3, .7, .2, 1);
+.eslider-track {
+  position: absolute; top: 50%;
+  left: max(2px, calc(100% / (var(--effort-cols, 4) * 2) - 16px));
+  right: max(2px, calc(100% / (var(--effort-cols, 4) * 2) - 16px));
+  height: 30px; transform: translateY(-50%); border-radius: 999px;
+  background: var(--panel-2); border: 1px solid var(--border); box-sizing: border-box;
 }
-.eseg button {
-  position: relative; z-index: 1; padding: 6px 0; border-radius: 8px;
-  font-size: 12.5px; color: var(--text-2); transition: color .2s;
+.eslider-thumb {
+  position: absolute; top: 50%; left: 0; width: calc(100% / var(--effort-cols, 4));
+  display: flex; justify-content: center; pointer-events: none;
+  transition: transform .25s cubic-bezier(.3, .7, .2, 1);
 }
-.eseg button:hover { color: var(--text); }
-.eseg button[aria-checked="true"] { color: var(--text); font-weight: 600; }
-.eseg button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.eslider-thumb::after {
+  content: ""; width: 26px; height: 26px; border-radius: 50%; box-sizing: border-box;
+  background: var(--panel); border: 1px solid var(--border);
+  box-shadow: 0 1px 4px rgba(60, 30, 15, .25);
+}
+.eslider button {
+  position: relative; z-index: 1; height: 30px; display: flex; align-items: center; justify-content: center;
+  border-radius: 999px; background: none;
+}
+.eslider-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); opacity: .65;
+  transition: opacity .2s;
+}
+.eslider button[aria-checked="true"] .eslider-dot { opacity: 0; }
+.eslider button:focus-visible { outline: none; }
+.eslider button:focus-visible .eslider-dot { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
-  .eseg-thumb, .effort-btn .chev-sm { transition: none; }
+  .eslider-thumb, .eslider-label, .effort-btn .chev-sm { transition: none; }
   .effort-menu { animation: none; }
 }
 
@@ -609,7 +615,7 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 /* ---------- 右：ファイル ---------- */
 .files {
   width: var(--files-w); flex: none; margin-right: calc(-1 * var(--files-w)); visibility: hidden; position: relative;
-  background: var(--panel); border-left: 1px solid var(--border);
+  background: var(--panel);
   display: flex; flex-direction: column; min-height: 0;
   transition: margin-right .2s ease, visibility .2s;
 }
@@ -679,9 +685,6 @@ body.files-open .files { margin-right: 0; visibility: visible; }
 button.diff-file { width: 100%; text-align: left; }
 button.diff-file:hover { background: var(--panel-2); }
 button.diff-file:hover .grow { text-decoration: underline; text-underline-offset: 2px; }
-.files-close { padding: 4px; border-radius: 6px; color: var(--text-3); }
-.files-close:hover { color: var(--text); background: var(--panel-2); }
-
 /* パネルの境目 */
 .resizer {
   position: absolute; top: 0; bottom: 0; width: 9px; z-index: 5; cursor: col-resize; touch-action: none;
