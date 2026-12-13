@@ -45,6 +45,7 @@
   "chat.compactOffline": "接続が切れているため要約できません",
   "chat.compactRunning": "会話を要約しています",
   "chat.compacted": "会話を要約しました",
+  "chat.mermaidFailed": "図を描けませんでした",
   "chat.compactedAuto": "文脈が上限に近づいたので、Pi が会話を要約しました",
   "chat.compactTokens": "約 {before} → {after} トークン",
   "chat.compactFailed": "会話を要約できませんでした",

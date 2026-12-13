@@ -32,6 +32,7 @@ flowchart LR
 | 言語 | ホストは Go（最新の安定版）。標準ライブラリを優先し、足すライブラリは下の表のものだけ |
 | Web のフォント | M PLUS 2・M PLUS 1 Code の TTF（exe と共有）を `web/src/style.css` の `@font-face` から参照し、Vite が `web/dist/assets/` に書き出してホストに埋め込む。CSP（`default-src 'self'`）が Google Fonts と `data:` のフォントを止めるため、`client.html` の `<link>` は使わない（ホストのバイナリが約 8MB 増える）。TTF はリポジトリ直下の `fonts/` に置く（入手元とライセンスは `fonts/README.md`）。ホストは `.ttf` を `font/ttf` で返す |
 | Web クライアント | TypeScript ＋ Vite。UI フレームワークは使わない |
+| Web の Markdown・図 | Markdown は `marked` の字句解析（`Lexer`）だけを使い、要素は自分で組み立てる（`marked` の HTML の出力は使わない）。図は `mermaid`（`securityLevel: "strict"`）。mermaid は大きい（`web/dist` とホストのバイナリが約 5MB 増える）ので、初めて図を描くときに動的 import で読む。文字を測る入れ物と画像の中で字形がずれないよう、フォントは総称の `sans-serif` にし、ラベルは `htmlLabels: false`（SVG の文字）にする。CSP は緩めない。mermaid が文字を測る間に書くインラインのスタイルは CSP に止められ、コンソールに違反が出るが、図は描ける |
 | Web の配信 | `net/http` ＋ `embed`（`web/dist` をホストのバイナリに埋め込む）。圧縮は `github.com/klauspost/compress/gzhttp` |
 | 型の共有 | 正は Go の `internal/protocol` の struct。`tygo` で `web/src/protocol.gen.ts` を生成する。tygo で表せない共用体（`Part`・`ErrorDetails`）は、`tygo.yaml` の `frontmatter` に TS の定義を手で書いて足す。JSON の形が Rust 版と同じことは、メッセージごとの JSON のゴールデンテストで確かめる |
 | WebSocket | `github.com/coder/websocket`。再接続はクライアントが自前で書く |

@@ -1,10 +1,12 @@
 import type { Key } from "./i18n";
 import { iconChevDown, iconFile, iconTerminal } from "./icons";
 import type { HistMessage, Part } from "../protocol.gen";
+import { createMarkdown } from "../markdown";
 
 /**
  * チャット履歴（`HistMessage`）の描画と整列を 1 か所にまとめる。
  * AI の出力・ファイルパスはすべて `textContent` で描き、HTML として解釈しない。
+ * AI の本文は Markdown として要素を組み立てる（`../markdown`。中の HTML は文字のまま）。
  */
 
 export interface RenderMessageOptions {
@@ -122,15 +124,19 @@ export function isToolSupersededByEdit(tool: ToolPart, next: Part | undefined): 
   return tool.name === "edit" && tool.state === "done" && next?.kind === "file_edit" && next.path === tool.summary;
 }
 
+/** AI の本文の要素（Markdown。Mermaid のブロックは図にする） */
+export function textPartElement(text: string): HTMLElement {
+  const el = createMarkdown(text, { mermaid: true });
+  el.classList.add("hist-part-text");
+  el.dataset.partKind = "text";
+  return el;
+}
+
 export function buildPartElement(part: Part, options: RenderMessageOptions): HTMLElement {
   const { msg, onOpenFile } = options;
 
   if (part.kind === "text") {
-    const p = document.createElement("p");
-    p.className = "hist-part-text";
-    p.dataset.partKind = "text";
-    p.textContent = part.text;
-    return p;
+    return textPartElement(part.text);
   }
 
   if (part.kind === "tool") {
@@ -297,10 +303,7 @@ export function buildMessageElement(m: HistMessage, options: RenderMessageOption
       ai.appendChild(buildPartElement(part, options));
     });
   } else if (m.content) {
-    const p = document.createElement("p");
-    p.dataset.partKind = "text";
-    p.textContent = m.content;
-    ai.appendChild(p);
+    ai.appendChild(textPartElement(m.content));
   }
   return ai;
 }

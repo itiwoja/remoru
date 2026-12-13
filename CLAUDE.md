@@ -32,4 +32,4 @@ CGO_ENABLED=0 go build -o remoru ./host/cmd/remoru  # 配布と同じ静的な�
 
 - 画面の文言は辞書のキーで書く。キーを足すときは ja と en の両方に足す
 - ハーネスは Pi だけ（OpenCode・Claude Code は載せない）。interface `Harness`（`host/internal/harness`）を通して扱い、Pi に固有のことを外に漏らさない
-- AI の出力とファイルの内容は、Web では HTML ではなく文字列として描く
+- AI の出力とファイルの内容は、Web では HTML ではなく文字列として描く。AI の本文の Markdown は `web/src/markdown` で要素を組み立てて描き（`innerHTML` は使わない）、Mermaid の図は `data:` の `<img>` にする
