@@ -92,12 +92,17 @@ html[data-fs="large"] body { font-size: 15.5px; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
+/* 閉じたファイルペインは右の外へ逃がしている（margin-right が負）。body を clip にして
+   スクロールの入れ物にせず、html も hidden にして viewport へ引き継がせない。
+   hidden のままだと、リストの項目へ送るスクロールなどで画面全体が横にずれる */
+html { overflow: hidden; }
 body {
   background: var(--bg);
   color: var(--text);
   font: 14px/1.6 var(--sans);
   display: flex;
   overflow: hidden;
+  overflow: clip;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -440,11 +445,14 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 .effort-btn[aria-expanded="true"] .chev-sm { transform: rotate(180deg); }
 .effort-menu {
   position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 10; min-width: 260px; padding: 5px;
+  /* 中身（長いモデル名・effort の段）に合わせて広げ、画面の幅は超えない */
+  width: max-content; max-width: min(420px, calc(100vw - 32px));
   background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
   box-shadow: 0 12px 32px rgba(60, 30, 15, .14);
   transform-origin: bottom right; animation: effort-pop .16s ease-out;
 }
 .effort-menu[hidden] { display: none; }
+.effort-models { max-height: min(320px, calc(100vh - 360px)); min-height: 120px; overflow-y: auto; overscroll-behavior: contain; }
 @keyframes effort-pop { from { opacity: 0; transform: translateY(4px) scale(.98); } }
 .effort-title { padding: 6px 10px 4px; font-size: 11px; letter-spacing: .04em; color: var(--text-3); }
 .effort-item {

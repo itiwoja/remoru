@@ -130,6 +130,10 @@ const COPY_FEEDBACK_MS = 1_500;
 const ALL_HARNESSES: ReadonlyArray<HarnessKind> = ["pi", "opencode", "claude-code"];
 
 function formatEffortLabel(lang: Lang, effort: string): string {
+  // 一覧はハーネスが返す（ハードコードしない）。知っている段階だけ訳し、知らないものはそのまま出す
+  if (effort === "off") return t(lang, "chat.effortOff");
+  if (effort === "minimal") return t(lang, "chat.effortMinimal");
+  if (effort === "xhigh") return t(lang, "chat.effortXhigh");
   if (effort === "low") return t(lang, "chat.effortLow");
   if (effort === "medium") return t(lang, "chat.effortMedium");
   if (effort === "high") return t(lang, "chat.effortHigh");
@@ -352,6 +356,9 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       emptyEl.textContent = msg("chat.noModels");
       effortMenu.appendChild(emptyEl);
     } else {
+      // モデルが多いハーネス（Pi は数十）でもメニューが画面からはみ出さないよう、この段だけ縦に送る
+      const list = document.createElement("div");
+      list.className = "effort-models";
       for (const m of models) {
         const item = document.createElement("button");
         item.type = "button";
@@ -363,8 +370,9 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         nameSpan.className = "grow name";
         nameSpan.textContent = m.id;
         item.appendChild(nameSpan);
-        effortMenu.appendChild(item);
+        list.appendChild(item);
       }
+      effortMenu.appendChild(list);
     }
 
     // 3 段目：effort（efforts[] が空なら隠す）
@@ -419,6 +427,20 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   function setEffortMenuOpen(open: boolean): void {
     effortMenu.hidden = !open;
     effortBtn.setAttribute("aria-expanded", String(open));
+    if (open) scrollCheckedModelIntoList();
+  }
+
+  // 選んでいるモデルを、モデルの段の中だけで見える位置へ送る。
+  // scrollIntoView は外側の枠（3 ペインの入れ物）までスクロールさせることがあるので使わない
+  function scrollCheckedModelIntoList(): void {
+    const list = effortMenu.querySelector<HTMLElement>(".effort-models");
+    const checked = list?.querySelector<HTMLElement>('[aria-checked="true"]');
+    if (!list || !checked) return;
+    const top = checked.offsetTop - list.offsetTop;
+    const bottom = top + checked.offsetHeight;
+    if (top < list.scrollTop || bottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = Math.max(0, top - (list.clientHeight - checked.offsetHeight) / 2);
+    }
   }
 
   function applyModelsForHarness(
@@ -692,7 +714,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     sendBtn.replaceChildren(iconSendArrow());
 
     if (shell) {
-      sendBtn.disabled = inputEl.value.slice(1).trim().length === 0;
+      sendBtn.disabled =
+        inputEl.value.slice(1).trim().length === 0 || !currentSessionId || !options.isConnected();
     } else {
       sendBtn.disabled = !canSubmitText(inputEl.value);
     }
@@ -1676,16 +1699,16 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     { signal },
   );
 
-  effortMenu.addEventListener(
+  // 開いた直後はフォーカスがボタンにあるので、メニューの中だけでなく文書全体で Esc を拾う
+  document.addEventListener(
     "keydown",
     (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setEffortMenuOpen(false);
-        effortBtn.focus();
-      }
+      if (e.key !== "Escape" || effortMenu.hidden) return;
+      e.stopPropagation();
+      setEffortMenuOpen(false);
+      effortBtn.focus();
     },
-    { signal },
+    { capture: true, signal },
   );
 
   document.addEventListener(

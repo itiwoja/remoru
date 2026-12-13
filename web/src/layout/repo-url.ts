@@ -7,11 +7,22 @@ export function deriveRepoName(url: string): string {
   return slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed;
 }
 
+/**
+ * 登録できる URL か。ホスト（host/internal/gitops の validateRepoURL）と同じく
+ * `https://`・`ssh://`・`user@host:path`（scp 形式）だけを通す（docs/design/01_requirements.md「リポジトリ登録・削除」）。
+ * `http://`・`git://`・`file://`・ローカルパス・`ext::` などは送る前に断る。
+ */
 export function isValidRepoUrl(url: string): boolean {
   const trimmed = url.trim();
-  if (!trimmed || /\s/.test(trimmed)) return false;
-  const hasScheme = /^(https?|ssh|git|file):\/\/[^\s/]+.*$/i.test(trimmed);
-  const isScp = /^[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+:[^\s]+$/.test(trimmed);
-  if (!hasScheme && !isScp) return false;
-  return deriveRepoName(trimmed).length > 0;
+  if (!trimmed || /\s/.test(trimmed) || trimmed.startsWith("-") || trimmed.includes("::")) return false;
+  const scheme = /^(https|ssh):\/\/([^/?#]*)/i.exec(trimmed);
+  let ok: boolean;
+  if (scheme) {
+    ok = scheme[2] !== "" && !scheme[2].startsWith("-");
+  } else if (trimmed.includes("://")) {
+    ok = false;
+  } else {
+    ok = /^[^@/:]+@[^@/:-][^@/:]*:.+$/.test(trimmed);
+  }
+  return ok && deriveRepoName(trimmed).length > 0;
 }

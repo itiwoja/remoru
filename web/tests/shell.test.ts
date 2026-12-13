@@ -748,4 +748,31 @@ describe("SCR-005 シェルモードとシェルカード", () => {
     );
     expect(controller.getTrackedRunCount()).toBe(0);
   });
+
+  it("ワークツリーを選んでいないときと切断中は、送信ボタンを押せず Enter でも送らない", () => {
+    let connected = true;
+    controller = mountShellUi({
+      transport,
+      lang: "ja",
+      sessionId: null,
+      isConnected: () => connected,
+    });
+    const input = document.getElementById("input") as HTMLTextAreaElement;
+    const sendBtn = document.getElementById("send") as HTMLButtonElement;
+
+    input.value = "!ls";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(sendBtn.disabled).toBe(true);
+    expect(controller.submitCommand("ls")).toBe(false);
+
+    controller.setSession("sess-1", "/repo/wt");
+    expect(sendBtn.disabled).toBe(false);
+
+    connected = false;
+    controller.setLang("ja");
+    expect(sendBtn.disabled).toBe(true);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(controller.submitCommand("ls")).toBe(false);
+    expect(controller.getTrackedRunCount()).toBe(0);
+  });
 });

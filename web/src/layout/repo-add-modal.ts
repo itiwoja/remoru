@@ -23,6 +23,8 @@ export interface RepoAddModalOptions {
   client: UiClient;
   modals: ModalHost;
   msg: (key: Key) => string;
+  /** 切断中はホストへ送らず、そのことを出す。省略時は接続中とみなす */
+  isConnected?: () => boolean;
   getRepos: () => ReadonlyArray<RepoInfo>;
 }
 
@@ -108,6 +110,11 @@ export function mountRepoAddModal(options: RepoAddModalOptions): RepoAddModal {
     }
 
     if (!client.addRepo) return;
+    if (options.isConnected && !options.isConnected()) {
+      errorEl.textContent = msg("error.offline");
+      errorEl.hidden = false;
+      return;
+    }
 
     submitBtn.disabled = true;
     progressEl.textContent = msg("repo.progress");
@@ -138,7 +145,8 @@ export function mountRepoAddModal(options: RepoAddModalOptions): RepoAddModal {
       } else if (body?.code === "INVALID_PARAM") {
         setErrorText(errorEl, msg("repo.invalidUrl"), body.message);
       } else {
-        setErrorText(errorEl, body ? msg(errorMessageKey(body.code)) : msg("repo.cloneFailed"), body?.message);
+        // clone まで届かなかった失敗（応答の待ち切れなど）を clone の失敗とは言わない
+        setErrorText(errorEl, msg(errorMessageKey(body?.code)), body?.message);
         retryBtn.hidden = false;
       }
       errorEl.hidden = false;

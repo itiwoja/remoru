@@ -382,12 +382,14 @@ export function initUi(options: UiOptions = {}): UiController {
     onAiSigninOpen: options.onAiSigninOpen,
     onAiSigninClose: options.onAiSigninClose,
   });
-  const repoAddModal = mountRepoAddModal({ signal, client, modals, msg, getRepos: () => repos });
+  const isConnected = (): boolean => connected;
+  const repoAddModal = mountRepoAddModal({ signal, client, modals, msg, isConnected, getRepos: () => repos });
   const treeCreateModal = mountTreeCreateModal({
     signal,
     client,
     modals,
     msg,
+    isConnected,
     getRepos: () => repos,
     onCreated: async (repoId, branch, sessionId) => {
       const selBefore = selectionSeq;
@@ -402,7 +404,7 @@ export function initUi(options: UiOptions = {}): UiController {
     },
     onOpenExisting: (sessionId) => void openSession(sessionId),
   });
-  const deleteConfirmModal = mountDeleteConfirmModal({ signal, client, modals, msg });
+  const deleteConfirmModal = mountDeleteConfirmModal({ signal, client, modals, msg, isConnected });
   modals.bindOverlays([settingsModal, repoAddModal, treeCreateModal, deleteConfirmModal]);
 
   const openSettingsModal = (opener?: HTMLElement | null): void => settingsModal.open(opener);

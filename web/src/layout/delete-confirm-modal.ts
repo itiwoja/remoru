@@ -17,6 +17,8 @@ export interface DeleteConfirmModalOptions {
   client: UiClient;
   modals: ModalHost;
   msg: (key: Key) => string;
+  /** 切断中はホストへ送らず、そのことを出す。省略時は接続中とみなす */
+  isConnected?: () => boolean;
 }
 
 export function mountDeleteConfirmModal(options: DeleteConfirmModalOptions): DeleteConfirmModal {
@@ -49,6 +51,11 @@ export function mountDeleteConfirmModal(options: DeleteConfirmModalOptions): Del
       if (!target) return;
       errorEl.hidden = true;
       errorEl.textContent = "";
+      if (options.isConnected && !options.isConnected()) {
+        errorEl.textContent = msg("error.offline");
+        errorEl.hidden = false;
+        return;
+      }
       submitBtn.disabled = true;
 
       try {

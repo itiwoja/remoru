@@ -28,6 +28,8 @@ export interface ShellUiOptions {
   lang?: Lang;
   getLang?: () => Lang;
   shouldSend?: (e: KeyboardEvent) => boolean;
+  /** 切断中は送らない（docs/design/01_requirements.md「チャット（AI）」）。省略時は接続中とみなす */
+  isConnected?: () => boolean;
   sessionId?: string | null;
   cwd?: string;
   maxOutputBytes?: number;
@@ -180,6 +182,7 @@ export function mountShellUi(options: ShellUiOptions): ShellUiController {
   const runsByRunId = new Map<string, ShellRunView>();
 
   const shouldSend = options.shouldSend ?? defaultShouldSend;
+  const isConnected = options.isConnected ?? (() => true);
 
   function currentLang(): Lang {
     return options.getLang ? options.getLang() : explicitLang;
@@ -225,7 +228,7 @@ export function mountShellUi(options: ShellUiOptions): ShellUiController {
 
     const shellMode = isShellMode();
     const trimmed = shellMode ? inputEl.value.slice(1).trim() : inputEl.value.trim();
-    sendBtn.disabled = trimmed.length === 0;
+    sendBtn.disabled = trimmed.length === 0 || !canSendNow();
   }
 
   function syncComposer(): void {
@@ -557,9 +560,13 @@ export function mountShellUi(options: ShellUiOptions): ShellUiController {
     }
   }
 
+  function canSendNow(): boolean {
+    return currentSessionId !== null && isConnected();
+  }
+
   function submitCommand(command: string): boolean {
     const trimmed = command.trim();
-    if (!trimmed || !currentSessionId || activeRun !== null) {
+    if (!trimmed || !currentSessionId || !canSendNow() || activeRun !== null) {
       return false;
     }
     const payload: ShellExec = {
