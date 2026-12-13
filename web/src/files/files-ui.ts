@@ -3,7 +3,6 @@ import {
   extractErrorBody,
   formatTemplate,
   iconChev,
-  iconClose,
   iconFile,
   iconFolder,
   type Key,
@@ -26,9 +25,17 @@ import type {
   HistLoadResponse,
   HistMessage,
 } from "../protocol.gen";
+import { resolveConflictModalDom } from "./conflict-dom";
+import { lineDiff } from "./diff";
+import { applyTabIndent } from "./indent";
+import { ancestorDirsOf, isBinaryOrTooLarge, parentDirOf } from "./paths";
+import { sha256Hex } from "./sha256";
+import { createSkeletonCode, createSkeletonTree } from "./skeleton";
 
-export const MAX_FILE_BYTES = 2 * 1024 * 1024;
-const MAX_LCS_CELLS = 250_000;
+export { lineDiff, type LineDiffResult } from "./diff";
+export { applyTabIndent, type TabIndentResult } from "./indent";
+export { MAX_FILE_BYTES } from "./paths";
+export { sha256Hex } from "./sha256";
 
 export interface FilesUiTransport {
   request<T = unknown>(type: string, data: unknown): Promise<T>;
@@ -59,18 +66,6 @@ export interface FilesUiController {
   getDraft(sessionId: string, path: string): string | null;
   getOpenFilePath(): string | null;
   destroy(): void;
-}
-
-export interface LineDiffResult {
-  added: Set<number>;
-  add: number;
-  del: number;
-}
-
-export interface TabIndentResult {
-  value: string;
-  selectionStart: number;
-  selectionEnd: number;
 }
 
 interface DraftEntry {
@@ -107,265 +102,13 @@ interface PendingConflict {
   busy: boolean;
 }
 
-function toDiffLines(text: string): string[] {
-  if (text.length === 0) return [];
-  return text.replace(/\n$/, "").split("\n");
-}
-
 /**
  * 行ごとの差分を返す（LCS）。`added` は `after` 側で追加された 1-based の行番号集合。
  */
-export function lineDiff(before: string, after: string): LineDiffResult {
-  if (before === after) {
-    return { added: new Set(), add: 0, del: 0 };
-  }
-  const aLines = toDiffLines(before);
-  const bLines = toDiffLines(after);
-  const n = aLines.length;
-  const m = bLines.length;
-
-  let prefix = 0;
-  while (prefix < n && prefix < m && aLines[prefix] === bLines[prefix]) {
-    prefix += 1;
-  }
-
-  let suffix = 0;
-  while (
-    suffix < n - prefix &&
-    suffix < m - prefix &&
-    aLines[n - 1 - suffix] === bLines[m - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
-
-  const midA = aLines.slice(prefix, n - suffix);
-  const midB = bLines.slice(prefix, m - suffix);
-  const midN = midA.length;
-  const midM = midB.length;
-  const added = new Set<number>();
-
-  if (midN === 0) {
-    for (let j = 0; j < midM; j += 1) {
-      added.add(prefix + j + 1);
-    }
-    return { added, add: added.size, del: 0 };
-  }
-  if (midM === 0) {
-    return { added, add: 0, del: midN };
-  }
-
-  if (midN * midM <= MAX_LCS_CELLS) {
-    const dp: Uint32Array[] = Array.from({ length: midN + 1 }, () => new Uint32Array(midM + 1));
-    for (let i = midN - 1; i >= 0; i -= 1) {
-      for (let j = midM - 1; j >= 0; j -= 1) {
-        dp[i][j] =
-          midA[i] === midB[j]
-            ? dp[i + 1][j + 1] + 1
-            : Math.max(dp[i + 1][j], dp[i][j + 1]);
-      }
-    }
-    let i = 0;
-    let j = 0;
-    let del = 0;
-    while (i < midN && j < midM) {
-      if (midA[i] === midB[j]) {
-        i += 1;
-        j += 1;
-      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-        del += 1;
-        i += 1;
-      } else {
-        added.add(prefix + j + 1);
-        j += 1;
-      }
-    }
-    del += midN - i;
-    while (j < midM) {
-      added.add(prefix + j + 1);
-      j += 1;
-    }
-    return { added, add: added.size, del };
-  }
-
-  // 大規模ファイル向けフォールバック：マルチセット比較で高速に概算する
-  const counts = new Map<string, number>();
-  for (const line of midA) {
-    counts.set(line, (counts.get(line) ?? 0) + 1);
-  }
-  let matched = 0;
-  for (let j = 0; j < midM; j += 1) {
-    const c = counts.get(midB[j]) ?? 0;
-    if (c > 0) {
-      counts.set(midB[j], c - 1);
-      matched += 1;
-    } else {
-      added.add(prefix + j + 1);
-    }
-  }
-  return { added, add: added.size, del: midN - matched };
-}
 
 /**
  * エディタの Tab（2字下げ）/ Shift+Tab（2字戻し）を文字列と選択範囲へ適用する。
  */
-export function applyTabIndent(
-  value: string,
-  start: number,
-  end: number,
-  shift: boolean,
-): TabIndentResult {
-  const s = Math.max(0, Math.min(start, value.length));
-  const e = Math.max(s, Math.min(end, value.length));
-  const selected = value.slice(s, e);
-
-  if (!shift && !selected.includes("\n")) {
-    const next = value.slice(0, s) + "  " + value.slice(e);
-    return {
-      value: next,
-      selectionStart: s + 2,
-      selectionEnd: s + 2,
-    };
-  }
-
-  const lineStart = s === 0 ? 0 : value.lastIndexOf("\n", s - 1) + 1;
-  const effectiveEnd = e > s && value[e - 1] === "\n" ? e - 1 : e;
-  const nextNl = value.indexOf("\n", effectiveEnd);
-  const lineEnd = nextNl === -1 ? value.length : nextNl;
-  const block = value.slice(lineStart, lineEnd);
-  const lines = block.split("\n");
-
-  if (!shift) {
-    const indented = lines.map((line) => `  ${line}`).join("\n");
-    const next = value.slice(0, lineStart) + indented + value.slice(lineEnd);
-    return {
-      value: next,
-      selectionStart: s + 2,
-      selectionEnd: e + 2 * lines.length,
-    };
-  }
-
-  let firstRemoved = 0;
-  let totalRemoved = 0;
-  const outdentLines = lines.map((line, idx) => {
-    let remove = 0;
-    if (line.startsWith("  ")) {
-      remove = 2;
-    } else if (line.startsWith(" ") || line.startsWith("\t")) {
-      remove = 1;
-    }
-    if (idx === 0) firstRemoved = remove;
-    totalRemoved += remove;
-    return line.slice(remove);
-  });
-
-  if (totalRemoved === 0) {
-    return { value, selectionStart: s, selectionEnd: e };
-  }
-
-  const next = value.slice(0, lineStart) + outdentLines.join("\n") + value.slice(lineEnd);
-  const colInFirst = s - lineStart;
-  const nextStart = s - Math.min(firstRemoved, colInFirst);
-  const nextEnd = Math.max(nextStart, e - totalRemoved);
-  return {
-    value: next,
-    selectionStart: nextStart,
-    selectionEnd: nextEnd,
-  };
-}
-
-// SHA-256（UTF-8 文字列 → 16進小文字）。平文 HTTP でも同期的に使えるよう自前で計算する。
-const SHA256_K = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-]);
-
-export function sha256Hex(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  const bitLen = bytes.length * 8;
-  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
-  const padded = new Uint8Array(paddedLen);
-  padded.set(bytes);
-  padded[bytes.length] = 0x80;
-
-  const view = new DataView(padded.buffer);
-  const hi = Math.floor(bitLen / 0x100000000);
-  const lo = bitLen >>> 0;
-  view.setUint32(paddedLen - 8, hi, false);
-  view.setUint32(paddedLen - 4, lo, false);
-
-  let h0 = 0x6a09e667;
-  let h1 = 0xbb67ae85;
-  let h2 = 0x3c6ef372;
-  let h3 = 0xa54ff53a;
-  let h4 = 0x510e527f;
-  let h5 = 0x9b05688c;
-  let h6 = 0x1f83d9ab;
-  let h7 = 0x5be0cd19;
-
-  const w = new Uint32Array(64);
-  for (let offset = 0; offset < paddedLen; offset += 64) {
-    for (let i = 0; i < 16; i += 1) {
-      w[i] = view.getUint32(offset + i * 4, false);
-    }
-    for (let i = 16; i < 64; i += 1) {
-      const s0 =
-        ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^
-        ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^
-        (w[i - 15] >>> 3);
-      const s1 =
-        ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^
-        ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^
-        (w[i - 2] >>> 10);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-    }
-
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
-    let f = h5;
-    let g = h6;
-    let h = h7;
-
-    for (let i = 0; i < 64; i += 1) {
-      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
-      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) >>> 0;
-
-      h = g;
-      g = f;
-      f = e;
-      e = (d + temp1) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (temp1 + temp2) >>> 0;
-    }
-
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
-    h5 = (h5 + f) >>> 0;
-    h6 = (h6 + g) >>> 0;
-    h7 = (h7 + h) >>> 0;
-  }
-
-  return [h0, h1, h2, h3, h4, h5, h6, h7]
-    .map((n) => n.toString(16).padStart(8, "0"))
-    .join("");
-}
 
 function isFileConflictDetails(d: ErrorBody["details"]): d is FileConflictDetails {
   return Boolean(
@@ -397,195 +140,6 @@ function isHistLoadData(data: unknown): data is HistLoadResponse {
   if (!data || typeof data !== "object") return false;
   const rec = data as Record<string, unknown>;
   return Array.isArray(rec.messages);
-}
-
-function parentDirOf(path: string): string {
-  const idx = path.lastIndexOf("/");
-  return idx < 0 ? "" : path.slice(0, idx);
-}
-
-function ancestorDirsOf(path: string): string[] {
-  const parts = path.split("/");
-  const out: string[] = [""];
-  for (let i = 0; i < parts.length - 1; i += 1) {
-    out.push(parts.slice(0, i + 1).join("/"));
-  }
-  return out;
-}
-
-function isBinaryOrTooLarge(content: string): boolean {
-  if (content.includes("\0")) return true;
-  if (content.length * 4 > MAX_FILE_BYTES) {
-    return new TextEncoder().encode(content).byteLength > MAX_FILE_BYTES;
-  }
-  return false;
-}
-
-function createSkeletonTree(): HTMLElement {
-  const wrap = document.createElement("div");
-  wrap.className = "skel-tree";
-  wrap.setAttribute("aria-hidden", "true");
-  const depths = [0, 0, 1, 1, 2, 1, 0, 0];
-  const widths = [88, 112, 96, 130, 104, 84, 120, 72];
-  for (let i = 0; i < depths.length; i += 1) {
-    const row = document.createElement("div");
-    row.className = "skel-row";
-    const pad = document.createElement("span");
-    pad.style.width = `${depths[i] * 14}px`;
-    pad.style.flex = "none";
-    const icon = document.createElement("span");
-    icon.className = "skel-bar skel-icon";
-    icon.style.width = "14px";
-    const label = document.createElement("span");
-    label.className = "skel-bar";
-    label.style.width = `${widths[i]}px`;
-    row.append(pad, icon, label);
-    wrap.appendChild(row);
-  }
-  return wrap;
-}
-
-function createSkeletonCode(): HTMLElement {
-  const wrap = document.createElement("div");
-  wrap.className = "skel";
-  wrap.setAttribute("aria-hidden", "true");
-  const widths = [42, 64, 30, 58, 48, 22, 70, 52, 36, 60];
-  for (const w of widths) {
-    const row = document.createElement("div");
-    row.className = "skel-row";
-    const gutter = document.createElement("span");
-    gutter.className = "skel-gutter";
-    const gBar = document.createElement("span");
-    gBar.className = "skel-bar";
-    gBar.style.width = "14px";
-    gutter.appendChild(gBar);
-    const bar = document.createElement("span");
-    bar.className = "skel-bar";
-    bar.style.width = `${w}%`;
-    row.append(gutter, bar);
-    wrap.appendChild(row);
-  }
-  return wrap;
-}
-
-interface ConflictModalDom {
-  overlay: HTMLElement;
-  titleEl: HTMLElement;
-  closeBtn: HTMLButtonElement;
-  pathEl: HTMLElement;
-  descEl: HTMLElement;
-  errorEl: HTMLElement;
-  overwriteBtn: HTMLButtonElement;
-  reloadBtn: HTMLButtonElement;
-  cancelBtn: HTMLButtonElement;
-  owned: boolean;
-}
-
-function resolveConflictModalDom(provided?: HTMLElement | null): ConflictModalDom {
-  const existing = provided ?? document.getElementById("fileConflictModal");
-  if (existing) {
-    const titleEl = existing.querySelector<HTMLElement>("#fileConflictTitle");
-    const closeBtn = existing.querySelector<HTMLButtonElement>("#closeFileConflict");
-    const pathEl = existing.querySelector<HTMLElement>("#fileConflictPath");
-    const descEl = existing.querySelector<HTMLElement>("#fileConflictDesc");
-    const errorEl = existing.querySelector<HTMLElement>("#fileConflictError");
-    const overwriteBtn = existing.querySelector<HTMLButtonElement>("#fileConflictOverwrite");
-    const reloadBtn = existing.querySelector<HTMLButtonElement>("#fileConflictReload");
-    const cancelBtn = existing.querySelector<HTMLButtonElement>("#fileConflictCancel");
-    if (
-      titleEl &&
-      closeBtn &&
-      pathEl &&
-      descEl &&
-      errorEl &&
-      overwriteBtn &&
-      reloadBtn &&
-      cancelBtn
-    ) {
-      return {
-        overlay: existing,
-        titleEl,
-        closeBtn,
-        pathEl,
-        descEl,
-        errorEl,
-        overwriteBtn,
-        reloadBtn,
-        cancelBtn,
-        owned: false,
-      };
-    }
-  }
-
-  // テストなど最小 DOM 環境向けに動的に組み立てる
-  const overlay = document.createElement("div");
-  overlay.className = "overlay";
-  overlay.id = "fileConflictModal";
-
-  const modal = document.createElement("div");
-  modal.className = "modal";
-  modal.setAttribute("role", "dialog");
-  modal.setAttribute("aria-modal", "true");
-  modal.setAttribute("aria-labelledby", "fileConflictTitle");
-
-  const head = document.createElement("div");
-  head.className = "modal-head";
-  const titleEl = document.createElement("h2");
-  titleEl.id = "fileConflictTitle";
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "icon-btn modal-close";
-  closeBtn.id = "closeFileConflict";
-  closeBtn.appendChild(iconClose());
-  head.append(titleEl, closeBtn);
-
-  const body = document.createElement("div");
-  body.className = "modal-body modal-form";
-  const pathEl = document.createElement("div");
-  pathEl.className = "modal-target";
-  pathEl.id = "fileConflictPath";
-  const descEl = document.createElement("p");
-  descEl.className = "modal-warning";
-  descEl.id = "fileConflictDesc";
-  const errorEl = document.createElement("div");
-  errorEl.className = "field-error";
-  errorEl.id = "fileConflictError";
-  errorEl.setAttribute("role", "alert");
-  errorEl.hidden = true;
-
-  const actions = document.createElement("div");
-  actions.className = "modal-actions file-conflict-actions";
-  const overwriteBtn = document.createElement("button");
-  overwriteBtn.type = "button";
-  overwriteBtn.className = "btn btn-primary";
-  overwriteBtn.id = "fileConflictOverwrite";
-  const reloadBtn = document.createElement("button");
-  reloadBtn.type = "button";
-  reloadBtn.className = "btn btn-ghost";
-  reloadBtn.id = "fileConflictReload";
-  const cancelBtn = document.createElement("button");
-  cancelBtn.type = "button";
-  cancelBtn.className = "btn btn-ghost";
-  cancelBtn.id = "fileConflictCancel";
-  actions.append(overwriteBtn, reloadBtn, cancelBtn);
-
-  body.append(pathEl, descEl, errorEl, actions);
-  modal.append(head, body);
-  overlay.appendChild(modal);
-  document.body.appendChild(overlay);
-
-  return {
-    overlay,
-    titleEl,
-    closeBtn,
-    pathEl,
-    descEl,
-    errorEl,
-    overwriteBtn,
-    reloadBtn,
-    cancelBtn,
-    owned: true,
-  };
 }
 
 export function mountFilesUi(options: FilesUiOptions): FilesUiController {
