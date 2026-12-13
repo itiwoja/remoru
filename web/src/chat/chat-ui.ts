@@ -1388,7 +1388,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     void request
       .then(() => {
         if (disposed || sessionId !== currentSessionId) return;
-        localNotice = msg(name === "/new" ? "slash.newDone" : "slash.resumeDone");
         if (name === "/new") options.reloadHistory();
       })
       .catch((err) => {

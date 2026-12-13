@@ -204,8 +204,6 @@
   "slash.unknown": "不明なコマンドです: {command}",
   "slash.newDescription": "このスレッドを空にして新しい会話を始める",
   "slash.resumeDescription": "このワークツリーの最新の会話を再開する",
-  "slash.newDone": "新しい会話を始めました",
-  "slash.resumeDone": "最新の会話を再開します",
   "common.cancel": "キャンセル",
   "common.close": "閉じる",
   "common.delete": "削除する",
