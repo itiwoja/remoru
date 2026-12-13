@@ -12,7 +12,7 @@ import (
 )
 
 func TestInstallFlags(t *testing.T) {
-	for _, args := range [][]string{{"--port", "0"}, {"--port", "70000"}, {"extra"}, {"--bogus"}} {
+	for _, args := range [][]string{{"--port", "0"}, {"--port", "70000"}, {"--serve-port", "0"}, {"--serve-port", "70000"}, {"extra"}, {"--bogus"}} {
 		var out, errb bytes.Buffer
 		if code := Install(args, install.RealSystem{}, &out, &errb); code != 2 {
 			t.Errorf("%v: code=%d %s", args, code, errb.String())

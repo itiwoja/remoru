@@ -181,7 +181,7 @@ effort = "medium"    # 無ければ省く
 
 | コマンド | 動作 |
 |---|---|
-| `remoru host install [--port] [--data-dir] [--repos-root] [--no-serve] [--no-wsl-task]` | 下の「導入」の手順を行う |
+| `remoru host install [--port] [--data-dir] [--repos-root] [--no-serve] [--serve-port] [--no-wsl-task]` | 下の「導入」の手順を行う |
 | `remoru host serve` | 本体。systemd から起動する |
 | `remoru host token --show / --reissue / --revoke` | トークンの表示・再発行・失効 |
 | `remoru host token --link` | トークン付きの Web リンクを出す。人に送らないよう添える |
@@ -196,7 +196,7 @@ effort = "medium"    # 無ければ省く
 - `verify` は問題を 1 件 1 行で出し、問題があれば終了コード 1 で終わる
 - トークンの認証は `conn.hello` ごとにトークンファイルを読み直す（書き込みは一時ファイル＋`rename`）。`serve` の稼働中でも `--reissue` / `--revoke` が即座に効く
 - `--revoke` はトークンファイルを空にして `conn.hello` を全拒否する。復帰は `--reissue`（ファイルが無ければ勝手に生成し直すので、失効に削除は使わない）
-- `token --link` は `tailscale status --json` の自分の DNS 名から `https://<マシン名>.<tailnet>.ts.net/#t=<token>` を出す。tailscale が使えない環境では `http://127.0.0.1:<port>/#t=<token>` に戻す
+- `token --link` は `tailscale serve status --json` から、`/` を `127.0.0.1:<port>` へ転送している HTTPS の入口を探し、`https://<マシン名>.<tailnet>.ts.net[:<公開ポート>]/#t=<token>` を出す（443 番を優先する）。公開していない・tailscale が使えない環境では `http://127.0.0.1:<port>/#t=<token>` に戻し、公開していないときはそう添える
 
 ## 導入
 
@@ -217,9 +217,12 @@ effort = "medium"    # 無ければ省く
 
 2. データディレクトリ・リポジトリ置き場（所有者は実行者）・unit を作り、`systemctl enable --now` する
 3. トークンを発行して表示する
-4. `tailscale` があれば `tailscale serve --bg 4649` を実行する。ない・未ログインなら、コマンドを表示するだけにする
+4. `tailscale` にログインしていれば、HTTPS の公開ポート（既定 443、`--serve-port` で変える）を `127.0.0.1:<port>` へ向ける。443 番なら `tailscale serve --bg <port>`、それ以外は `tailscale serve --bg --https=<公開ポート> http://127.0.0.1:<port>`。ない・未ログインなら、コマンドを表示するだけにする
+   - 実行する前に `tailscale serve status --json` を読み、公開ポートの `/`（または TCP の転送）をすでに Remoru 以外が使っていれば上書きしない。serve をせずに続け、空いているポート（8443・10000・4443・9443 の順）で公開する `--serve-port` とコマンドを示す。設定を読めないときも上書きを避けて serve をせず、手で実行するコマンドを示す
+   - すでに Remoru を指しているなら同じ設定でもう一度実行する（何度実行しても壊れない）
+   - `--serve-port` は待ち受けるポートと同じ番号にできない（`serve` は Tailscale の IPv4 の同じ番号で待ち受けるため）。同じなら何も変えずに中断する
 5. WSL2 なら、`schtasks.exe` で Windows のタスク「Remoru Host (WSL)」を登録する。ログオン時に `wsl.exe -d <ディストロ> --exec /bin/sleep infinity` をウィンドウなしで動かし、WSL2 を起こして止めない。登録に失敗しても常駐は続け、手で登録するコマンドを出す
-6. Web リンク `https://<マシン名>.<tailnet>.ts.net/` を表示する。WSL2 なら「Windows のスリープ中は止まる」と添える
+6. Web リンク `https://<マシン名>.<tailnet>.ts.net[:<公開ポート>]/` を表示する（公開できなかったときは `http://127.0.0.1:<port>/`）。WSL2 なら「Windows のスリープ中は止まる」と添える
 
 - `--no-serve` は 4 の `tailscale serve` をしない（常駐はさせる）。`--no-wsl-task` は 5 をしない
 - 実行者のホーム・uid は `/etc/passwd` から、ログインシェルの `PATH` は `sudo -u <実行者> -i printenv PATH` で取る。取れなければ今の `PATH` を使い、そう表示する

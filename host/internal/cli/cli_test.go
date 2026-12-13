@@ -64,14 +64,6 @@ func TestParseTailscaleIPs(t *testing.T) {
 }
 
 func TestLinks(t *testing.T) {
-	if o, ok := webOriginFromStatus([]byte(`{"Self":{"DNSName":"box.tail1234.ts.net."}}`)); !ok || o != "https://box.tail1234.ts.net" {
-		t.Fatal(o)
-	}
-	for _, bad := range []string{`{"Self":{}}`, `{"Self":{"DNSName":"."}}`, `not json`} {
-		if _, ok := webOriginFromStatus([]byte(bad)); ok {
-			t.Errorf("%s accepted", bad)
-		}
-	}
 	if localOrigin(4649) != "http://127.0.0.1:4649" || tokenLink("https://a.ts.net", "tok") != "https://a.ts.net/#t=tok" {
 		t.Fatal("links")
 	}
@@ -84,9 +76,9 @@ func runToken(t *testing.T, dir string, args ...string) (int, string, string) {
 }
 
 func TestTokenCommand(t *testing.T) {
-	orig := webOrigin
-	webOrigin = func() (string, bool) { return "", false }
-	defer func() { webOrigin = orig }()
+	orig := servedOrigins
+	servedOrigins = func(int) ([]string, bool) { return nil, false }
+	defer func() { servedOrigins = orig }()
 	dir := filepath.Join(t.TempDir(), "data")
 	code, first, _ := runToken(t, dir)
 	if code != 0 || len(first) != 43 {
@@ -114,6 +106,26 @@ func TestTokenCommand(t *testing.T) {
 	}
 	if code, _, _ := runToken(t, dir, "extra"); code != 2 {
 		t.Fatal("extra arg")
+	}
+}
+
+// TestTokenLinkUsesServedPort は token --link が tailscale serve で公開している HTTPS のポートのリンクを出すことを確かめる。
+func TestTokenLinkUsesServedPort(t *testing.T) {
+	orig := servedOrigins
+	defer func() { servedOrigins = orig }()
+	dir := filepath.Join(t.TempDir(), "data")
+	_, tok, _ := runToken(t, dir)
+
+	var gotPort int
+	servedOrigins = func(p int) ([]string, bool) { gotPort = p; return []string{"https://box.ts.net:8443"}, true }
+	if _, link, _ := runToken(t, dir, "--link"); link != "https://box.ts.net:8443/#t="+tok || gotPort != 4649 {
+		t.Fatalf("%q port=%d", link, gotPort)
+	}
+
+	// 読めたが公開していない：ローカルのリンクに、公開していない旨を添える
+	servedOrigins = func(int) ([]string, bool) { return nil, true }
+	if _, link, stderr := runToken(t, dir, "--link"); link != "http://127.0.0.1:4649/#t="+tok || !strings.Contains(stderr, "公開していない") {
+		t.Fatalf("%q %q", link, stderr)
 	}
 }
 

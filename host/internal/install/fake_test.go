@@ -20,6 +20,8 @@ type rule struct {
 const (
 	tsRunning   = `{"BackendState":"Running","Self":{"DNSName":"box.tail1234.ts.net."}}`
 	tsLoggedOut = `{"BackendState":"NeedsLogin","Self":{"DNSName":""}}`
+	// 443 番の `/` を別のサービス（8123 番）に使っている `tailscale serve status --json`
+	serveOther443 = `{"TCP":{"443":{"HTTPS":true}},"Web":{"box.tail1234.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8123"}}}}}`
 )
 
 type write struct {
@@ -65,6 +67,7 @@ func newLinux() *fakeSystem {
 	f.rules = []rule{
 		{prefix: "sudo -u alice -i printenv PATH", ok: true, output: "/home/alice/.local/bin:/usr/bin\n"},
 		{prefix: "tailscale status", ok: true, output: tsRunning},
+		{prefix: "tailscale serve status", ok: true, output: "{}"},
 		{prefix: "systemctl is-active"}, // 既定は「動いていない」
 	}
 	return f
@@ -114,7 +117,7 @@ func (f *fakeSystem) nothingChanged() bool {
 	}
 	for _, c := range f.commands {
 		if !strings.HasPrefix(c, "sudo -u") && !strings.HasPrefix(c, "as-user") &&
-			!strings.HasPrefix(c, "tailscale status") && !strings.HasPrefix(c, "systemctl is-active") {
+			!strings.HasPrefix(c, "tailscale status") && !strings.HasPrefix(c, "tailscale serve status") && !strings.HasPrefix(c, "systemctl is-active") {
 			return false
 		}
 	}

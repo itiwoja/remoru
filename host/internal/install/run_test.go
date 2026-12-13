@@ -256,7 +256,7 @@ func TestTailscaleVariants(t *testing.T) {
 			f.setRule(rule{prefix: "tailscale status", ok: true, output: tsLoggedOut})
 		}, []string{"tailscale up"}},
 		{"serve に失敗", func(f *fakeSystem, _ *Options) {
-			f.setRule(rule{prefix: "tailscale serve", output: "HTTPS not enabled"})
+			f.setRule(rule{prefix: "tailscale serve --bg", output: "HTTPS not enabled"})
 		}, []string{"警告", "HTTPS not enabled", "MagicDNS"}},
 	}
 	for _, c := range cases {
@@ -269,10 +269,69 @@ func TestTailscaleVariants(t *testing.T) {
 			if !f.ran("systemctl enable --now") {
 				t.Fatal("常駐はさせる")
 			}
-			if c.name != "serve に失敗" && f.ran("tailscale serve") {
+			if c.name != "serve に失敗" && f.ran("tailscale serve --bg") {
 				t.Fatal(f.commands)
 			}
 		})
+	}
+}
+
+// 443 番の `/` をほかのサービスが使っていたら上書きせず、空いたポートを案内する（#98）
+func TestServeDoesNotOverwriteOtherService(t *testing.T) {
+	f := newLinux()
+	f.setRule(rule{prefix: "tailscale serve status", ok: true, output: serveOther443})
+	out := mustRun(t, f, opts())
+	if f.ran("tailscale serve --bg") {
+		t.Fatal(f.commands)
+	}
+	assertContains(t, out, "443 番", "ほかのサービス", "--serve-port 8443", "sudo tailscale serve --bg --https=8443 http://127.0.0.1:4649", "http://127.0.0.1:4649/#t=TOKEN1")
+	if !f.ran("systemctl enable --now") {
+		t.Fatal("常駐はさせる")
+	}
+}
+
+func TestServeOnChosenPort(t *testing.T) {
+	f := newLinux()
+	f.setRule(rule{prefix: "tailscale serve status", ok: true, output: serveOther443})
+	o := opts()
+	o.ServePort = 8443
+	out := mustRun(t, f, o)
+	if !f.ran("tailscale serve --bg --https=8443 http://127.0.0.1:4649") {
+		t.Fatal(f.commands)
+	}
+	assertContains(t, out, "https://box.tail1234.ts.net:8443/#t=TOKEN1")
+}
+
+// すでに Remoru を公開しているなら、同じ設定でもう一度 serve する（何度実行しても壊れない）
+func TestServeAgainWhenAlreadyOurs(t *testing.T) {
+	f := newLinux()
+	f.setRule(rule{prefix: "tailscale serve status", ok: true, output: `{"TCP":{"443":{"HTTPS":true}},"Web":{"box.tail1234.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4649"}}}}}`})
+	out := mustRun(t, f, opts())
+	if !f.ran("tailscale serve --bg 4649") {
+		t.Fatal(f.commands)
+	}
+	assertContains(t, out, "https://box.tail1234.ts.net/#t=TOKEN1")
+}
+
+func TestServeStatusUnreadable(t *testing.T) {
+	f := newLinux()
+	f.setRule(rule{prefix: "tailscale serve status", output: "permission denied"})
+	out := mustRun(t, f, opts())
+	if f.ran("tailscale serve --bg") {
+		t.Fatal(f.commands)
+	}
+	assertContains(t, out, "上書きしない", "sudo tailscale serve --bg 4649", "http://127.0.0.1:4649/#t=TOKEN1")
+}
+
+func TestServePortMustDifferFromPort(t *testing.T) {
+	f := newLinux()
+	o := opts()
+	o.ServePort = 4649
+	if _, err := Run(f, o); err == nil || !strings.Contains(err.Error(), "--serve-port") {
+		t.Fatal(err)
+	}
+	if !f.nothingChanged() {
+		t.Fatal(f.commands)
 	}
 }
 

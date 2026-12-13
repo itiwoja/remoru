@@ -2,7 +2,6 @@
 package cli
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/itiwoja/remoru/host/internal/install"
 )
 
 // 環境変数（03「配置」）。
@@ -83,32 +84,17 @@ func parseTailscaleIPs(out string) []netip.Addr {
 	return ips
 }
 
-// webOriginFromStatus は `tailscale status --json` の Self.DNSName から https://<DNS 名> を作る。
-func webOriginFromStatus(b []byte) (string, bool) {
-	var st struct {
-		Self struct {
-			DNSName string
-		}
-	}
-	if json.Unmarshal(b, &st) != nil {
-		return "", false
-	}
-	name := strings.TrimRight(st.Self.DNSName, ".")
-	if name == "" {
-		return "", false
-	}
-	return "https://" + name, true
-}
+// servedOrigins は token --link の入口を探す（テストで差し替える）。
+var servedOrigins = tailscaleServedOrigins
 
-// webOrigin は token --link の入口を探す（テストで差し替える）。
-var webOrigin = tailscaleWebOrigin
-
-func tailscaleWebOrigin() (string, bool) {
-	out, err := exec.Command("tailscale", "status", "--json").Output()
+// tailscaleServedOrigins は `tailscale serve status --json` から、127.0.0.1:<port> を公開している
+// HTTPS の入口を返す。ok は公開の設定を読めたか（tailscale が無い・読めないなら false）。
+func tailscaleServedOrigins(port int) (origins []string, ok bool) {
+	out, err := exec.Command("tailscale", "serve", "status", "--json").Output()
 	if err != nil {
-		return "", false
+		return nil, false
 	}
-	return webOriginFromStatus(out)
+	return install.ServedOrigins(string(out), port)
 }
 
 func localOrigin(port int) string { return "http://127.0.0.1:" + strconv.Itoa(port) }

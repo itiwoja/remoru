@@ -19,7 +19,9 @@ type Options struct {
 	DataDir   string // 空なら既定
 	ReposRoot string // 空なら既定
 	// NoServe は tailscale serve だけを省く（サービスは enable --now で起動する）。公開するコマンドを表示する
-	NoServe   bool
+	NoServe bool
+	// ServePort は tailscale serve で公開する HTTPS のポート。0 なら DefaultServePort（443）
+	ServePort int
 	NoWSLTask bool
 	// DefaultPort は REMORU_PORT の既定
 	DefaultPort int
@@ -128,6 +130,17 @@ func Run(sys System, opts Options) ([]string, error) {
 	if port == 0 {
 		port = opts.DefaultPort
 	}
+	if opts.ServePort < 0 || opts.ServePort > 65535 {
+		return nil, errors.New("--serve-port には 1〜65535 を指定してください")
+	}
+	servePort := opts.ServePort
+	if servePort == 0 {
+		servePort = DefaultServePort
+	}
+	if servePort == port {
+		// tailscale serve は Tailscale の IPv4 の同じ番号で待ち受けるので、Remoru の待ち受けとぶつかる
+		return nil, fmt.Errorf("--serve-port（%d）は待ち受けるポートと別の番号にしてください", servePort)
+	}
 
 	// 稼働中の serve が使っている設定（config.repos_root）は書き換えない。--repos-root が
 	// 違うかどうかは、実行者のデータを読める実行者側ステップが何も作る前に確かめる
@@ -207,31 +220,8 @@ func Run(sys System, opts Options) ([]string, error) {
 	}
 
 	// 5. tailscale serve
-	serveCmd := fmt.Sprintf("tailscale serve --bg %d", port)
-	httpsOrigin := ""
-	if opts.NoServe {
-		out = append(out, "--no-serve のため tailscale serve は実行していません。公開するには: sudo "+serveCmd)
-	} else {
-		state, origin := parseTailscaleStatus(sys.Run("tailscale", "status", "--json"))
-		switch state {
-		case tailscaleNotInstalled:
-			out = append(out, "tailscale が見つかりません。入れてログインしたあと、次を実行してください: sudo "+serveCmd)
-		case tailscaleNotLoggedIn:
-			out = append(out, "tailscale にログインしていません。`sudo tailscale up` でログインしたあと、次を実行してください: sudo "+serveCmd)
-		case tailscaleLoggedIn:
-			o, err := sys.Run("tailscale", "serve", "--bg", strconv.Itoa(port))
-			if err == nil && o.Success {
-				out = append(out, "`"+serveCmd+"` を実行しました")
-				httpsOrigin = origin
-			} else {
-				reason := strings.TrimSpace(o.Stderr)
-				if err != nil {
-					reason = err.Error()
-				}
-				out = append(out, fmt.Sprintf("警告: `%s` に失敗しました（%s）。Tailscale の管理画面で MagicDNS と HTTPS 証明書が有効か確かめ、手で実行してください: sudo %s", serveCmd, reason, serveCmd))
-			}
-		}
-	}
+	serveLines, httpsOrigin := runServe(sys, opts.NoServe, servePort, port)
+	out = append(out, serveLines...)
 
 	// 6. WSL2 のタスク（失敗しても続ける）
 	wsl2 := facts.platform == PlatformWSL2
@@ -261,6 +251,45 @@ func Run(sys System, opts Options) ([]string, error) {
 		out = append(out, "WSL2 は Windows のスリープ中は止まります。常に使うなら Windows の電源設定でスリープを切ってください")
 	}
 	return out, nil
+}
+
+// runServe は tailscale serve で HTTPS の servePort を 127.0.0.1:<port> へ向ける。servePort の `/` を
+// すでにほかのサービスが使っていれば上書きせず、別のポートで公開する方法を示す。公開できたら入口を返す。
+func runServe(sys System, noServe bool, servePort, port int) ([]string, string) {
+	serveCmd := serveCommand(servePort, port)
+	if noServe {
+		return []string{"--no-serve のため tailscale serve は実行していません。公開するには: sudo " + serveCmd}, ""
+	}
+	state, origin := parseTailscaleStatus(sys.Run("tailscale", "status", "--json"))
+	switch state {
+	case tailscaleNotInstalled:
+		return []string{"tailscale が見つかりません。入れてログインしたあと、次を実行してください: sudo " + serveCmd}, ""
+	case tailscaleNotLoggedIn:
+		return []string{"tailscale にログインしていません。`sudo tailscale up` でログインしたあと、次を実行してください: sudo " + serveCmd}, ""
+	}
+	st, err := sys.Run("tailscale", "serve", "status", "--json")
+	cfg, ok := parseServeConfig(st.Stdout)
+	if err != nil || !st.Success || !ok {
+		return []string{"警告: `tailscale serve status --json` を読めなかったので、既存の公開の設定を上書きしないよう tailscale serve は実行していません。`tailscale serve status` で確かめてから、手で実行してください: sudo " + serveCmd}, ""
+	}
+	if cfg.use(servePort, port) == portOther {
+		line := fmt.Sprintf("警告: Tailscale の HTTPS の %d 番は、ほかのサービスが使っています。上書きしないよう tailscale serve は実行していません。", servePort)
+		if alt := cfg.freeServePort(port); alt != 0 {
+			line += fmt.Sprintf("別のポートで公開するには `sudo remoru host install --serve-port %d`（ほかのオプションは前回と同じ）でやり直すか、次を実行してください: sudo %s", alt, serveCommand(alt, port))
+		} else {
+			line += "空いている HTTPS のポートを --serve-port で指定してやり直してください"
+		}
+		return []string{line}, ""
+	}
+	o, err := sys.Run("tailscale", serveArgs(servePort, port)...)
+	if err != nil || !o.Success {
+		reason := strings.TrimSpace(o.Stderr)
+		if err != nil {
+			reason = err.Error()
+		}
+		return []string{fmt.Sprintf("警告: `%s` に失敗しました（%s）。Tailscale の管理画面で MagicDNS と HTTPS 証明書が有効か確かめ、手で実行してください: sudo %s", serveCmd, reason, serveCmd)}, ""
+	}
+	return []string{"`" + serveCmd + "` を実行しました"}, httpsOrigin(strings.TrimPrefix(origin, "https://"), servePort)
 }
 
 // applyUnit は unit を systemd に読ませて起動する。稼働中のサービスは unit が変わっても自分では読み直さないので再起動する。
