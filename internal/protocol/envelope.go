@@ -54,7 +54,6 @@ const (
 	ErrorCodeInvalidParam            ErrorCode = "INVALID_PARAM"
 	ErrorCodeNotFound                ErrorCode = "NOT_FOUND"
 	ErrorCodeCloneFailed             ErrorCode = "CLONE_FAILED"
-	ErrorCodeHarnessNotSignedIn      ErrorCode = "HARNESS_NOT_SIGNED_IN"
 	ErrorCodeHarnessUnavailable      ErrorCode = "HARNESS_UNAVAILABLE"
 	ErrorCodeFileConflict            ErrorCode = "FILE_CONFLICT"
 	ErrorCodeSessionExists           ErrorCode = "SESSION_EXISTS"

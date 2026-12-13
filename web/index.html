@@ -97,17 +97,7 @@
       </button>
     </div>
     <div class="settings-wrap">
-      <div class="settings-nav" role="tablist" aria-orientation="vertical" id="settingsNav">
-        <button role="tab" type="button" id="tab-general" data-tab="general" aria-controls="pane-general" aria-selected="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
-          <span id="tabGeneralLabel"></span>
-        </button>
-        <button role="tab" type="button" id="tab-extensions" data-tab="extensions" aria-controls="pane-extensions" aria-selected="false">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4a2 2 0 1 1 4 0v2h4a1 1 0 0 1 1 1v4h-2a2 2 0 1 0 0 4h2v4a1 1 0 0 1-1 1h-4v-2a2 2 0 1 0-4 0v2H6a1 1 0 0 1-1-1v-4h2a2 2 0 1 0 0-4H5V7a1 1 0 0 1 1-1h4Z"/></svg>
-          <span id="tabExtensionsLabel"></span>
-        </button>
-      </div>
-      <div class="settings-pane modal-body" role="tabpanel" id="pane-general" aria-labelledby="tab-general">
+      <div class="settings-pane modal-body" id="pane-general">
         <div class="setting-group">
           <div class="field-label" id="langLabel"></div>
           <div class="field-desc" id="langDesc"></div>
@@ -145,68 +135,8 @@
           </div>
         </div>
         <div class="setting-group">
-          <div class="field-label" id="aiSigninSettingLabel"></div>
-          <div class="field-desc" id="aiSigninSettingDesc"></div>
-          <button type="button" class="btn btn-ghost" id="openAiSigninBtn"></button>
-        </div>
-        <div class="setting-group">
           <button type="button" class="btn btn-ghost" id="forgetTokenBtn"></button>
         </div>
-      </div>
-      <div class="settings-pane" role="tabpanel" id="pane-extensions" aria-labelledby="tab-extensions" hidden>
-        <section class="ai-signin modal-body" id="aiSigninSection" aria-labelledby="aiSigninTitle">
-          <div class="ai-signin-head">
-            <h3 class="ai-signin-title" id="aiSigninTitle"></h3>
-            <p class="field-desc" id="aiSigninDesc"></p>
-          </div>
-          <div class="ai-signin-list" id="aiSigninList" role="list"></div>
-          <div class="ai-signin-panel" id="aiSigninPanel" hidden>
-            <div class="ai-signin-panel-head">
-              <h4 class="ai-signin-target" id="aiSigninTargetTitle"></h4>
-            </div>
-            <div class="ai-signin-notice ok" id="aiSigninSuccess" role="status" hidden></div>
-            <div class="field-error" id="aiSigninError" role="alert" hidden></div>
-            <div class="ai-signin-method" id="aiSigninMethodBrowser">
-              <div class="field-label" id="aiSigninMethodBrowserLabel"></div>
-              <div class="field-desc" id="aiSigninMethodBrowserDesc"></div>
-              <div class="ai-signin-actions">
-                <button type="button" class="btn btn-primary" id="aiSigninBeginBtn"></button>
-                <button type="button" class="btn btn-ghost" id="aiSigninRetryBtn" hidden></button>
-              </div>
-              <div class="ai-signin-flow" id="aiSigninFlow" hidden>
-                <div class="field-label" id="aiSigninUrlLabel"></div>
-                <div class="ai-signin-url-box" id="aiSigninUrlText"></div>
-                <div class="ai-signin-actions">
-                  <a class="btn btn-primary ai-signin-link" id="aiSigninOpenUrl" target="_blank" rel="noopener noreferrer"></a>
-                  <button type="button" class="btn btn-ghost" id="aiSigninCopyUrl" data-action="copy"></button>
-                </div>
-                <div class="ai-signin-code-wrap" id="aiSigninCodeWrap" hidden>
-                  <div class="field-label" id="aiSigninCodeLabel"></div>
-                  <div class="ai-signin-code-row">
-                    <code class="ai-signin-code" id="aiSigninCodeText"></code>
-                    <button type="button" class="btn btn-ghost" id="aiSigninCopyCode" data-action="copy"></button>
-                  </div>
-                </div>
-                <div class="ai-signin-waiting" id="aiSigninWaiting" role="status"></div>
-              </div>
-              <div class="ai-signin-notice expired" id="aiSigninExpired" role="status" hidden></div>
-            </div>
-            <form class="ai-signin-method" id="aiSigninTokenForm" novalidate>
-              <label class="field-label" for="aiSigninTokenInput" id="aiSigninMethodTokenLabel"></label>
-              <div class="field-desc" id="aiSigninMethodTokenDesc"></div>
-              <div class="ai-signin-token-row">
-                <input
-                  class="field-input"
-                  id="aiSigninTokenInput"
-                  type="password"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-                <button type="submit" class="btn btn-primary" id="aiSigninTokenSubmit"></button>
-              </div>
-            </form>
-          </div>
-        </section>
       </div>
     </div>
   </div>

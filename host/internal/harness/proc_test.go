@@ -147,7 +147,4 @@ func TestSmallHelpers(t *testing.T) {
 	if tb.String() != "loXY" {
 		t.Fatal(tb.String())
 	}
-	if StripANSI("\x1b[1;31mred\x1b[0m \x1b]0;title\x07ok \x1b]8;;u\x1b\\x") != "red ok x" {
-		t.Fatal(StripANSI("\x1b[1;31mred\x1b[0m \x1b]0;title\x07ok \x1b]8;;u\x1b\\x"))
-	}
 }

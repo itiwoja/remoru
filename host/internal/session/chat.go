@@ -161,22 +161,6 @@ func (c *Chat) send(ctx context.Context, req protocol.Envelope) {
 		c.dc.ReplyError(req, protocol.ErrorCodeHarnessUnavailable, "指定されたハーネスは利用できません", nil)
 		return
 	}
-	// 履歴を作る前にサインインを確かめる（使えなければ履歴を何も残さない）
-	statuses, err := h.SigninStatus(ctx)
-	if err != nil {
-		he := harness.AsError(err)
-		c.dc.ReplyError(req, he.Code(), he.Error(), nil)
-		return
-	}
-	signedIn := false
-	for _, s := range statuses {
-		signedIn = signedIn || s.SignedIn
-	}
-	if !signedIn {
-		c.dc.ReplyError(req, protocol.ErrorCodeHarnessNotSignedIn, "指定されたハーネスにサインインしていません", nil)
-		return
-	}
-
 	harnessKind := p.Harness
 	model := p.Model
 	newMsg := func(role protocol.HistRole, content string, status protocol.HistStatus) store.NewMessage {

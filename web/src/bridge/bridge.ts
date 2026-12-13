@@ -34,11 +34,6 @@ import type { ShellUiController, TrackedShellRun } from "../shell";
 import type { UiClient, UiController } from "../layout";
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-/**
- * サインイン要求（特に `ai.signin.token` の OAuth コード交換：ホスト待機最大 60 秒＋後処理）向けの
- * タイムアウト。ホスト側のタイムアウト・エラー応答より先に Web が切らないよう余裕を持たせる。
- */
-export const AI_SIGNIN_REQUEST_TIMEOUT_MS = 90_000;
 
 export interface BridgeTransport {
   send(type: string, data: unknown): string | null;
@@ -524,10 +519,7 @@ export function prepareHistoryContainer(
   };
 }
 
-function defaultTimeoutForRequest(type: string): number {
-  if (type === "ai.signin.token" || type === "ai.signin.begin") {
-    return AI_SIGNIN_REQUEST_TIMEOUT_MS;
-  }
+function defaultTimeoutForRequest(_type: string): number {
   return DEFAULT_REQUEST_TIMEOUT_MS;
 }
 

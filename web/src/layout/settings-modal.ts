@@ -5,21 +5,13 @@ import { saveSettings } from "./settings";
 import type { UiSettings } from "./types";
 
 /**
- * SCR-014 設定：「一般」（言語・文字の大きさ・テーマ・送信キー・トークンの削除）と
- * 「拡張」（AI サインイン）の 2 タブ。拡張タブが見えている間だけ AI サインインを動かす。
+ * SCR-014 設定：言語・文字の大きさ・テーマ・送信キー・トークンの削除。
  */
-
-type SettingsTab = "general" | "extensions";
 
 export interface SettingsModal {
   readonly overlay: HTMLElement;
   readonly closeBtn: HTMLElement;
   open(opener?: HTMLElement | null): void;
-  /** 拡張タブ（AI サインイン）を開く */
-  openAiSignin(opener?: HTMLElement | null): void;
-  /** 開いているモーダルが変わったとき。AI サインインの表示を合わせる */
-  syncAiSigninVisibility(): void;
-  /** 片づけ。AI サインインが見えていたら閉じたことにする */
   destroy(): void;
   applyFontSize(): void;
   applyTheme(): void;
@@ -37,8 +29,6 @@ export interface SettingsModalOptions {
   applyAllI18n: () => void;
   onLangChange?: (lang: Lang) => void;
   onForgetToken?: () => void;
-  onAiSigninOpen?: () => void;
-  onAiSigninClose?: () => void;
 }
 
 export function mountSettingsModal(options: SettingsModalOptions): SettingsModal {
@@ -46,78 +36,12 @@ export function mountSettingsModal(options: SettingsModalOptions): SettingsModal
 
   const overlay = getEl<HTMLElement>("settings");
   const closeBtn = getEl<HTMLButtonElement>("closeSettings");
-  const nav = getEl<HTMLElement>("settingsNav");
-  const paneGeneral = getEl<HTMLElement>("pane-general");
-  const paneExtensions = getEl<HTMLElement>("pane-extensions");
   const langSwitch = getEl<HTMLElement>("langSwitch");
   const langThumb = document.getElementById("langThumb");
   const fontSizeSwitch = getEl<HTMLElement>("fontSizeSwitch");
   const themeSwitch = getEl<HTMLElement>("themeSwitch");
   const sendSwitch = getEl<HTMLElement>("sendSwitch");
-  const openAiSigninBtn = document.getElementById("openAiSigninBtn") as HTMLButtonElement | null;
   const forgetTokenBtn = getEl<HTMLButtonElement>("forgetTokenBtn");
-
-  let activeTab: SettingsTab = "general";
-  let aiSigninVisible = false;
-
-  function syncAiSigninVisibility(): void {
-    const nextVisible = modals.active === overlay && activeTab === "extensions";
-    if (nextVisible === aiSigninVisible) return;
-    aiSigninVisible = nextVisible;
-    if (nextVisible) {
-      options.onAiSigninOpen?.();
-    } else {
-      options.onAiSigninClose?.();
-    }
-  }
-
-  function isTab(value: string | undefined): value is SettingsTab {
-    return value === "general" || value === "extensions";
-  }
-
-  function setTab(tab: SettingsTab, focus = false): void {
-    activeTab = tab;
-    nav.querySelectorAll<HTMLButtonElement>("[role=tab]").forEach((b) => {
-      const on = b.dataset.tab === tab;
-      b.setAttribute("aria-selected", String(on));
-      b.tabIndex = on ? 0 : -1;
-      if (on && focus) b.focus();
-    });
-    paneGeneral.hidden = tab !== "general";
-    paneExtensions.hidden = tab !== "extensions";
-    if (tab === "general") {
-      glide(langThumb, langSwitch.querySelector<HTMLElement>('[aria-pressed="true"]'), false);
-    }
-    syncAiSigninVisibility();
-  }
-
-  nav.addEventListener(
-    "click",
-    (e: MouseEvent) => {
-      const target = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[role=tab]");
-      if (target && isTab(target.dataset.tab)) setTab(target.dataset.tab);
-    },
-    { signal },
-  );
-
-  nav.addEventListener(
-    "keydown",
-    (e: KeyboardEvent) => {
-      const tabs = Array.from(nav.querySelectorAll<HTMLButtonElement>("[role=tab]"));
-      const idx = tabs.findIndex((b) => b.dataset.tab === activeTab);
-      const step =
-        e.key === "ArrowDown" || e.key === "ArrowRight"
-          ? 1
-          : e.key === "ArrowUp" || e.key === "ArrowLeft"
-            ? -1
-            : 0;
-      if (!step || idx < 0) return;
-      e.preventDefault();
-      const next = tabs[(idx + step + tabs.length) % tabs.length];
-      if (isTab(next.dataset.tab)) setTab(next.dataset.tab, true);
-    },
-    { signal },
-  );
 
   /** 切り替えボタンの群れ：押されたボタンの `data-*` の値が許された値なら `apply` に渡す */
   function bindSwitch<T extends string>(
@@ -161,8 +85,6 @@ export function mountSettingsModal(options: SettingsModalOptions): SettingsModal
     applySendKey();
   });
 
-  openAiSigninBtn?.addEventListener("click", () => setTab("extensions", true), { signal });
-
   forgetTokenBtn.addEventListener(
     "click",
     () => {
@@ -200,8 +122,6 @@ export function mountSettingsModal(options: SettingsModalOptions): SettingsModal
   function applyI18n(): void {
     setText("settingsTitle", msg("settings.title"));
     closeBtn.setAttribute("aria-label", msg("common.close"));
-    setText("tabGeneralLabel", msg("settings.tabGeneral"));
-    setText("tabExtensionsLabel", msg("settings.tabExtensions"));
     setText("langLabel", msg("settings.language"));
     setText("langDesc", msg("settings.languageDesc"));
     setText("fontSizeLabel", msg("settings.fontSize"));
@@ -219,9 +139,6 @@ export function mountSettingsModal(options: SettingsModalOptions): SettingsModal
     setText("sendEnterLabel", msg("settings.sendEnter"));
     setText("sendCtrlEnterLabel", msg("settings.sendCtrlEnter"));
     setText("sendShiftEnterLabel", msg("settings.sendShiftEnter"));
-    setText("aiSigninSettingLabel", msg("settings.aiSignin"));
-    setText("aiSigninSettingDesc", msg("settings.aiSigninDesc"));
-    if (openAiSigninBtn) openAiSigninBtn.textContent = msg("settings.openAiSignin");
     forgetTokenBtn.textContent = msg("settings.forgetToken");
 
     langSwitch.querySelectorAll<HTMLButtonElement>("button[data-lang]").forEach((b) => {
@@ -239,20 +156,9 @@ export function mountSettingsModal(options: SettingsModalOptions): SettingsModal
     overlay,
     closeBtn,
     open(opener) {
-      setTab(activeTab);
       modals.open(overlay, opener);
     },
-    openAiSignin(opener) {
-      setTab("extensions");
-      modals.open(overlay, opener);
-    },
-    syncAiSigninVisibility,
-    destroy() {
-      if (aiSigninVisible) {
-        aiSigninVisible = false;
-        options.onAiSigninClose?.();
-      }
-    },
+    destroy() {},
     applyFontSize,
     applyTheme,
     applySendKey,

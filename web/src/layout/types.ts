@@ -54,8 +54,6 @@ export interface UiOptions {
   onSelectSession?: (sessionId: string | null, repoId: string, branch: string) => void;
   onSend?: (text: string) => void;
   onLangChange?: (lang: Lang) => void;
-  onAiSigninOpen?: () => void;
-  onAiSigninClose?: () => void;
 }
 
 export interface UiController {
@@ -78,7 +76,6 @@ export interface UiController {
   openTreeCreateModal: (repoId: string, opener?: HTMLElement | null) => void;
   openDeleteConfirmModal: (target: DeleteTarget, opener?: HTMLElement | null) => void;
   openSettingsModal: (opener?: HTMLElement | null) => void;
-  openAiSigninModal: (opener?: HTMLElement | null) => void;
   closeModal: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setFilesOpen: (open: boolean) => void;

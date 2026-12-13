@@ -124,37 +124,12 @@ func TestParseModelsNonReasoningAndNonChat(t *testing.T) {
 	}
 }
 
-func TestParseSigninStatus(t *testing.T) {
-	st, err := parseSigninStatus(fixture(t, "available_models.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]bool{}
-	for _, s := range st {
-		if s.Harness != protocol.HarnessKindPi {
-			t.Fatal(s)
-		}
-		got[*s.Provider] = s.SignedIn
-	}
-	if !got["google"] || !got["opencode-go"] || got["anthropic"] {
-		t.Fatal(got)
-	}
-	if _, ok := got["xai"]; !ok {
-		t.Fatal("known providers are always listed")
-	}
-	for i := 1; i < len(st); i++ {
-		if *st[i-1].Provider > *st[i].Provider {
-			t.Fatal("sorted")
-		}
-	}
-}
-
 func TestBuildRunArgs(t *testing.T) {
 	got := buildRunArgs(harness.RunRequest{Cwd: "/tmp", Model: "google/x", Effort: "high", Text: "hi", SessionID: "sess-123"})
-	if strings.Join(got, " ") != "--mode rpc --model google/x --thinking high --session-id sess-123" {
+	if strings.Join(got, " ") != "--mode rpc --exclude-tools grep --no-mcp --model google/x --thinking high --session-id sess-123" {
 		t.Fatal(got)
 	}
-	if strings.Join(buildRunArgs(harness.RunRequest{}), " ") != "--mode rpc" {
+	if strings.Join(buildRunArgs(harness.RunRequest{}), " ") != "--mode rpc --exclude-tools grep --no-mcp" {
 		t.Fatal()
 	}
 }

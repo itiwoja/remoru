@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -37,16 +36,14 @@ type plan struct {
 type fakeHarness struct {
 	kind protocol.HarnessKind
 
-	mu        sync.Mutex
-	signedIn  bool
-	statusErr error
-	plans     []plan
-	reqs      []harness.RunRequest
-	aborts    int
+	mu     sync.Mutex
+	plans  []plan
+	reqs   []harness.RunRequest
+	aborts int
 }
 
 func newFake(kind protocol.HarnessKind) *fakeHarness {
-	return &fakeHarness{kind: kind, signedIn: true}
+	return &fakeHarness{kind: kind}
 }
 
 func (f *fakeHarness) push(p plan) {
@@ -71,19 +68,6 @@ func (f *fakeHarness) Kind() protocol.HarnessKind { return f.kind }
 func (f *fakeHarness) Models(context.Context) ([]protocol.AiModel, error) {
 	return nil, nil
 }
-func (f *fakeHarness) SigninStatus(context.Context) ([]protocol.HarnessStatus, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.statusErr != nil {
-		return nil, f.statusErr
-	}
-	return []protocol.HarnessStatus{{Harness: f.kind, SignedIn: f.signedIn}}, nil
-}
-func (f *fakeHarness) SigninBegin(context.Context, string) (harness.SigninBeginResult, error) {
-	return harness.SigninBeginResult{}, errors.New("unused")
-}
-func (f *fakeHarness) SigninToken(context.Context, string, string) error { return errors.New("unused") }
-
 func (f *fakeHarness) Start(req harness.RunRequest) (*harness.Run, error) {
 	f.mu.Lock()
 	f.reqs = append(f.reqs, req)

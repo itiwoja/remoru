@@ -80,7 +80,6 @@ func serve(ctx context.Context, env Env, version string) error {
 	shells := shell.New(dc)
 	// ハーネスは Pi だけ
 	ai := harness.NewService(dc, pi.New())
-	defer ai.Close()
 	chat := session.NewChat(dc, ai)
 	gw, inbound := gateway.New(st, token.FileSource{DataDir: dir}, gateway.DefaultConfig(version), hostInfo{shells, chat, ai})
 	dc.Out = gw
@@ -98,7 +97,7 @@ func serve(ctx context.Context, env Env, version string) error {
 	d.Parallel("shell", shells)
 	d.Parallel("file", filesvc.New(dc, watcher))
 	d.Parallel("ai", ai)
-	// chat.send はサインインの確認から実行の登録までを削除と順に並べる。chat.abort はその場で処理する
+	// chat.send は履歴の作成から実行の登録までを削除と順に並べる。chat.abort はその場で処理する
 	d.SerialType("chat.send", chat)
 	d.Parallel("chat", chat)
 	d.Parallel("hist", session.NewHist(dc))

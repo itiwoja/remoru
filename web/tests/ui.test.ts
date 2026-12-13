@@ -504,25 +504,14 @@ describe("Web UI (#9)", () => {
       expect(ui.getSettings().sendKey).toBe("ctrl-enter");
     });
 
-    it("「拡張」タブに AI サインインのセクションがあり、検索・インストール UI は存在しない", () => {
+    it("設定に拡張タブも AI サインインのセクションも無い", () => {
       ui = initUi({});
       ui.openSettingsModal();
 
-      const extTab = document.getElementById("tab-extensions") as HTMLButtonElement;
-      const extPane = document.getElementById("pane-extensions")!;
-      const generalPane = document.getElementById("pane-general")!;
-
-      expect(extTab).toBeTruthy();
-      expect(extTab.textContent).toContain(t("ja", "settings.tabExtensions"));
-      expect(extPane.hidden).toBe(true);
-
-      extTab.click();
-      expect(extPane.hidden).toBe(false);
-      expect(generalPane.hidden).toBe(true);
-      expect(extPane.querySelector("#aiSigninSection")).not.toBeNull();
-      expect(extPane.querySelector("#extEmpty")).toBeNull();
-      expect(extPane.querySelector("#extSearch")).toBeNull();
-      expect(extPane.querySelector("[data-install]")).toBeNull();
+      expect(document.getElementById("tab-extensions")).toBeNull();
+      expect(document.getElementById("pane-extensions")).toBeNull();
+      expect(document.getElementById("aiSigninSection")).toBeNull();
+      expect(document.getElementById("pane-general")!.hidden).toBe(false);
     });
 
     it("SCR-008 リポジトリ登録の URL 検証・重複検査・進捗・自動クローズ・失敗時リトライが動く", async () => {
@@ -631,11 +620,7 @@ describe("Web UI (#9)", () => {
         "settings",
         "settingsTitle",
         "closeSettings",
-        "settingsNav",
-        "tab-general",
-        "tab-extensions",
         "pane-general",
-        "pane-extensions",
         "langSwitch",
         "fontSizeSwitch",
         "themeSwitch",

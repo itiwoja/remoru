@@ -35,7 +35,6 @@ const ERROR_KEYS: Record<ErrorCode, Key> = {
   INVALID_PARAM: "error.invalidParam",
   NOT_FOUND: "error.notFound",
   CLONE_FAILED: "error.cloneFailed",
-  HARNESS_NOT_SIGNED_IN: "error.harnessNotSignedIn",
   HARNESS_UNAVAILABLE: "error.harnessUnavailable",
   FILE_CONFLICT: "error.fileConflict",
   SESSION_EXISTS: "error.sessionExists",

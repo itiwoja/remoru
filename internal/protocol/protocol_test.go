@@ -151,8 +151,6 @@ func TestChat(t *testing.T) {
 	roundtrip[ShellExit](t, `{ "sessionId": "s-1", "runId": "r-1", "status": "exited", "exitCode": 0, "truncated": false }`)
 	roundtrip[ShellExit](t, `{ "sessionId": "s-1", "runId": "r-1", "status": "aborted", "exitCode": null, "truncated": true }`)
 	roundtrip[ShellOutputResponse](t, `{ "data": "out", "nextOffset": null }`)
-	roundtrip[AiSigninBeginResponse](t, `{ "authUrl": "https://example.com/auth", "userCode": "ABCD-EFGH", "expiresIn": 600 }`)
-	roundtrip[HarnessStatus](t, `{ "harness": "pi", "provider": "anthropic", "signedIn": false }`)
 }
 
 func TestFile(t *testing.T) {
