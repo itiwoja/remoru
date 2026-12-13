@@ -129,7 +129,7 @@ func TestHistPartsOnlyOnAssistantChat(t *testing.T) {
 	}
 	want := map[float64]string{4: "null", float64(empty.Seq): "[]", float64(a.Seq): `[{"kind":"text","text":"答え"}]`, 1: "null"}
 	for _, m := range raw.Messages {
-		b, _ := json.Marshal(m["parts"])
+		b, _ := json.Marshal(m["parts"], json.Deterministic(true)) // map のキーを並べて出す
 		if string(b) != want[m["seq"].(float64)] {
 			t.Errorf("seq %v: %s", m["seq"], b)
 		}
