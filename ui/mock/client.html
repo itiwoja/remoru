@@ -386,7 +386,7 @@
   .effort-btn .chev-sm { width: 12px; height: 12px; color: var(--text-3); transition: transform .2s; }
   .effort-btn[aria-expanded="true"] .chev-sm { transform: rotate(180deg); }
   .effort-menu {
-    position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 10; min-width: 260px; padding: 5px;
+    position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 10; min-width: 200px; padding: 5px;
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
     box-shadow: 0 12px 32px rgba(60, 30, 15, .14);
     transform-origin: bottom right; animation: effort-pop .16s ease-out;
@@ -399,45 +399,57 @@
   }
   .effort-item { position: relative; z-index: 1; }
   /* 選んでいることはハイライトだけで示す。ほかの行は、マウスを乗せても文字が濃くなるだけ */
-  .effort-item:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+  /* フォーカスをオレンジの枠で囲まない（選択済みと紛らわしいため）。文言の太さで示す */
+  .effort-item:focus-visible { outline: none; }
+  .effort-item:focus .name { color: var(--text); font-weight: 600; }
   .model-hl { border-radius: 8px; background: var(--panel-2); }
   .effort-item .grow { flex: 1; min-width: 0; }
   .effort-item .name { font-size: 13px; color: var(--text-2); transition: color .2s; }
   .effort-item:hover .name, .effort-item[aria-checked="true"] .name { color: var(--text); }
   .effort-sep { height: 1px; background: var(--border); margin: 5px 6px; }
   .effort-section[hidden] { display: none; }
-  .effort-harness {
-    display: flex; gap: 3px; margin: 2px 6px 4px; padding: 3px;
-    border-radius: 10px; background: var(--panel-2);
-  }
-  .effort-harness button {
-    flex: 1; padding: 5px 8px; border-radius: 7px; font-size: 12px;
-    color: var(--text-2); white-space: nowrap; transition: background .15s, color .15s;
-  }
-  .effort-harness button:hover { color: var(--text); }
-  .effort-harness button[aria-checked="true"] {
-    background: var(--panel); color: var(--text); font-weight: 600;
-    box-shadow: 0 1px 3px rgba(60, 30, 15, .14);
-  }
   .effort-empty { padding: 8px 10px; font-size: 12.5px; color: var(--text-3); }
-  /* エフォート：切り替えスイッチ。選んだところへ白い背景がすべって動く */
-  .eseg {
+  /* エフォート：スライダー。軌道の上の点が段で、白いサムが選んでいる段の上にあって、その文言が上に出る */
+  .eslider { position: relative; margin: 4px 16px 4px; padding-top: 16px; touch-action: none; }
+  .eslider-label {
+    position: absolute; top: 0; left: 0; z-index: 2; width: calc(100% / var(--effort-cols, 4));
+    text-align: center; white-space: nowrap; pointer-events: none;
+    font-size: 11.5px; font-weight: 600; line-height: 1.2; color: var(--text);
+    transition: transform .25s cubic-bezier(.3, .7, .2, 1);
+  }
+  .eslider-rail {
     position: relative; display: grid; grid-template-columns: repeat(var(--effort-cols, 4), 1fr);
-    margin: 4px 8px 0; padding: 3px; border-radius: 11px; background: var(--panel-2);
+    height: 30px; align-items: center; cursor: pointer;
   }
-  .eseg-thumb {
-    position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--effort-cols, 4));
-    border-radius: 8px; background: var(--panel); box-shadow: 0 1px 3px rgba(60, 30, 15, .14);
-    transition: transform .3s cubic-bezier(.3, .7, .2, 1);
+  .eslider-track {
+    position: absolute; top: 50%;
+    left: max(2px, calc(100% / (var(--effort-cols, 4) * 2) - 16px));
+    right: max(2px, calc(100% / (var(--effort-cols, 4) * 2) - 16px));
+    height: 30px; transform: translateY(-50%); border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--border); box-sizing: border-box;
   }
-  .eseg button {
-    position: relative; z-index: 1; padding: 6px 0; border-radius: 8px;
-    font-size: 12.5px; color: var(--text-2); transition: color .2s;
+  .eslider-thumb {
+    position: absolute; top: 50%; left: 0; width: calc(100% / var(--effort-cols, 4));
+    display: flex; justify-content: center; pointer-events: none;
+    transition: transform .25s cubic-bezier(.3, .7, .2, 1);
   }
-  .eseg button:hover { color: var(--text); }
-  .eseg button[aria-checked="true"] { color: var(--text); font-weight: 600; }
-  .eseg button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
-  @media (prefers-reduced-motion: reduce) { .eseg-thumb { transition: none; } }
+  .eslider-thumb::after {
+    content: ""; width: 26px; height: 26px; border-radius: 50%; box-sizing: border-box;
+    background: var(--panel); border: 1px solid var(--border);
+    box-shadow: 0 1px 4px rgba(60, 30, 15, .25);
+  }
+  .eslider button {
+    position: relative; z-index: 1; height: 30px; display: flex; align-items: center; justify-content: center;
+    border-radius: 999px; background: none;
+  }
+  .eslider-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); opacity: .65;
+    transition: opacity .2s;
+  }
+  .eslider button[aria-checked="true"] .eslider-dot { opacity: 0; }
+  .eslider button:focus-visible { outline: none; }
+  .eslider button:focus-visible .eslider-dot { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .eslider-thumb, .eslider-label { transition: none; } }
   @media (prefers-reduced-motion: reduce) { .effort-menu { animation: none; } .effort-btn .chev-sm { transition: none; } }
   @media (max-width: 800px) { .effort-btn { padding: 5px 7px; } }
 
@@ -1016,9 +1028,12 @@ const I18N = {
     harness: "ハーネス",
     effort: "エフォート",
     model: "モデル",
+    effortOff: "オフ",
+    effortMinimal: "最小",
     effortLow: "低",
     effortMedium: "中",
     effortHigh: "高",
+    effortXhigh: "特高",
     effortMax: "最大",
     shellMock: "（試作なので、ここにコマンドの出力が入ります）",
     attach: "ファイルを添付",
@@ -1093,9 +1108,12 @@ const I18N = {
     harness: "Harness",
     effort: "Effort",
     model: "Model",
+    effortOff: "Off",
+    effortMinimal: "Minimal",
     effortLow: "Low",
     effortMedium: "Medium",
     effortHigh: "High",
+    effortXhigh: "X-High",
     effortMax: "Max",
     shellMock: "(Prototype: the command output will appear here.)",
     attach: "Attach file",
@@ -2711,46 +2729,85 @@ $("sendSwitch").addEventListener("click", (e) => {
   applySendMode();
 });
 
-/* ---- ハーネス・モデル・エフォート（送信ボタンの左の 3 段メニューで選ぶ） ---- */
-// ハーネスは Pi だけ（OpenCode・Claude Code は載せない）
-const HARNESSES = [
-  { id: "pi", name: "Pi" },
-];
+/* ---- モデル・エフォート（送信ボタンの左の 2 段メニューで選ぶ。ハーネスは設定から決まる） ---- */
+// efforts は Pi がモデルごとに返す使える段（thinkingLevelMap から決まる getSupportedThinkingLevels 相当）。
+// 実機の opus-5-5 / sonnet-5-5 は off・minimal が無く、haiku-5-5 は minimal が無い
 const MODELS = [
-  { id: "opus", name: "Opus 5.5" },
-  { id: "sonnet", name: "Sonnet 5.5" },
-  { id: "haiku", name: "Haiku 5.5" },
+  { id: "opus", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "sonnet", name: "Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "haiku", name: "Haiku 5.5", efforts: ["off", "low", "medium", "high", "xhigh", "max"] },
 ];
 const EFFORTS = [
+  { id: "off", key: "effortOff" },
+  { id: "minimal", key: "effortMinimal" },
   { id: "low", key: "effortLow" },
   { id: "medium", key: "effortMedium" },
   { id: "high", key: "effortHigh" },
+  { id: "xhigh", key: "effortXhigh" },
   { id: "max", key: "effortMax" },
 ];
+const THINKING_LEVELS = EFFORTS.map((x) => x.id);
+const effortLabel = (id) => t(EFFORTS.find((x) => x.id === id)?.key || "effortMedium");
+const currentModel = () => MODELS.find((x) => x.id === state.model) || MODELS[0];
+// Pi の clampThinkingLevel と同じ寄せ方：使えなければ上位→下位の近い段へ
+function clampEffort(list, requested) {
+  if (!list.length) return null;
+  if (list.includes(requested)) return requested;
+  const i = THINKING_LEVELS.indexOf(requested);
+  if (i >= 0) {
+    for (let k = i; k < THINKING_LEVELS.length; k++) if (list.includes(THINKING_LEVELS[k])) return THINKING_LEVELS[k];
+    for (let k = i - 1; k >= 0; k--) if (list.includes(THINKING_LEVELS[k])) return THINKING_LEVELS[k];
+  }
+  return list.includes("medium") ? "medium" : list[0];
+}
+
+// 選んでいるモデルで使える effort だけをスライダーの点として並べる（無ければ段ごと隠す）
+function buildEffortSection(m) {
+  const list = m.efforts || [];
+  $("effortSection").hidden = list.length === 0;
+  $("effortSection").innerHTML = list.length === 0 ? "" : `
+      <div class="effort-sep"></div>
+      <div class="effort-title">${esc(t("effort"))}</div>
+      <div class="eslider" id="effortSeg" role="radiogroup" aria-label="${esc(t("effort"))}" style="--effort-cols:${list.length}">
+        <span class="eslider-label" id="effortLabel" aria-hidden="true"></span>
+        <div class="eslider-rail" id="effortRail">
+          <span class="eslider-track"></span>
+          <span class="eslider-thumb" id="effortThumb"></span>
+          ${list.map((id) => `<button type="button" role="radio" data-effort="${id}" aria-label="${esc(effortLabel(id))}" title="${esc(effortLabel(id))}"><span class="eslider-dot" aria-hidden="true"></span></button>`).join("")}
+        </div>
+      </div>`;
+  if (!list.length) return;
+  // ドラッグでも選べる（段の並びはモデルごとに変わらないので、なぞっている途中でも作り直さない）
+  const rail = $("effortRail");
+  let dragging = false;
+  const pick = (clientX) => {
+    const r = rail.getBoundingClientRect();
+    return r.width === 0 ? 0 : Math.round(Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * (list.length - 1));
+  };
+  rail.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    dragging = true;
+    try { rail.setPointerCapture(e.pointerId); } catch {}
+    setEffortLevel(list[pick(e.clientX)]);
+  });
+  rail.addEventListener("pointermove", (e) => { if (dragging) setEffortLevel(list[pick(e.clientX)]); });
+  rail.addEventListener("pointerup", () => { dragging = false; });
+  rail.addEventListener("pointercancel", () => { dragging = false; });
+}
 
 function renderEffort() {
-  const m = MODELS.find((x) => x.id === state.model) || MODELS[0];
+  const m = currentModel();
+  state.effort = clampEffort(m.efforts || [], state.effort);
   $("modelText").textContent = m.name;
   const item = (id, sel, name) => `
       <button class="effort-item" role="menuitemradio" aria-checked="${sel}" data-model="${id}">
         <span class="grow name">${esc(name)}</span>
       </button>`;
   $("effortMenu").innerHTML = `
-    <div class="effort-title">${esc(t("harness"))}</div>
-    <div class="effort-harness" role="radiogroup" aria-label="${esc(t("harness"))}">
-      ${HARNESSES.map((h) => `<button type="button" role="menuitemradio" aria-checked="${h.id === state.harness}" data-harness="${h.id}">${esc(h.name)}</button>`).join("")}
-    </div>
-    <div class="effort-sep"></div>
     <div class="effort-title">${esc(t("model"))}</div>
     ${MODELS.map((x) => item(x.id, x.id === state.model, x.name)).join("")}
-    <div class="effort-section" data-section="effort">
-      <div class="effort-sep"></div>
-      <div class="effort-title">${esc(t("effort"))}</div>
-      <div class="eseg" id="effortSeg" role="radiogroup" aria-label="${esc(t("effort"))}">
-        <span class="eseg-thumb" id="effortThumb"></span>
-        ${EFFORTS.map((x) => `<button role="radio" data-effort="${x.id}">${esc(t(x.key))}</button>`).join("")}
-      </div>
-    </div>`;
+    <div class="effort-section" id="effortSection" data-section="effort"></div>`;
+  buildEffortSection(m);
   $("effortMenu").prepend(modelHl);
   glide(modelHl, $("effortMenu").querySelector("[data-model][aria-checked=\"true\"]"));
   updateEffort();
@@ -2758,28 +2815,43 @@ function renderEffort() {
 
 // エフォートが変わったときは、メニューを作り直さずに中身だけ書き換える（なぞっている途中でも途切れない）
 function updateEffort() {
-  const i = Math.max(0, EFFORTS.findIndex((x) => x.id === state.effort));
-  const e = EFFORTS[i];
-  $("effortText").textContent = t(e.key);
-  $("effortBtn").title = `${t("model")}：${$("modelText").textContent} / ${t("effort")}：${t(e.key)}`;
+  const list = currentModel().efforts || [];
+  if (!list.length || !state.effort) {
+    $("effortText").textContent = "";
+    $("effortBtn").title = `${t("model")}：${$("modelText").textContent}`;
+    return;
+  }
+  const i = Math.max(0, list.indexOf(state.effort));
+  $("effortText").textContent = effortLabel(state.effort);
+  $("effortBtn").title = `${t("model")}：${$("modelText").textContent} / ${t("effort")}：${effortLabel(state.effort)}`;
   if (!$("effortSeg")) return;
   $("effortSeg").querySelectorAll("button").forEach((b, k) => {
     b.setAttribute("aria-checked", k === i);
     b.tabIndex = k === i ? 0 : -1;
   });
-  $("effortThumb").style.transform = `translateX(${i * 100}%)`;
+  $("effortThumb").style.transform = `translateX(${i * 100}%) translateY(-50%)`;
+  const lbl = $("effortLabel");
+  if (lbl) {
+    lbl.textContent = effortLabel(state.effort);
+    lbl.style.transform = `translateX(${i * 100}%)`;
+  }
 }
 
-// モデルを選び直したときは、モデルの部分だけを書き換える（エフォートのスイッチは作り直さない）
+// モデルを選び直したときは、モデルとエフォートの段だけ書き換える。
+// いまの effort が新しいモデルで使えなければ Pi と同じ規則で近い段へ寄せる
 function setModel(id) {
   if (!id || id === state.model) return;
   state.model = id;
   save("model", id);
   const m = MODELS.find((x) => x.id === id);
+  if (!m) return;
+  state.effort = clampEffort(m.efforts || [], state.effort);
+  if (state.effort) save("effort", state.effort);
   $("modelText").textContent = m.name;
   $("effortMenu").querySelectorAll("[data-model]").forEach((b) => b.setAttribute("aria-checked", b.dataset.model === id));
+  buildEffortSection(m);
   glide(modelHl, $("effortMenu").querySelector(`[data-model="${id}"]`));
-  updateEffort(); // ボタンのツールチップの文言だけ合わせる
+  updateEffort();
 }
 
 function setEffortLevel(id) {
@@ -2805,13 +2877,6 @@ $("effortBtn").addEventListener("click", (e) => {
 });
 $("effortMenu").addEventListener("click", (e) => {
   e.stopPropagation();
-  const h = e.target.closest("[data-harness]");
-  if (h) {
-    state.harness = h.dataset.harness;
-    save("harness", state.harness);
-    renderEffort();
-    return;
-  }
   const mdl = e.target.closest("[data-model]");
   if (mdl) { setModel(mdl.dataset.model); mdl.focus(); return; }
   const seg = e.target.closest("#effortSeg [data-effort]");
@@ -2827,8 +2892,9 @@ $("effortMenu").addEventListener("keydown", (e) => {
   if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
   if (inSeg && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
     e.preventDefault();
-    const k = EFFORTS.findIndex((x) => x.id === state.effort) + (e.key === "ArrowRight" ? 1 : -1);
-    setEffortLevel(EFFORTS[Math.min(3, Math.max(0, k))].id);
+    const list = currentModel().efforts || [];
+    const k = list.indexOf(state.effort) + (e.key === "ArrowRight" ? 1 : -1);
+    setEffortLevel(list[Math.min(list.length - 1, Math.max(0, k))]);
     $("effortSeg").querySelector('[aria-checked="true"]').focus();
   }
   if (e.key === "Escape") { e.stopPropagation(); setEffortMenu(false); $("effortBtn").focus(); }

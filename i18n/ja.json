@@ -33,7 +33,6 @@
   "chat.shellWhere": "{path} で実行",
   "chat.truncated": "出力が長いため、冒頭は切り捨てられました",
   "chat.harnessFresh": "このハーネスはこれまでの会話を知りません",
-  "chat.harness": "ハーネス",
   "chat.noModels": "モデルがありません",
   "chat.signinRequired": "サインインが必要です",
   "chat.signinOpen": "サインイン画面を開く",

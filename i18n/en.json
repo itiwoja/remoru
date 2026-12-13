@@ -33,7 +33,6 @@
   "chat.shellWhere": "Run in {path}",
   "chat.truncated": "Earlier output was discarded because it was too long",
   "chat.harnessFresh": "This harness does not know the earlier conversation",
-  "chat.harness": "Harness",
   "chat.noModels": "No models available",
   "chat.signinRequired": "Sign in required",
   "chat.signinOpen": "Open sign-in",

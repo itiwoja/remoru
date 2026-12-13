@@ -631,7 +631,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
   });
 
   describe("R3: ハーネス・モデル・エフォートの 3 段メニューと永続化", () => {
-    it("ai.models から 3 段メニューを組み立て、efforts が空なら effort 段を隠して effort: null にし、Pi の provider/モデル名 を 4 段目に分けず表示する", async () => {
+    it("ai.models から 2 段メニューを組み立て、efforts が空なら effort 段を隠して effort: null にし、Pi の provider/モデル名 を別段に分けず表示する", async () => {
       const ctx = setupChat({ repoHarness: "pi" });
       activeController = ctx.controller;
       await flushMicrotasks();
@@ -648,7 +648,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       ctx.dom.effortBtn.click();
       expect(ctx.dom.effortMenu.hidden).toBe(false);
 
-      // Pi のモデル id はそのまま 2 段目のモデル一覧にあり、プロバイダ段は増えない
+      // Pi のモデル id はそのままモデル一覧にあり、プロバイダ段は増えない
       const modelButtons = ctx.dom.effortMenu.querySelectorAll<HTMLButtonElement>("[data-model]");
       expect(Array.from(modelButtons).map((b) => b.dataset.model)).toEqual([
         "anthropic/claude-sonnet-4",
@@ -672,14 +672,15 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       expect(ctx.dom.effortTextEl.textContent).toBe("");
     });
 
-    it("ハーネスの段は Pi だけで、モデルと effort をスレッドごとに localStorage['remoru.chat'] へ保存・復元する", async () => {
+    it("ハーネスの段はメニューに出ず、モデルと effort をスレッドごとに localStorage['remoru.chat'] へ保存・復元する", async () => {
       const ctx = setupChat({ sessionId: "sess-1", repoHarness: "pi" });
       activeController = ctx.controller;
       await flushMicrotasks();
 
       ctx.dom.effortBtn.click();
-      const harnessBtns = ctx.dom.effortMenu.querySelectorAll<HTMLButtonElement>("[data-harness]");
-      expect(Array.from(harnessBtns).map((b) => b.dataset.harness)).toEqual(["pi"]);
+      // ハーネスの選択は設定（リポジトリの harness）から決まるので、メニューには出ない
+      expect(ctx.dom.effortMenu.querySelector("[data-harness]")).toBeNull();
+      expect(ctx.controller.getSelection()?.harness).toBe("pi");
 
       // effort を high に変更
       ctx.dom.effortMenu.querySelector<HTMLButtonElement>('[data-effort="high"]')!.click();
@@ -713,6 +714,47 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
         model: "anthropic/claude-sonnet-4",
         effort: "high",
       });
+    });
+
+    it("モデルごとに使える effort だけを出し、切り替え時は Pi と同じ規則で寄せる", async () => {
+      const ctx = setupChat({
+        sessionId: "sess-1",
+        repoHarness: "pi",
+        modelsByHarness: {
+          pi: [
+            { id: "p/a", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+            {
+              id: "p/b",
+              efforts: ["minimal", "low", "medium", "high", "xhigh", "max"],
+              defaultEffort: "medium",
+            },
+            { id: "p/c", efforts: ["low", "high"], defaultEffort: "high" },
+          ],
+        },
+      });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+      expect(ctx.controller.getSelection()).toEqual({ harness: "pi", model: "p/a", effort: "medium" });
+
+      ctx.dom.effortBtn.click();
+      const effortIds = () =>
+        Array.from(ctx.dom.effortMenu.querySelectorAll<HTMLButtonElement>("[data-effort]")).map(
+          (b) => b.dataset.effort,
+        );
+      expect(effortIds()).toEqual(["low", "medium", "high"]);
+
+      // high を選んでから b へ切り替えても、使える段なのでそのまま維持される
+      ctx.dom.effortMenu.querySelector<HTMLButtonElement>('[data-effort="high"]')!.click();
+      ctx.dom.effortMenu.querySelector<HTMLButtonElement>('[data-model="p/b"]')!.click();
+      expect(effortIds()).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"]);
+      expect(ctx.controller.getSelection()).toEqual({ harness: "pi", model: "p/b", effort: "high" });
+
+      // xhigh を選んで c へ切り替えると使えないので、上位に無ければ下位の近い段（high）へ寄る
+      ctx.dom.effortMenu.querySelector<HTMLButtonElement>('[data-effort="xhigh"]')!.click();
+      ctx.dom.effortMenu.querySelector<HTMLButtonElement>('[data-model="p/c"]')!.click();
+      expect(effortIds()).toEqual(["low", "high"]);
+      expect(ctx.controller.getSelection()).toEqual({ harness: "pi", model: "p/c", effort: "high" });
+      expect(ctx.dom.effortTextEl.textContent).toBe(t("ja", "chat.effortHigh"));
     });
 
     it("実行中に別スレッドへ切り替えても run を破棄せず、戻ると停止ボタンが復元される", async () => {
@@ -1277,9 +1319,10 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       activeController = ctx.controller;
       await flushMicrotasks();
 
+      // スライダーの点は aria-label で文言を持つ（見える文言は選んでいる段の上だけ）
       const labels = Array.from(
         ctx.dom.effortMenu.querySelectorAll<HTMLButtonElement>("[data-effort]"),
-        (b) => b.textContent,
+        (b) => b.getAttribute("aria-label"),
       );
       expect(labels).toEqual([
         t("ja", "chat.effortOff"),
