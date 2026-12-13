@@ -62,11 +62,63 @@ describe("render-message: setErrorText", () => {
 });
 
 describe("render-message: ツールのパート", () => {
-  it("ツール名を .hist-tool-name に出す", () => {
+  it("Pi の組み込みツールは見出しとアイコンで種類を出し、ツール名は出さない。bash の本文には $ を付ける", () => {
+    const cases: Array<[string, string, boolean]> = [
+      ["bash", "chat.ran", false],
+      ["read", "chat.toolRead", true],
+      ["edit", "chat.toolEdit", true],
+      ["write", "chat.toolWrite", true],
+      ["grep", "chat.toolSearch", false],
+      ["find", "chat.toolSearch", false],
+      ["ls", "chat.toolSearch", false],
+    ];
+    for (const [name, key, fileIcon] of cases) {
+      const el = buildPartElement(
+        { kind: "tool", toolId: "t1", name, summary: "src/main.ts", state: "done" },
+        { msg },
+      );
+      expect(el.querySelector(".step-head .grow")!.textContent, name).toBe(t("ja", key as Key));
+      expect(el.querySelector(".hist-tool-name"), name).toBeNull();
+      // ファイルのアイコンは iconFile、ほかは iconTerminal（線の形で見分ける）
+      const svg = el.querySelector(".step-head svg")!.innerHTML;
+      expect(svg.includes("M14 3v5h5"), name).toBe(fileIcon);
+      expect(el.querySelector(".step-body")!.textContent, name).toBe(
+        name === "bash" ? "$ src/main.ts" : "src/main.ts",
+      );
+    }
+  });
+
+  it("edit が成功してすぐ後に同じパスの file_edit が続くときは、作業の行を出さずカードだけにする", () => {
+    const edit = (state: "done" | "failed", summary = "README.md"): Part => ({
+      kind: "tool",
+      toolId: "t1",
+      name: "edit",
+      summary,
+      state,
+    });
+    const fileEdit: Part = { kind: "file_edit", path: "README.md", added: 1, removed: 0 };
+
+    const merged = buildMessageElement(aiMessage("", [edit("done"), fileEdit]), { msg });
+    expect(merged.querySelectorAll('[data-part-kind="tool"]')).toHaveLength(0);
+    expect(merged.querySelectorAll('[data-part-kind="file_edit"]')).toHaveLength(1);
+
+    // 失敗した edit・別のパス・file_edit が続かないときは作業の行を残す
+    for (const parts of [
+      [edit("failed"), fileEdit],
+      [edit("done", "src/other.ts"), fileEdit],
+      [edit("done")],
+    ]) {
+      const el = buildMessageElement(aiMessage("", parts), { msg });
+      expect(el.querySelectorAll('[data-part-kind="tool"]')).toHaveLength(1);
+    }
+  });
+
+  it("知らないツールは「作業」と出し、ツール名を .hist-tool-name に出す", () => {
     const el = buildPartElement(
       { kind: "tool", toolId: "t1", name: "read_file", summary: "src/main.ts", state: "done" },
       { msg },
     );
+    expect(el.querySelector(".step-head .grow")!.textContent).toBe(t("ja", "chat.toolOther"));
     const nameEl = el.querySelector<HTMLElement>(".hist-tool-name");
     expect(nameEl).not.toBeNull();
     expect(nameEl!.textContent).toBe("read_file");

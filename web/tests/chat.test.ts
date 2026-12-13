@@ -14,6 +14,7 @@ import type {
   HarnessKind,
   HistMessage,
   Part,
+  ToolState,
 } from "../src/protocol.gen";
 import {
   mountChatUi,
@@ -429,6 +430,34 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
   });
 
   describe("R2: ストリーミング描画・1秒以内・Thinking・XSS防止・状態表示・ファイル遷移", () => {
+    it("ストリーミング中に edit の後で同じパスの file_edit が届いたら、直前の作業の行を消してカードだけにする", async () => {
+      const ctx = setupChat();
+      activeController = ctx.controller;
+      await flushMicrotasks();
+      ctx.controller.submit("README を直して");
+      await flushMicrotasks();
+
+      const chunk = (part: Part): ChatChunk => ({ sessionId: "sess-1", runId: "run-1", part });
+      const edit = (state: ToolState): Part => ({ kind: "tool", toolId: "e1", name: "edit", summary: "README.md", state });
+      ctx.transport.emit(makeEnvelope("chat.chunk", chunk(edit("running"))));
+      expect(ctx.dom.threadEl.querySelectorAll('[data-part-kind="tool"]')).toHaveLength(1);
+      ctx.transport.emit(makeEnvelope("chat.chunk", chunk(edit("done"))));
+      ctx.transport.emit(
+        makeEnvelope("chat.chunk", chunk({ kind: "file_edit", path: "README.md", added: 1, removed: 0 })),
+      );
+      expect(ctx.dom.threadEl.querySelectorAll('[data-part-kind="tool"]')).toHaveLength(0);
+      expect(ctx.dom.threadEl.querySelectorAll('[data-part-kind="file_edit"]')).toHaveLength(1);
+
+      // 別のパスの file_edit では、作業の行を残す
+      ctx.transport.emit(
+        makeEnvelope("chat.chunk", chunk({ kind: "tool", toolId: "e2", name: "edit", summary: "a.ts", state: "done" })),
+      );
+      ctx.transport.emit(
+        makeEnvelope("chat.chunk", chunk({ kind: "file_edit", path: "b.ts", added: 2, removed: 1 })),
+      );
+      expect(ctx.dom.threadEl.querySelectorAll('[data-part-kind="tool"]')).toHaveLength(1);
+    });
+
     it("chat.chunk 到着から 1 秒以内に反映し、text 追記・同一 toolId 上書き・file_edit 追記・file_edit クリックで onOpenFile を呼ぶ", async () => {
       const ctx = setupChat();
       activeController = ctx.controller;
