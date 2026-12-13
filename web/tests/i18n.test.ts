@@ -26,7 +26,7 @@ describe("i18n", () => {
       "sidebar.projects", "sidebar.addProject", "pane.resizeHint",
       "repo.addTitle", "repo.url", "repo.cloneFailed", "repo.deleteWarning",
       "tree.createTitle", "tree.exists", "tree.openExisting",
-      "settings.title", "settings.forgetToken",
+      "settings.language", "slash.help", "slash.unknown",
       "chat.placeholder", "chat.shellAbort", "chat.shellRunning",
       "shell.mode", "shell.exit", "shell.truncated",
       "hist.loadMore", "hist.reloading",

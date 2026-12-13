@@ -74,6 +74,11 @@ export interface ChatUiOptions {
   now?: () => number;
   isInactive?: () => boolean;
   shouldSend?: (e: KeyboardEvent) => boolean;
+  /**
+   * `/` 始まりの入力をローカルで処理する（画面設定の変更など）。
+   * 戻り値が非 null なら送信せず、その文言を案内として出す。null なら通常どおり送る。
+   */
+  onSlashCommand?: (text: string) => string | null;
   getThreadLabel?: (sessionId?: string) => string;
   onSelectThread?: (sessionId: string) => void;
 }
@@ -212,6 +217,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
   let runOutcome: RunOutcome | null = null;
   let truncatedNotice = false;
+  // スラッシュコマンドの結果（次の通常送信かセッション切替まで残す）
+  let localNotice: string | null = null;
 
   let activeRun: LiveChatRun | null = null;
   let editingState: EditingState | null = null;
@@ -575,6 +582,19 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   function renderNotices(): void {
     const items: HTMLElement[] = [];
 
+    // 0. スラッシュコマンドの結果
+    if (localNotice !== null) {
+      const box = document.createElement("div");
+      box.className = "chat-notice";
+      box.setAttribute("role", "status");
+      box.dataset.role = "chat-slash-notice";
+      const textEl = document.createElement("span");
+      textEl.className = "chat-notice-text";
+      textEl.textContent = localNotice;
+      box.appendChild(textEl);
+      items.push(box);
+    }
+
     // 1. 中断 / 失敗ステータスとエラー表示
     if (runOutcome) {
       const box = document.createElement("div");
@@ -689,7 +709,10 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       sendBtn.disabled =
         inputEl.value.slice(1).trim().length === 0 || !currentSessionId || !options.isConnected();
     } else {
-      sendBtn.disabled = !canSubmitText(inputEl.value);
+      // スラッシュコマンドは接続中・セッション選択中でもなくても実行できる
+      const slashLike =
+        !!options.onSlashCommand && inputEl.value.trimStart().startsWith("/");
+      sendBtn.disabled = !slashLike && !canSubmitText(inputEl.value);
     }
     syncUserActionButtons();
   }
@@ -934,6 +957,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     // 送信開始時に前回の結果・エラー表示をリセット
     runOutcome = null;
     truncatedNotice = false;
+    localNotice = null;
 
     if (rewindFromSeq === null && inputEl.value.trim() === trimmed) {
       inputEl.value = "";
@@ -1055,6 +1079,19 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   }
 
   function submit(text: string): boolean {
+    // `/` 始まりはホストへ送らず、ローカルのスラッシュコマンドとして処理する
+    if (options.onSlashCommand && text.trimStart().startsWith("/")) {
+      const message = options.onSlashCommand(text);
+      if (message !== null) {
+        localNotice = message;
+        if (inputEl.value.trim() === text.trim()) {
+          inputEl.value = "";
+        }
+        renderNotices();
+        syncComposerState();
+        return true;
+      }
+    }
     return submitChatRequest(text, null);
   }
 
@@ -1691,6 +1728,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     editingState = null;
     runOutcome = null;
     truncatedNotice = false;
+    localNotice = null;
 
     if (activeRun && activeRun.sessionId !== sessionId) {
       const prev = activeRun;
