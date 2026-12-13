@@ -452,41 +452,36 @@ describe("Web UI (#9)", () => {
     });
   });
 
-  describe("7. SCR-014 設定の即時反映・localStorage 永続化・拡張タブ", () => {
-    it("言語・文字サイズ・テーマ・送信キーが即反映され localStorage(remoru.ui) に残り再読込で復元される", () => {
+  describe("7. 設定はスラッシュコマンドで即時反映・localStorage 永続化（旧 SCR-014 モーダルの後継）", () => {
+    it("言語・文字サイズ・テーマ・送信キーが /lang /font /theme /send で即反映され localStorage(remoru.ui) に残り再読込で復元される", () => {
       ui = initUi({});
-      ui.openSettingsModal();
 
       // 言語を en へ
-      document.querySelector<HTMLButtonElement>('#langSwitch button[data-lang="en"]')!.click();
+      const langMsg = ui.handleSlashCommand("/lang en")!;
+      expect(langMsg).toContain("en");
       expect(document.documentElement.lang).toBe("en");
-      expect(document.getElementById("settingsTitle")!.textContent).toBe(t("en", "settings.title"));
 
       // 文字サイズを small / medium / large で切替
-      document.querySelector<HTMLButtonElement>('#fontSizeSwitch button[data-fs="small"]')!.click();
+      ui.handleSlashCommand("/font small");
       expect(document.documentElement.dataset.fs).toBe("small");
-      document.querySelector<HTMLButtonElement>('#fontSizeSwitch button[data-fs="large"]')!.click();
+      ui.handleSlashCommand("/font large");
       expect(document.documentElement.dataset.fs).toBe("large");
 
       // テーマを light / dark / system で切替
-      document.querySelector<HTMLButtonElement>('#themeSwitch button[data-theme="dark"]')!.click();
+      ui.handleSlashCommand("/theme dark");
       expect(document.documentElement.dataset.theme).toBe("dark");
-      document.querySelector<HTMLButtonElement>('#themeSwitch button[data-theme="light"]')!.click();
+      ui.handleSlashCommand("/theme light");
       expect(document.documentElement.dataset.theme).toBe("light");
-      document.querySelector<HTMLButtonElement>('#themeSwitch button[data-theme="system"]')!.click();
+      ui.handleSlashCommand("/theme system");
       expect(document.documentElement.dataset.theme).toBe("system");
 
       // 送信キーを ctrl-enter へ
-      const ctrlEnterBtn = document.querySelector<HTMLButtonElement>('#sendSwitch button[data-send="ctrl-enter"]')!;
-      ctrlEnterBtn.click();
-      expect(ctrlEnterBtn.getAttribute("aria-checked")).toBe("true");
+      ui.handleSlashCommand("/send ctrl-enter");
       expect(ui.shouldSend(new KeyboardEvent("keydown", { key: "Enter" }))).toBe(false);
       expect(ui.shouldSend(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }))).toBe(true);
 
       // localStorage の remoru.ui に保存されている
-      const raw = localStorage.getItem("remoru.ui");
-      expect(raw).toBeTruthy();
-      const saved = JSON.parse(raw!);
+      const saved = JSON.parse(localStorage.getItem("remoru.ui")!);
       expect(saved).toMatchObject({
         lang: "en",
         fontSize: "large",
@@ -504,16 +499,42 @@ describe("Web UI (#9)", () => {
       expect(ui.getSettings().sendKey).toBe("ctrl-enter");
     });
 
-    it("設定に拡張タブも AI サインインのセクションも無い", () => {
+    it("/settings で現在値が返り、引数なしは現在値と候補、不正な値・不明なコマンドは変えずに案内を返す", () => {
       ui = initUi({});
-      ui.openSettingsModal();
 
-      expect(document.getElementById("tab-extensions")).toBeNull();
-      expect(document.getElementById("pane-extensions")).toBeNull();
-      expect(document.getElementById("aiSigninSection")).toBeNull();
-      expect(document.getElementById("pane-general")!.hidden).toBe(false);
+      const current = ui.handleSlashCommand("/settings")!;
+      expect(current).toContain("ja");
+      expect(current).toContain("/theme");
+
+      expect(ui.handleSlashCommand("/theme")).toContain("system");
+      expect(ui.handleSlashCommand("/theme bogus")).toContain("bogus");
+      expect(ui.getSettings().theme).toBe("system");
+
+      expect(ui.handleSlashCommand("/nope")).toContain("/nope");
+      expect(ui.handleSlashCommand("ふつうの文")).toBeNull();
     });
 
+    it("設定ボタンも設定モーダルも無い", () => {
+      ui = initUi({});
+      expect(document.getElementById("railSettings")).toBeNull();
+      expect(document.getElementById("settings")).toBeNull();
+    });
+
+    it("/forget-token で localStorage / sessionStorage の remoru.token を消す", () => {
+      localStorage.setItem("remoru.token", "secret-tok");
+      sessionStorage.setItem("remoru.token", "secret-tok");
+      const onForgetToken = vi.fn();
+
+      ui = initUi({ onForgetToken });
+      ui.handleSlashCommand("/forget-token");
+
+      expect(localStorage.getItem("remoru.token")).toBeNull();
+      expect(sessionStorage.getItem("remoru.token")).toBeNull();
+      expect(onForgetToken).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("7b. SCR-008 リポジトリ登録（設定の後ろにあったケース）", () => {
     it("SCR-008 リポジトリ登録の URL 検証・重複検査・進捗・自動クローズ・失敗時リトライが動く", async () => {
       const addRepo = vi
         .fn()
@@ -574,18 +595,9 @@ describe("Web UI (#9)", () => {
       expect(modal.classList.contains("open")).toBe(false);
     });
 
-    it("トークン削除ボタンで localStorage / sessionStorage の remoru.token を消す", () => {
-      localStorage.setItem("remoru.token", "secret-tok");
-      sessionStorage.setItem("remoru.token", "secret-tok");
-      const onForgetToken = vi.fn();
-
-      ui = initUi({ onForgetToken });
-      ui.openSettingsModal();
-      document.getElementById("forgetTokenBtn")!.click();
-
-      expect(localStorage.getItem("remoru.token")).toBeNull();
-      expect(sessionStorage.getItem("remoru.token")).toBeNull();
-      expect(onForgetToken).toHaveBeenCalledTimes(1);
+    it("トークン削除は /forget-token で行う（旧ボタンのケースは上の describe で確認済み）", () => {
+      ui = initUi({});
+      expect(ui.handleSlashCommand("/forget-token")).toBe(t("ja", "slash.forgotToken"));
     });
   });
 
@@ -595,7 +607,6 @@ describe("Web UI (#9)", () => {
         "railChat",
         "railRight",
         "railFiles",
-        "railSettings",
         "sidebar",
         "addProject",
         "projects",
@@ -617,14 +628,6 @@ describe("Web UI (#9)", () => {
         "filesWhere",
         "filesBody",
         "filesResizer",
-        "settings",
-        "settingsTitle",
-        "closeSettings",
-        "pane-general",
-        "langSwitch",
-        "fontSizeSwitch",
-        "themeSwitch",
-        "sendSwitch",
       ];
       for (const id of requiredIds) {
         expect(document.getElementById(id), `missing #${id}`).not.toBeNull();
@@ -645,7 +648,6 @@ describe("Web UI (#9)", () => {
         ".resizer",
         ".overlay",
         ".modal",
-        ".settings-modal",
       ];
       for (const sel of requiredClasses) {
         expect(document.querySelector(sel), `missing ${sel}`).not.toBeNull();
@@ -654,8 +656,10 @@ describe("Web UI (#9)", () => {
       // パネルの開閉は左右のレールに一本化する（パネル内の重複ボタンは置かない）
       expect(document.getElementById("collapseBtn")).toBeNull();
       expect(document.getElementById("filesClose")).toBeNull();
-      // 設定もレール側に一本化（サイドバー下部のボタンは置かない）
+      // 設定ボタン自体が無い（設定はスラッシュコマンドで変える）
       expect(document.getElementById("openSettings")).toBeNull();
+      expect(document.getElementById("railSettings")).toBeNull();
+      expect(document.querySelector(".settings-modal")).toBeNull();
       // 右パネルの開閉ボタンは右端レールの中にある
       expect(document.getElementById("railRight")!.contains(document.getElementById("railFiles"))).toBe(true);
       expect(document.getElementById("railRight")!.contains(document.getElementById("railChat"))).toBe(false);
@@ -886,7 +890,7 @@ describe("Web UI (#9)", () => {
       expect(filesBody.querySelector(".ed-text")).toBeNull();
 
       // B の読み込み中に言語を en へ変更
-      document.querySelector<HTMLButtonElement>('#langSwitch button[data-lang="en"]')!.click();
+      ui.handleSlashCommand("/lang en");
 
       // A のファイル・ファイル一覧・スレッドが再描画されないこと
       expect(filesBody.textContent).not.toContain("only-in-a.ts");
@@ -945,7 +949,7 @@ describe("Web UI (#9)", () => {
       expect(filesBody.childElementCount).toBe(0);
 
       // 言語変更しても A のファイルや一覧が復活しないこと
-      document.querySelector<HTMLButtonElement>('#langSwitch button[data-lang="en"]')!.click();
+      ui.handleSlashCommand("/lang en");
       expect(filesBody.childElementCount).toBe(0);
       expect(filesBody.textContent).not.toContain("only-in-a.ts");
       expect(filesBody.querySelector(".ed-text")).toBeNull();
@@ -1147,23 +1151,13 @@ describe("Web UI (#9)", () => {
       expect(indexHtml).not.toContain("fonts.gstatic.com");
     });
 
-    it("指摘5: 言語選択ボタンの文言は HTML に直書きされず applyI18n() で辞書キーから設定される", () => {
-      const jaBtnBefore = document.querySelector<HTMLButtonElement>('#langSwitch button[data-lang="ja"]')!;
-      const enBtnBefore = document.querySelector<HTMLButtonElement>('#langSwitch button[data-lang="en"]')!;
-
-      // initUi() 呼び出し前の素の index.html には直書き文言が無いこと
-      expect(jaBtnBefore.textContent?.trim()).toBe("");
-      expect(enBtnBefore.textContent?.trim()).toBe("");
-
+    it("指摘5: 言語切替は /lang コマンドで行い、言語ボタンは無い", () => {
+      expect(document.getElementById("langSwitch")).toBeNull();
       ui = initUi({});
-
-      expect(jaBtnBefore.textContent).toBe(t("ja", "settings.languageJa"));
-      expect(enBtnBefore.textContent).toBe(t("ja", "settings.languageEn"));
-
-      // 英語へ切り替えても辞書キーから設定されること
-      enBtnBefore.click();
-      expect(jaBtnBefore.textContent).toBe(t("en", "settings.languageJa"));
-      expect(enBtnBefore.textContent).toBe(t("en", "settings.languageEn"));
+      ui.handleSlashCommand("/lang en");
+      expect(document.documentElement.lang).toBe("en");
+      ui.handleSlashCommand("/lang ja");
+      expect(document.documentElement.lang).toBe("ja");
     });
   });
 

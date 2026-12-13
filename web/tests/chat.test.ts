@@ -160,6 +160,7 @@ interface HarnessSetupOptions {
   inactive?: boolean;
   useNativeNotification?: boolean;
   now?: () => number;
+  onSlashCommand?: (text: string) => string | null;
 }
 
 function setupChat(opts: HarnessSetupOptions = {}) {
@@ -218,6 +219,7 @@ function setupChat(opts: HarnessSetupOptions = {}) {
     ...(opts.useNativeNotification ? {} : { notify }),
     now: opts.now,
     isInactive: () => inactive,
+    onSlashCommand: opts.onSlashCommand,
   };
 
   const controller = mountChatUi(chatOptions);
@@ -413,6 +415,31 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
 
       const sendCalls = ctx.transport.request.mock.calls.filter(([type]) => type === "chat.send");
       expect(sendCalls).toHaveLength(0);
+    });
+
+    it("スラッシュコマンドは AI へ送らず案内を出し、入力を消す（切断中でも実行できる）", async () => {
+      const onSlashCommand = vi.fn((text: string) => (text.startsWith("/theme") ? "theme: dark" : null));
+      const ctx = setupChat({ connected: false, onSlashCommand });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.dom.inputEl.value = "/theme dark";
+      expect(ctx.controller.submit("/theme dark")).toBe(true);
+      expect(onSlashCommand).toHaveBeenCalledWith("/theme dark");
+      expect(ctx.dom.inputEl.value).toBe("");
+      expect(ctx.dom.composerEl.querySelector('[data-role="chat-slash-notice"]')?.textContent).toContain("theme: dark");
+      expect(ctx.transport.request.mock.calls.filter(([type]) => type === "chat.send")).toHaveLength(0);
+    });
+
+    it("スラッシュハンドラが null を返す入力は通常どおり AI へ送る", async () => {
+      const ctx = setupChat({ onSlashCommand: () => null });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.dom.inputEl.value = "/usr/bin の意味は?";
+      expect(ctx.controller.submit("/usr/bin の意味は?")).toBe(true);
+      await flushMicrotasks();
+      expect(ctx.transport.request.mock.calls.filter(([type]) => type === "chat.send")).toHaveLength(1);
     });
   });
 

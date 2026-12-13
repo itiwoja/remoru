@@ -75,7 +75,8 @@ export interface UiController {
   openRepoAddModal: (opener?: HTMLElement | null) => void;
   openTreeCreateModal: (repoId: string, opener?: HTMLElement | null) => void;
   openDeleteConfirmModal: (target: DeleteTarget, opener?: HTMLElement | null) => void;
-  openSettingsModal: (opener?: HTMLElement | null) => void;
+  /** `/` 始まりの入力を設定として処理し、案内文を返す。対象外なら null */
+  handleSlashCommand: (text: string) => string | null;
   closeModal: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setFilesOpen: (open: boolean) => void;

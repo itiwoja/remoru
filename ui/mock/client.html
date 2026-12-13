@@ -817,18 +817,15 @@
 </head>
 <body>
 
-<!-- 左端：縦のタブ。プロジェクト（サイドバー）の開閉と設定。ファイルは右端のレールで開閉する -->
+<!-- 左端：縦のタブ。プロジェクト（サイドバー）の開閉。ファイルは右端のレールで開閉する。設定は入力欄のスラッシュコマンドで行う（画面・ボタンなし） -->
 <nav class="rail" aria-label="panels">
   <button class="rail-tab" id="railChat" aria-pressed="true" data-i18n-title="closeSidebar">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
   </button>
   <span class="rail-space" aria-hidden="true"></span>
-  <button class="rail-tab" id="railSettings" data-i18n-title="settings">
-    <svg viewBox="0 0 24 24" fill="currentColor"><path transform="translate(1.5 1.5) scale(0.875)" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94L14.4 2.81c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
-  </button>
 </nav>
 
-<!-- 左：プロジェクト一覧 + 設定 -->
+<!-- 左：プロジェクト一覧 -->
 <aside class="sidebar" id="sidebar">
   <div class="brand"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
     <g filter="url(#paperGrain)"><rect width="64" height="64" rx="14" fill="#f3e9d8"/></g>
@@ -852,10 +849,6 @@
 
   <div class="sidebar-footer">
     <div class="conn" id="conn" role="status"><span class="conn-dot" aria-hidden="true"></span><span id="connText"></span></div>
-    <button class="nav-btn" id="openSettings">
-      <svg viewBox="0 0 24 24" fill="currentColor"><path transform="translate(1.5 1.5) scale(0.875)" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94L14.4 2.81c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
-    <span data-i18n="settings"></span>
-    </button>
   </div>
   <div class="resizer" id="sidebarResizer" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-title="resizeHint"></div>
 </aside>
@@ -912,77 +905,7 @@
   </button>
 </nav>
 
-<!-- 設定 -->
-<div class="overlay" id="settings">
-  <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
-    <div class="modal-head">
-      <h2 id="settingsTitle" data-i18n="settings"></h2>
-      <button class="icon-btn" id="closeSettings" aria-label="close">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
-    </div>
-    <div class="settings-wrap">
-      <!-- 左：設定のタブ -->
-      <div class="settings-nav" role="tablist" aria-orientation="vertical" id="settingsNav">
-        <button role="tab" id="tab-general" data-tab="general" aria-controls="pane-general">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
-          <span data-i18n="tabGeneral"></span>
-        </button>
-        <button role="tab" id="tab-extensions" data-tab="extensions" aria-controls="pane-extensions">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4a2 2 0 1 1 4 0v2h4a1 1 0 0 1 1 1v4h-2a2 2 0 1 0 0 4h2v4a1 1 0 0 1-1 1h-4v-2a2 2 0 1 0-4 0v2H6a1 1 0 0 1-1-1v-4h2a2 2 0 1 0 0-4H5V7a1 1 0 0 1 1-1h4Z"/></svg>
-          <span data-i18n="tabExtensions"></span>
-          <span class="tab-count" id="extCount"></span>
-        </button>
-      </div>
-      <!-- 右：タブの中身 -->
-      <div class="settings-pane modal-body" role="tabpanel" id="pane-general" aria-labelledby="tab-general">
-        <div class="setting-group">
-          <div class="field-label" data-i18n="language"></div>
-          <div class="field-desc" data-i18n="languageDesc"></div>
-          <div class="segmented" id="langSwitch">
-            <span class="glide-hl lang-thumb" id="langThumb" aria-hidden="true"></span>
-            <button data-lang="ja">日本語</button>
-            <button data-lang="en">English</button>
-          </div>
-        </div>
-        <div class="setting-group">
-          <div class="field-label" data-i18n="fontSize"></div>
-          <div class="field-desc" data-i18n="fontSizeDesc"></div>
-          <div class="segmented cols3" id="fontSizeSwitch">
-            <button data-fs="small" data-i18n="fontSizeSmall"></button>
-            <button data-fs="medium" data-i18n="fontSizeMedium"></button>
-            <button data-fs="large" data-i18n="fontSizeLarge"></button>
-          </div>
-        </div>
-        <div class="setting-group">
-          <div class="field-label" data-i18n="theme"></div>
-          <div class="field-desc" data-i18n="themeDesc"></div>
-          <div class="segmented cols3" id="themeSwitch">
-            <button data-theme="light" data-i18n="themeLight"></button>
-            <button data-theme="dark" data-i18n="themeDark"></button>
-            <button data-theme="system" data-i18n="themeSystem"></button>
-          </div>
-        </div>
-        <div class="setting-group">
-          <div class="field-label" data-i18n="sendMode"></div>
-          <div class="field-desc" data-i18n="sendModeDesc"></div>
-          <div class="radio-list" id="sendSwitch" role="radiogroup">
-            <button data-send="enter"><span data-i18n="sendEnter"></span><span class="kbd">Enter</span></button>
-            <button data-send="ctrl-enter"><span data-i18n="sendCtrlEnter"></span><span class="kbd">Ctrl + Enter</span></button>
-            <button data-send="shift-enter"><span data-i18n="sendShiftEnter"></span><span class="kbd">Shift + Enter</span></button>
-          </div>
-        </div>
-      </div>
-      <div class="settings-pane" role="tabpanel" id="pane-extensions" aria-labelledby="tab-extensions" hidden>
-        <div class="ext-search">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="extSearch" type="search" autocomplete="off" data-i18n-placeholder="extSearch">
-        </div>
-        <div class="ext-list" id="extList"></div>
-      </div>
-    </div>
-  </div>
-</div>
+<!-- 設定モーダルは無い（スラッシュコマンドで変える） -->
 
 <!-- アプリのアイコンの、紙の細かい粒 ／ ロード表示のクレヨンの質感 -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -1333,8 +1256,6 @@ function applyI18n() {
   document.querySelectorAll("[data-i18n]").forEach((el) => (el.textContent = t(el.dataset.i18n)));
   document.querySelectorAll("[data-i18n-title]").forEach((el) => (el.title = t(el.dataset.i18nTitle)));
   document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => (el.placeholder = t(el.dataset.i18nPlaceholder)));
-  document.querySelectorAll("#langSwitch button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.lang === state.lang));
-  glide($("langThumb"), $("langSwitch").querySelector('[aria-pressed="true"]'));
   applyFontSize();
   applyTheme();
   applySendMode();
@@ -1342,7 +1263,6 @@ function applyI18n() {
   renderEffort();
   renderThread();
   if (state.files) renderFiles();
-  if (state.ext) renderExtensions();
 }
 
 /* ---- サイドバー ---- */
@@ -1378,7 +1298,6 @@ function renderProjects() {
 // フォントが読み込まれて行の高さが変わったら、ハイライトを合わせ直す
 document.fonts && document.fonts.ready.then(() => {
   glide(worktreeHl, $("projects").querySelector(".worktree.active"), false);
-  glide($("langThumb"), $("langSwitch").querySelector('[aria-pressed="true"]'), false);
 });
 // サイドバーの幅が変わったら（ドラッグ・開け閉め）、ハイライトの幅も合わせ直す
 if (window.ResizeObserver) new ResizeObserver(() => {
@@ -1749,7 +1668,6 @@ $("collapseBtn").addEventListener("click", () => {
 // 左右端レールのタブ。左がプロジェクト（サイドバー）、右がファイルのパネルを切り替え、設定はモーダルで開く
 $("railChat").addEventListener("click", () => setCollapsed(!document.body.classList.contains("nav-collapsed")));
 $("railFiles").addEventListener("click", () => setFilesOpen(!document.body.classList.contains("files-open")));
-$("railSettings").addEventListener("click", () => $("openSettings").click());
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
     e.preventDefault();
@@ -2555,178 +2473,6 @@ addEventListener("resize", () => {
     const pn = panels[name];
     if (pn.isOpen() && pn.width > maxWidth(name)) setWidth(name, pn.width, false);
   });
-});
-
-/* ---- 設定のタブ ---- */
-state.settingsTab = "general";
-function setSettingsTab(tab, focus = false) {
-  state.settingsTab = tab;
-  $("settingsNav").querySelectorAll("[role=tab]").forEach((b) => {
-    const on = b.dataset.tab === tab;
-    b.setAttribute("aria-selected", on);
-    b.tabIndex = on ? 0 : -1;
-    $("pane-" + b.dataset.tab).hidden = !on;
-    if (on && focus) b.focus();
-  });
-  if (tab === "general") glide($("langThumb"), $("langSwitch").querySelector('[aria-pressed="true"]'), false);
-}
-$("settingsNav").addEventListener("click", (e) => {
-  const b = e.target.closest("[role=tab]");
-  if (b) setSettingsTab(b.dataset.tab);
-});
-// ↑↓（狭い画面では ←→）でタブを移る
-$("settingsNav").addEventListener("keydown", (e) => {
-  const tabs = [...$("settingsNav").querySelectorAll("[role=tab]")];
-  const i = tabs.findIndex((b) => b.dataset.tab === state.settingsTab);
-  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-  if (!step) return;
-  e.preventDefault();
-  setSettingsTab(tabs[(i + step + tabs.length) % tabs.length].dataset.tab, true);
-});
-
-/* ---- 拡張機能（モック） ----
-   組み込みの 3 つ（Markdown・Mermaid・HTML のプレビュー）は、オフにすると右のパネルで本当にプレビューしなくなる。
-   ほかは見た目だけ。入れた・切った状態はブラウザに覚えておく */
-const EXTENSIONS = [
-  { id: "md-preview", icon: "M↓", color: "#5b6b7a", ver: "1.2.0", builtin: true,
-    name: { ja: "Markdown プレビュー", en: "Markdown Preview" },
-    desc: { ja: "Markdown を見出し・表・チェックリスト付きで表示します", en: "Render Markdown with headings, tables and task lists" } },
-  { id: "mermaid", icon: "◇", color: "#c9401a", ver: "10.9.1", builtin: true,
-    name: { ja: "Mermaid 図", en: "Mermaid Diagrams" },
-    desc: { ja: ".mmd ファイルと、Markdown の mermaid ブロックを図にします", en: "Draw .mmd files and mermaid blocks in Markdown" } },
-  { id: "html-preview", icon: "</>", color: "#d9822b", ver: "1.0.3", builtin: true,
-    name: { ja: "HTML プレビュー", en: "HTML Preview" },
-    desc: { ja: "HTML を、アプリと切り離した枠の中でページとして表示します", en: "Show HTML as a page in a sandboxed frame" } },
-  { id: "formatter", icon: "{ }", color: "#3f7d6e", ver: "3.3.2", installed: true,
-    name: { ja: "コード整形", en: "Code Formatter" },
-    desc: { ja: "保存するときに、字下げや改行をそろえます", en: "Tidy indentation and line breaks on save" } },
-  { id: "linter", icon: "✓", color: "#6a5acd", ver: "9.4.0",
-    name: { ja: "コードの検査", en: "Linter" },
-    desc: { ja: "書き間違いやよくない書き方に、波線で印を付けます", en: "Underline mistakes and risky patterns" } },
-  { id: "blame", icon: "Git", color: "#8a6d3b", ver: "2.1.0",
-    name: { ja: "行ごとの変更履歴", en: "Line History" },
-    desc: { ja: "その行を最後に変えたコミットと人を、行の横に出します", en: "Show the last commit and author beside each line" } },
-  { id: "ja-lint", icon: "あ", color: "#b0517a", ver: "0.8.1",
-    name: { ja: "日本語の文章チェック", en: "Japanese Writing Check" },
-    desc: { ja: "Markdown の日本語の表記ゆれや、長すぎる文を知らせます", en: "Flag inconsistent spelling and long sentences in Japanese Markdown" } },
-  { id: "python", icon: "Py", color: "#3b6ea5", ver: "2026.11",
-    name: { ja: "Python 実行", en: "Python Runner" },
-    desc: { ja: "開いている .py ファイルを、サーバーでそのまま実行します", en: "Run the open .py file on the server" } },
-];
-// id → { installed, enabled }
-state.ext = (() => {
-  let saved = {};
-  try { saved = JSON.parse(load("extensions") || "{}"); } catch {}
-  const out = {};
-  EXTENSIONS.forEach((x) => {
-    const def = { installed: !!(x.builtin || x.installed), enabled: !!(x.builtin || x.installed) };
-    out[x.id] = { ...def, ...(saved[x.id] || {}) };
-    if (x.builtin) out[x.id].installed = true; // 組み込みは削除できない
-  });
-  return out;
-})();
-const saveExt = () => save("extensions", JSON.stringify(state.ext));
-function extOn(id) { const e = state.ext && state.ext[id]; return !e || (e.installed && e.enabled); }
-const installing = new Set();
-
-function renderExtensions() {
-  const q = $("extSearch").value.trim().toLowerCase();
-  const L = state.lang;
-  const match = (x) => !q || [x.name.ja, x.name.en, x.desc.ja, x.desc.en, x.id].some((v) => v.toLowerCase().includes(q));
-  const row = (x) => {
-    const st = state.ext[x.id];
-    const name = x.name[L];
-    let actions;
-    if (!st.installed) {
-      const busy = installing.has(x.id);
-      actions = `<button class="ext-btn primary${busy ? " busy" : ""}" data-install="${x.id}" ${busy ? "disabled" : ""}>${esc(t(busy ? "extInstalling" : "extInstall"))}</button>`;
-    } else {
-      actions = `${x.builtin ? "" : `<button class="ext-btn" data-uninstall="${x.id}">${esc(t("extUninstall"))}</button>`}
-        <button class="switch" role="switch" aria-checked="${st.enabled}" data-toggle-ext="${x.id}" aria-label="${esc(t("extToggle").replace("{name}", name))}" title="${esc(t("extToggle").replace("{name}", name))}"></button>`;
-    }
-    return `<div class="ext${st.installed && !st.enabled ? " off" : ""}">
-      <div class="ext-main">
-        <div class="ext-name"><span>${esc(name)}</span><small>v${esc(x.ver)}</small>${x.builtin ? `<span class="ext-tag">${esc(t("extBuiltin"))}</span>` : ""}</div>
-        <div class="ext-desc">${esc(x.desc[L])}</div>
-      </div>
-      <div class="ext-actions">${actions}</div>
-    </div>`;
-  };
-  const inst = EXTENSIONS.filter((x) => state.ext[x.id].installed && match(x));
-  const rec = EXTENSIONS.filter((x) => !state.ext[x.id].installed && match(x));
-  $("extList").innerHTML =
-    (inst.length ? `<div class="ext-section">${esc(t("extInstalled"))} · ${inst.length}</div>${inst.map(row).join("")}` : "") +
-    (rec.length ? `<div class="ext-section">${esc(t("extRecommended"))}</div>${rec.map(row).join("")}` : "") +
-    (!inst.length && !rec.length ? `<div class="ext-empty">${esc(t("extNone"))}</div>` : "");
-  $("extCount").textContent = EXTENSIONS.filter((x) => state.ext[x.id].installed).length;
-}
-// 拡張機能を変えたら、開いているファイルの表示（プレビューの有無）にもすぐ反映する
-function extChanged() {
-  saveExt();
-  renderExtensions();
-  if (state.files && state.files.key) renderFiles();
-}
-$("extSearch").addEventListener("input", renderExtensions);
-$("extList").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  if (b.dataset.toggleExt) {
-    const st = state.ext[b.dataset.toggleExt];
-    st.enabled = !st.enabled;
-    extChanged();
-    $("extList").querySelector(`[data-toggle-ext="${b.dataset.toggleExt}"]`)?.focus();
-  } else if (b.dataset.install) {
-    const id = b.dataset.install;
-    installing.add(id);
-    renderExtensions();
-    setTimeout(() => { // モック：ダウンロードの代わりに少し待つ
-      installing.delete(id);
-      state.ext[id] = { installed: true, enabled: true };
-      extChanged();
-    }, 1100);
-  } else if (b.dataset.uninstall) {
-    state.ext[b.dataset.uninstall] = { installed: false, enabled: false };
-    extChanged();
-  }
-});
-
-const openSettings = () => {
-  $("settings").classList.add("open");
-  renderExtensions();
-  setSettingsTab(state.settingsTab);
-};
-const closeSettings = () => $("settings").classList.remove("open");
-$("openSettings").addEventListener("click", openSettings);
-$("closeSettings").addEventListener("click", closeSettings);
-$("settings").addEventListener("click", (e) => { if (e.target.id === "settings") closeSettings(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSettings(); });
-$("langSwitch").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  state.lang = b.dataset.lang;
-  save("lang", state.lang);
-  applyI18n();
-});
-$("fontSizeSwitch").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  state.fontSize = b.dataset.fs;
-  save("fontSize", state.fontSize);
-  applyFontSize();
-});
-$("themeSwitch").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  state.theme = b.dataset.theme;
-  save("theme", state.theme);
-  applyTheme();
-});
-$("sendSwitch").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  state.sendMode = b.dataset.send;
-  save("sendMode", state.sendMode);
-  applySendMode();
 });
 
 /* ---- モデル・エフォート（送信ボタンの左の 2 段メニューで選ぶ。ハーネスは設定から決まる） ---- */

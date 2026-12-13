@@ -24,13 +24,13 @@ import { getEl, glide, setText, setTitle } from "./dom";
 import { createModalHost } from "./modal";
 import { mountRepoAddModal } from "./repo-add-modal";
 import { CLOSE_GAP, DEFAULT_FILES_W, DEFAULT_SIDEBAR_W, loadSettings, MAIN_MIN, saveSettings } from "./settings";
-import { mountSettingsModal } from "./settings-modal";
+import { handleSlashCommand } from "./slash-commands";
 import { mountTreeCreateModal } from "./tree-create-modal";
 import type { DeleteTarget, UiClient, UiController, UiOptions, UiSettings } from "./types";
 
 /**
  * 3 ペインの画面（SCR-003 サイドバー・スレッド・ファイル）の骨組み。
- * モーダルは各 `*-modal.ts`、設定の保存は `settings.ts` が持つ。
+ * モーダルは各 `*-modal.ts`、設定の保存は `settings.ts`、入力欄の `/` コマンドは `slash-commands.ts` が持つ。
  */
 
 export function initUi(options: UiOptions = {}): UiController {
@@ -62,7 +62,6 @@ export function initUi(options: UiOptions = {}): UiController {
   // DOM 参照
   const railChat = getEl<HTMLButtonElement>("railChat");
   const railFiles = getEl<HTMLButtonElement>("railFiles");
-  const railSettings = getEl<HTMLButtonElement>("railSettings");
   const sidebarEl = getEl<HTMLElement>("sidebar");
   const addProjectBtn = getEl<HTMLButtonElement>("addProject");
   const projectsEl = getEl<HTMLElement>("projects");
@@ -110,8 +109,14 @@ export function initUi(options: UiOptions = {}): UiController {
     railFiles.setAttribute("aria-pressed", String(filesOn));
     railFiles.title = msg(filesOn ? "pane.closeFiles" : "pane.openFiles");
     railFiles.setAttribute("aria-label", railFiles.title);
-    railSettings.title = msg("rail.settings");
-    railSettings.setAttribute("aria-label", railSettings.title);
+  }
+
+  function applyFontSize(): void {
+    document.documentElement.dataset.fs = settings.fontSize;
+  }
+
+  function applyTheme(): void {
+    document.documentElement.dataset.theme = settings.theme;
   }
 
   function setSidebarCollapsed(collapsed: boolean): void {
@@ -321,15 +326,13 @@ export function initUi(options: UiOptions = {}): UiController {
 
     setText("filesTitle", msg("files.title"));
 
-    settingsModal.applyI18n();
     repoAddModal.applyI18n();
     treeCreateModal.applyI18n();
     deleteConfirmModal.applyI18n();
 
     syncRail();
-    settingsModal.applyFontSize();
-    settingsModal.applyTheme();
-    settingsModal.applySendKey();
+    applyFontSize();
+    applyTheme();
     renderConn();
     renderProjects();
     if (manageThread) {
@@ -352,7 +355,7 @@ export function initUi(options: UiOptions = {}): UiController {
     }
   }
 
-  // ---------- モーダル（SCR-008・009・010・014） ----------
+  // ---------- モーダル（SCR-008・009・010）とスラッシュコマンド設定 ----------
   const modals = createModalHost({
     signal,
     projectsEl,
@@ -364,15 +367,16 @@ export function initUi(options: UiOptions = {}): UiController {
   });
   const closeModal = (): void => modals.close();
 
-  const settingsModal = mountSettingsModal({
-    signal,
-    modals,
-    msg,
-    settings,
-    applyAllI18n: () => applyI18n(),
-    onLangChange: options.onLangChange,
-    onForgetToken: options.onForgetToken,
-  });
+  const slashCommand = (text: string): string | null =>
+    handleSlashCommand(text, {
+      settings,
+      msg,
+      applyAllI18n: () => applyI18n(),
+      applyFontSize,
+      applyTheme,
+      onLangChange: options.onLangChange,
+      onForgetToken: options.onForgetToken,
+    });
   const isConnected = (): boolean => connected;
   const repoAddModal = mountRepoAddModal({ signal, client, modals, msg, isConnected, getRepos: () => repos });
   const treeCreateModal = mountTreeCreateModal({
@@ -396,9 +400,8 @@ export function initUi(options: UiOptions = {}): UiController {
     onOpenExisting: (sessionId) => void openSession(sessionId),
   });
   const deleteConfirmModal = mountDeleteConfirmModal({ signal, client, modals, msg, isConnected });
-  modals.bindOverlays([settingsModal, repoAddModal, treeCreateModal, deleteConfirmModal]);
+  modals.bindOverlays([repoAddModal, treeCreateModal, deleteConfirmModal]);
 
-  const openSettingsModal = (opener?: HTMLElement | null): void => settingsModal.open(opener);
   const openRepoAddModal = (opener?: HTMLElement | null): void => repoAddModal.open(opener);
   const openTreeCreateModal = (repoId: string, opener?: HTMLElement | null): void =>
     treeCreateModal.open(repoId, opener);
@@ -982,7 +985,6 @@ export function initUi(options: UiOptions = {}): UiController {
     { signal },
   );
   addProjectBtn.addEventListener("click", () => openRepoAddModal(addProjectBtn), { signal });
-  railSettings.addEventListener("click", () => openSettingsModal(railSettings), { signal });
 
   // グローバルキー操作
   document.addEventListener(
@@ -1065,13 +1067,12 @@ export function initUi(options: UiOptions = {}): UiController {
     openRepoAddModal,
     openTreeCreateModal,
     openDeleteConfirmModal,
-    openSettingsModal,
+    handleSlashCommand: slashCommand,
     closeModal,
     setSidebarCollapsed,
     setFilesOpen,
     shouldSend,
     destroy: () => {
-      settingsModal.destroy();
       ac.abort();
     },
   };

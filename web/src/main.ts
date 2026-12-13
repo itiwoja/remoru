@@ -153,6 +153,7 @@ export const chatUi: ChatUiController | null =
           }
         },
         shouldSend: (e) => ui.shouldSend(e),
+        onSlashCommand: (text) => ui.handleSlashCommand(text),
         getThreadLabel: (sessionId) =>
           sessionId && ui.getActiveSelection()?.sessionId !== sessionId
             ? ""
