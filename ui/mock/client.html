@@ -83,7 +83,6 @@
     position: relative;
     flex: none;
     background: var(--sidebar);
-    border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     padding: 12px;
@@ -95,26 +94,32 @@
   @media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
   /* ---------- 左端：縦のタブレール（PC ライクの操作） ---------- */
   .rail {
-    width: 48px; flex: none; z-index: 45;
-    background: var(--sidebar); border-right: 1px solid var(--border);
-    display: flex; flex-direction: column; align-items: center; gap: 6px;
-    padding: 10px 0;
+    width: 64px; flex: none; z-index: 45;
+    background: var(--sidebar);
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    padding: 12px 0;
   }
   .rail-tab {
-    position: relative; width: 36px; height: 36px;
-    display: grid; place-items: center; border-radius: 9px; color: var(--text-3);
+    position: relative; width: 40px; height: 40px;
+    display: grid; place-items: center; border-radius: 12px; color: var(--text-3);
   }
+  /* 左端の列は画面の端から少し離す */
+  .rail:not(.rail-right) .rail-tab { margin-left: 6px; }
   .rail-tab:hover { color: var(--text); background: var(--panel-2); }
   .rail-tab[aria-pressed="true"] { color: var(--accent-hover); background: var(--accent-soft); }
   .rail-tab[aria-pressed="true"]::before {
     content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px;
     width: 3px; border-radius: 2px; background: var(--accent);
   }
-  .rail-tab svg { width: 19px; height: 19px; }
+  .rail-tab svg { width: 22px; height: 22px; }
   .rail-space { flex: 1; }
+  /* 右端のレール：右パネル（ファイル）の開閉だけを置く */
+  .rail-right .rail-tab[aria-pressed="true"]::before { left: auto; right: -6px; }
+  /* パネルの開閉と設定は左右レールに一本化。パネル内の閉じるボタンとサイドバー下部の設定はスマホ幅のドロワー用だけ残す */
+  @media (min-width: 801px) { .collapse-btn, .files-close, #openSettings { display: none; } }
   .brand {
     display: flex; align-items: center; gap: 8px;
-    padding: 6px 8px 12px; font-weight: 600; font-size: 15px;
+    padding: 6px 8px 12px 14px; font-weight: 600; font-size: 15px;
   }
   /* アプリのアイコン：紙色の地に、墨の筆文字の「る」と朱の点 */
   .brand-mark { width: 24px; height: 24px; flex: none; display: block; }
@@ -184,7 +189,7 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .wt-branch svg { margin: 0; width: 11px; height: 11px; }
-  .sidebar-footer { border-top: 1px solid var(--border); padding-top: 8px; margin-top: 4px; }
+  .sidebar-footer { padding-top: 8px; margin-top: 4px; }
   /* サーバーの接続状況：接続中は緑の点がゆっくり脈打つ。未接続は赤い点で止まる */
   .conn { display: flex; align-items: center; gap: 10px; padding: 6px 10px 8px; font-size: 13px; color: var(--text-2); }
   .conn-dot { position: relative; width: 16px; height: 16px; display: grid; place-items: center; flex: none; }
@@ -575,7 +580,7 @@
   /* ---------- 右：ファイル（モック） ---------- */
   .files {
     width: var(--files-w); flex: none; margin-right: calc(-1 * var(--files-w)); visibility: hidden; position: relative;
-    background: var(--panel); border-left: 1px solid var(--border);
+    background: var(--panel);
     display: flex; flex-direction: column; min-height: 0;
     transition: margin-right .2s ease, visibility .2s;
   }
@@ -647,7 +652,7 @@
   .files-btn:hover, .files-close:hover { color: var(--text); background: var(--panel-2); }
   .files-close { padding: 4px; border-radius: 6px; color: var(--text-3); }
   body.files-open .files-btn { display: none; }
-  /* PC 幅は左のレールのタブで開けるので、右肩のボタンは出さない */
+  /* PC 幅は右端レールのタブで開けるので、右肩のボタンは出さない */
   @media (min-width: 801px) { .files-btn { display: none; } }
   /* パネルの境目：ドラッグで幅を変える。細くしすぎると閉じる。ダブルクリックで元の幅 */
   .resizer {
@@ -800,17 +805,14 @@
 </head>
 <body>
 
-<!-- 左端：縦のタブ。プロジェクト（サイドバー）・ファイル・設定を切り替える -->
+<!-- 左端：縦のタブ。プロジェクト（サイドバー）の開閉と設定。ファイルは右端のレールで開閉する -->
 <nav class="rail" aria-label="panels">
   <button class="rail-tab" id="railChat" aria-pressed="true" data-i18n-title="closeSidebar">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
   </button>
-  <button class="rail-tab" id="railFiles" aria-pressed="false" data-i18n-title="openFiles">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
-  </button>
   <span class="rail-space" aria-hidden="true"></span>
   <button class="rail-tab" id="railSettings" data-i18n-title="settings">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+    <svg viewBox="0 0 24 24" fill="currentColor"><path transform="translate(1.5 1.5) scale(0.875)" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94L14.4 2.81c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
   </button>
 </nav>
 
@@ -839,7 +841,7 @@
   <div class="sidebar-footer">
     <div class="conn" id="conn" role="status"><span class="conn-dot" aria-hidden="true"></span><span id="connText"></span></div>
     <button class="nav-btn" id="openSettings">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+      <svg viewBox="0 0 24 24" fill="currentColor"><path transform="translate(1.5 1.5) scale(0.875)" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94L14.4 2.81c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
     <span data-i18n="settings"></span>
     </button>
   </div>
@@ -890,6 +892,13 @@
   <div class="files-body" id="filesBody"></div>
   <div class="resizer" id="filesResizer" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-title="resizeHint"></div>
 </aside>
+
+<!-- 右端：右パネル（ファイル）の開閉だけを置くレール -->
+<nav class="rail rail-right" aria-label="files panel">
+  <button class="rail-tab" id="railFiles" aria-pressed="false" data-i18n-title="openFiles">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+  </button>
+</nav>
 
 <!-- 設定 -->
 <div class="overlay" id="settings">
@@ -1719,7 +1728,7 @@ $("collapseBtn").addEventListener("click", () => {
   if (isNarrow()) document.body.classList.remove("nav-open");
   else setCollapsed(true);
 });
-// 左端のレールのタブ。プロジェクト（サイドバー）とファイルのパネルを切り替え、設定はモーダルで開く
+// 左右端レールのタブ。左がプロジェクト（サイドバー）、右がファイルのパネルを切り替え、設定はモーダルで開く
 $("railChat").addEventListener("click", () => setCollapsed(!document.body.classList.contains("nav-collapsed")));
 $("railFiles").addEventListener("click", () => setFilesOpen(!document.body.classList.contains("files-open")));
 $("railSettings").addEventListener("click", () => $("openSettings").click());

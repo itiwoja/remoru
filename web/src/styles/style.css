@@ -116,23 +116,27 @@ svg { width: 16px; height: 16px; flex: none; }
 
 /* ---------- 左端：縦のタブレール ---------- */
 .rail {
-  width: 48px; flex: none; z-index: 45;
-  background: var(--sidebar); border-right: 1px solid var(--border);
-  display: flex; flex-direction: column; align-items: center; gap: 6px;
-  padding: 10px 0;
+  width: 64px; flex: none; z-index: 45;
+  background: var(--sidebar);
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 12px 0;
 }
 .rail-tab {
-  position: relative; width: 36px; height: 36px;
-  display: grid; place-items: center; border-radius: 9px; color: var(--text-3);
+  position: relative; width: 40px; height: 40px;
+  display: grid; place-items: center; border-radius: 12px; color: var(--text-3);
 }
+/* 左端の列は画面の端から少し離す */
+.rail:not(.rail-right) .rail-tab { margin-left: 6px; }
 .rail-tab:hover { color: var(--text); background: var(--panel-2); }
 .rail-tab[aria-pressed="true"] { color: var(--accent-hover); background: var(--accent-soft); }
 .rail-tab[aria-pressed="true"]::before {
   content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px;
   width: 3px; border-radius: 2px; background: var(--accent);
 }
-.rail-tab svg { width: 19px; height: 19px; }
+.rail-tab svg { width: 22px; height: 22px; }
 .rail-space { flex: 1; }
+/* 右端のレール：右パネル（ファイル）の開閉だけを置く */
+.rail-right .rail-tab[aria-pressed="true"]::before { left: auto; right: -6px; }
 
 /* ---------- サイドバー ---------- */
 .sidebar {
@@ -140,7 +144,6 @@ svg { width: 16px; height: 16px; flex: none; }
   position: relative;
   flex: none;
   background: var(--sidebar);
-  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   padding: 12px;
@@ -152,19 +155,9 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 
 .brand {
   display: flex; align-items: center; gap: 8px;
-  padding: 6px 8px 12px; font-weight: 600; font-size: 15px;
+  padding: 6px 8px 12px 14px; font-weight: 600; font-size: 15px;
 }
 .brand-mark { width: 24px; height: 24px; flex: none; display: block; }
-.collapse-btn { margin-left: auto; padding: 4px; border-radius: 6px; color: var(--text-3); }
-.collapse-btn:hover { color: var(--text); background: var(--panel-2); }
-
-.nav-btn {
-  display: flex; align-items: center; gap: 10px;
-  width: 100%; padding: 8px 10px; border-radius: 8px;
-  color: var(--text-2); text-align: left;
-}
-.nav-btn:hover { background: var(--panel-2); color: var(--text); }
-
 .section-label {
   display: flex; align-items: center; justify-content: space-between;
   padding: 16px 10px 6px; font-size: 12px; color: var(--text-3);
@@ -253,7 +246,7 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 .wt-branch > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .wt-branch svg { margin: 0; width: 11px; height: 11px; }
 
-.sidebar-footer { border-top: 1px solid var(--border); padding-top: 8px; margin-top: 4px; }
+.sidebar-footer { padding-top: 8px; margin-top: 4px; }
 .conn { display: flex; align-items: center; gap: 10px; padding: 6px 10px 8px; font-size: 13px; color: var(--text-2); }
 .conn-dot { position: relative; width: 16px; height: 16px; display: grid; place-items: center; flex: none; }
 .conn-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
@@ -609,7 +602,7 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 /* ---------- 右：ファイル ---------- */
 .files {
   width: var(--files-w); flex: none; margin-right: calc(-1 * var(--files-w)); visibility: hidden; position: relative;
-  background: var(--panel); border-left: 1px solid var(--border);
+  background: var(--panel);
   display: flex; flex-direction: column; min-height: 0;
   transition: margin-right .2s ease, visibility .2s;
 }
@@ -679,9 +672,6 @@ body.files-open .files { margin-right: 0; visibility: visible; }
 button.diff-file { width: 100%; text-align: left; }
 button.diff-file:hover { background: var(--panel-2); }
 button.diff-file:hover .grow { text-decoration: underline; text-underline-offset: 2px; }
-.files-close { padding: 4px; border-radius: 6px; color: var(--text-3); }
-.files-close:hover { color: var(--text); background: var(--panel-2); }
-
 /* パネルの境目 */
 .resizer {
   position: absolute; top: 0; bottom: 0; width: 9px; z-index: 5; cursor: col-resize; touch-action: none;

@@ -64,7 +64,6 @@
   "sidebar.projects": "プロジェクト",
   "sidebar.addProject": "プロジェクトを追加",
   "sidebar.worktrees": "ワークツリー",
-  "sidebar.settings": "設定",
   "pane.resizeHint": "ドラッグで幅を変更（細くすると閉じる）・ダブルクリックで元の幅",
   "pane.openFiles": "ファイルを開く（Ctrl+E）",
   "pane.closeFiles": "ファイルを閉じる（Ctrl+E）",

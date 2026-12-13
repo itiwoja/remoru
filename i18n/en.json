@@ -64,7 +64,6 @@
   "sidebar.projects": "Projects",
   "sidebar.addProject": "Add project",
   "sidebar.worktrees": "Worktrees",
-  "sidebar.settings": "Settings",
   "pane.resizeHint": "Drag to resize (narrow it to close) · double-click to reset",
   "pane.openFiles": "Open files (Ctrl+E)",
   "pane.closeFiles": "Close files (Ctrl+E)",
