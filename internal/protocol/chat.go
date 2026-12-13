@@ -20,6 +20,25 @@ type AiModelsResponse struct {
 	Models []AiModel `json:"models"`
 }
 
+// AiCommands は `ai.commands` の data。
+type AiCommands struct {
+	SessionID string `json:"sessionId"`
+}
+
+// AiCommand は `ai.commands` の応答に入るハーネス側のコマンド1件。
+// Name は `/` を付けない名前（スキルは `skill:` 付き）。
+type AiCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// extension / prompt / skill など、ハーネス側の出どころ
+	Source string `json:"source"`
+}
+
+// AiCommandsResponse は `ai.commands` の応答の data。
+type AiCommandsResponse struct {
+	Commands []AiCommand `json:"commands"`
+}
+
 // ChatSend は `chat.send` の data。
 type ChatSend struct {
 	SessionID string      `json:"sessionId"`

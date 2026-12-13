@@ -1,6 +1,7 @@
 import { formatTemplate, TOKEN_STORAGE_KEY, type Lang, type Key } from "../core";
 import { saveSettings } from "./settings";
-import type { FontSize, SendKey, ThemeMode, UiSettings } from "./types";
+import type { AiCommand } from "../protocol.gen";
+import type { FontSize, ThemeMode, UiSettings } from "./types";
 
 /**
  * 入力欄のスラッシュコマンドで画面設定を変える（旧・SCR-014 設定モーダルの後継）。
@@ -12,6 +13,8 @@ import type { FontSize, SendKey, ThemeMode, UiSettings } from "./types";
 
 export interface SlashCommandDeps {
   settings: UiSettings;
+  /** ハーネス側のコマンド。名前が一致したらローカル処理せず AI へ送る */
+  harnessCommands?: ReadonlyArray<AiCommand>;
   msg: (key: Key) => string;
   /** 言語変更後に画面全体を描き直す */
   applyAllI18n: () => void;
@@ -24,7 +27,6 @@ export interface SlashCommandDeps {
 const LANGS: ReadonlyArray<Lang> = ["ja", "en"];
 const FONT_SIZES: ReadonlyArray<FontSize> = ["small", "medium", "large"];
 const THEMES: ReadonlyArray<ThemeMode> = ["light", "dark", "system"];
-const SEND_KEYS: ReadonlyArray<SendKey> = ["enter", "ctrl-enter", "shift-enter"];
 
 /** 入力欄に出す補完候補（chat 側の候補表示と同形） */
 export interface SlashSuggestionItem {
@@ -44,11 +46,9 @@ interface SlashCommandDef {
 /** 使えるコマンドの正本。実行側の分岐と候補表示で共有する */
 export const SLASH_COMMANDS: ReadonlyArray<SlashCommandDef> = [
   { name: "/help", descriptionKey: "slash.desc.help" },
-  { name: "/settings", descriptionKey: "slash.desc.settings" },
   { name: "/lang", descriptionKey: "slash.desc.lang", choices: LANGS, current: (s) => s.lang },
   { name: "/font", descriptionKey: "slash.desc.font", choices: FONT_SIZES, current: (s) => s.fontSize },
   { name: "/theme", descriptionKey: "slash.desc.theme", choices: THEMES, current: (s) => s.theme },
-  { name: "/send", descriptionKey: "slash.desc.send", choices: SEND_KEYS, current: (s) => s.sendKey },
   { name: "/forget-token", descriptionKey: "slash.desc.forgetToken" },
 ];
 
@@ -58,7 +58,7 @@ export const SLASH_COMMANDS: ReadonlyArray<SlashCommandDef> = [
  */
 export function listSlashSuggestions(
   text: string,
-  deps: { settings: UiSettings; msg: (key: Key) => string },
+  deps: { settings: UiSettings; msg: (key: Key) => string; harnessCommands?: ReadonlyArray<AiCommand> },
 ): SlashSuggestionItem[] {
   const trimmed = text.trimStart();
   if (!trimmed.startsWith("/")) return [];
@@ -67,11 +67,25 @@ export function listSlashSuggestions(
   const spaceAt = trimmed.search(/\s/);
   if (spaceAt === -1) {
     const prefix = trimmed.toLowerCase();
-    return SLASH_COMMANDS.filter((def) => def.name.startsWith(prefix)).map((def) => ({
+    const local = SLASH_COMMANDS.filter((def) => def.name.startsWith(prefix)).map((def) => ({
       insertText: def.choices ? `${def.name} ` : def.name,
       label: def.choices ? `${def.name} ${def.choices.join("|")}` : def.name,
       detail: msg(def.descriptionKey),
     }));
+    // ハーネス側のコマンド（拡張・プロンプトテンプレート・スキル）も候補に出す。
+    // ローカルコマンドと名前が重なったらローカルを優先する。
+    const localNames = new Set(SLASH_COMMANDS.map((d) => d.name));
+    const harness = (deps.harnessCommands ?? [])
+      .filter((c) => {
+        const n = `/${c.name}`.toLowerCase();
+        return n.startsWith(prefix) && !localNames.has(n);
+      })
+      .map((c) => ({
+        insertText: `/${c.name} `,
+        label: `/${c.name}`,
+        detail: c.description ?? "",
+      }));
+    return [...local, ...harness];
   }
 
   const def = SLASH_COMMANDS.find((d) => d.name === trimmed.slice(0, spaceAt).toLowerCase());
@@ -95,7 +109,6 @@ function currentSettingsText(deps: SlashCommandDeps): string {
     `${msg("settings.language")}: ${settings.lang}`,
     `${msg("settings.fontSize")}: ${settings.fontSize}`,
     `${msg("settings.theme")}: ${settings.theme}`,
-    `${msg("settings.sendKey")}: ${settings.sendKey}`,
   ].join("\n");
 }
 
@@ -122,8 +135,6 @@ export function handleSlashCommand(text: string, deps: SlashCommandDeps): string
   switch (name) {
     case "/help":
       return msg("slash.help");
-    case "/settings":
-      return `${currentSettingsText(deps)}\n${msg("slash.help")}`;
     case "/lang": {
       const picked = pick(LANGS, settings.lang);
       if (!("value" in picked)) return picked.message;
@@ -150,13 +161,6 @@ export function handleSlashCommand(text: string, deps: SlashCommandDeps): string
       deps.applyTheme();
       return currentSettingsText(deps);
     }
-    case "/send": {
-      const picked = pick(SEND_KEYS, settings.sendKey);
-      if (!("value" in picked)) return picked.message;
-      settings.sendKey = picked.value;
-      saveSettings(settings);
-      return currentSettingsText(deps);
-    }
     case "/forget-token": {
       try {
         localStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -167,7 +171,11 @@ export function handleSlashCommand(text: string, deps: SlashCommandDeps): string
       deps.onForgetToken?.();
       return msg("slash.forgotToken");
     }
-    default:
+    default: {
+      // ハーネス側のコマンドは AI へそのまま送る（null = 通常送信）
+      const isHarness = (deps.harnessCommands ?? []).some((c) => `/${c.name}`.toLowerCase() === name);
+      if (isHarness) return null;
       return formatTemplate(msg("slash.unknown"), { command: name });
+    }
   }
 }

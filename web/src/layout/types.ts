@@ -1,5 +1,6 @@
 import type { Lang } from "../core";
 import type {
+  AiCommand,
   FileEntry,
   FileReadResponse,
   HarnessKind,
@@ -16,13 +17,11 @@ import type {
 
 export type FontSize = "small" | "medium" | "large";
 export type ThemeMode = "light" | "dark" | "system";
-export type SendKey = "enter" | "ctrl-enter" | "shift-enter";
 
 export interface UiSettings {
   lang: Lang;
   fontSize: FontSize;
   theme: ThemeMode;
-  sendKey: SendKey;
   sidebarWidth: number;
   filePaneWidth: number;
   sidebarCollapsed: boolean;
@@ -86,6 +85,8 @@ export interface UiController {
   handleSlashCommand: (text: string) => string | null;
   /** 入力中のスラッシュコマンドの補完候補（コマンド名と、その引数） */
   getSlashSuggestions: (text: string) => SlashSuggestion[];
+  /** ハーネス側で使えるスラッシュコマンド（候補表示と送信の素通し用） */
+  setHarnessSlashCommands: (commands: ReadonlyArray<AiCommand>) => void;
   closeModal: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setFilesOpen: (open: boolean) => void;

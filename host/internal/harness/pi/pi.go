@@ -1,7 +1,7 @@
 // Package pi は Pi の CLI（`pi --mode rpc`）を使う Harness。
 //
 // 仕様：docs/design/03_architecture.md「技術」の Pi・ハーネスの中断。
-// Pi の RPC は標準入出力の 1 行 1 JSON（LF 区切り）で、get_available_models・get_state・prompt を使う。
+// Pi の RPC は標準入出力の 1 行 1 JSON（LF 区切り）で、get_available_models・get_commands・get_state・prompt を使う。
 package pi
 
 import (
@@ -52,11 +52,28 @@ func (*Pi) Kind() protocol.HarnessKind { return protocol.HarnessKindPi }
 
 // Models は get_available_models のモデルを返す。
 func (p *Pi) Models(ctx context.Context) ([]protocol.AiModel, error) {
-	line, err := p.queryModels(ctx)
+	args := append([]string{"--mode", "rpc", "--no-session"}, p.ExtraArgs...)
+	line, err := p.queryRPC(ctx, "", args, rpcIDModels, "get_available_models")
 	if err != nil {
 		return nil, err
 	}
 	return parseModels(line)
+}
+
+// Commands は cwd で get_commands を呼んで使えるスラッシュコマンドを返す。
+// 拡張・プロンプトテンプレート・スキルのコマンドが `/名前` で prompt として送れる。
+// 起動は実行時と同じ設定（--agent-dir・--exclude-tools grep・--no-mcp）でそろえる。
+func (p *Pi) Commands(ctx context.Context, cwd string) ([]protocol.AiCommand, error) {
+	args := []string{"--mode", "rpc", "--no-session", "--exclude-tools", "grep", "--no-mcp"}
+	if dir := p.agentDir(); dir != "" {
+		args = append([]string{"--agent-dir", dir}, args...)
+	}
+	args = append(args, p.ExtraArgs...)
+	line, err := p.queryRPC(ctx, cwd, args, rpcIDCommands, "get_commands")
+	if err != nil {
+		return nil, err
+	}
+	return parseCommands(line)
 }
 
 // agentDir は Pi に渡す --agent-dir の値を返す。ホームが取れなければ空を返す。
@@ -125,20 +142,21 @@ func readLines(r io.Reader, limit int, quit <-chan struct{}) <-chan lineResult {
 	return ch
 }
 
-// queryModels は `pi --mode rpc --no-session` を 1 回起動して get_available_models の応答行を取る。
-func (p *Pi) queryModels(ctx context.Context) (string, error) {
+// queryRPC は pi を 1 回起動して rpcType（get_available_models など）の応答行を取る。
+func (p *Pi) queryRPC(ctx context.Context, cwd string, args []string, rpcID, rpcType string) (string, error) {
 	bin, err := harness.ResolveBinary(p.Command)
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.Command(bin, append([]string{"--mode", "rpc", "--no-session"}, p.ExtraArgs...)...)
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = cwd
 	proc, err := harness.Start(cmd, harness.Pipes{Stdin: true, Stdout: true, Stderr: true})
 	if err != nil {
 		return "", err
 	}
 	defer proc.Close()
 	tail, tailDone := harness.DrainStderr(proc.Stderr)
-	req, _ := json.Marshal(map[string]string{"id": rpcIDModels, "type": "get_available_models"})
+	req, _ := json.Marshal(map[string]string{"id": rpcID, "type": rpcType})
 	if err := harness.WriteLine(proc.Stdin, req); err != nil && !errors.Is(err, syscall.EPIPE) {
 		proc.Terminate(harness.AbortGrace)
 		return "", &harness.Error{Kind: harness.KindIO, Err: err}
@@ -158,7 +176,7 @@ wait:
 			err = ctx.Err()
 			break wait
 		case <-timer.C:
-			err = harness.Errorf(harness.KindProtocol, "get_available_models の応答がタイムアウトしました")
+			err = &harness.Error{Kind: harness.KindProtocol, Msg: rpcType + " の応答がタイムアウトしました"}
 			break wait
 		case lr := <-lines:
 			if lr.err == io.EOF {
@@ -183,8 +201,8 @@ wait:
 			command := o.s("command")
 			id, hasID := o.str("id")
 			success, _ := o.boolean("success")
-			matches := command == "get_available_models" && hasID && id == rpcIDModels
-			parseErr := command == "parse" && !success && (!hasID || id == rpcIDModels)
+			matches := command == rpcType && hasID && id == rpcID
+			parseErr := command == "parse" && !success && (!hasID || id == rpcID)
 			if matches || parseErr {
 				line = lr.line
 				break wait

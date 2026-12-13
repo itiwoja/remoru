@@ -103,7 +103,7 @@ remoru はサインイン機能を持たない。ホスト側の Pi を事前に
 
 ### UI 設定
 
-- 言語 ja / en、テーマ light / dark / system、文字サイズ 小 / 標準 / 大、送信キー Enter（既定）/ Ctrl+Enter / Shift+Enter。設定画面やボタンは置かず、入力欄のスラッシュコマンド（`/lang`・`/theme`・`/font`・`/send`・`/settings`・`/help`。トークンを消すのは `/forget-token`）で変える
+- 言語 ja / en、テーマ light / dark / system、文字サイズ 小 / 標準 / 大。送信は Enter のみ（Shift / Ctrl / Cmd を伴う Enter は改行）。設定画面やボタンは置かず、入力欄のスラッシュコマンド（`/lang`・`/theme`・`/font`・`/help`。トークンを消すのは `/forget-token`）で変える。そのワークツリーでハーネス側に使える `/` コマンド（拡張・プロンプトテンプレート・スキル）も候補に出し、選んだものはそのまま送れる
 - すぐに反映し、再起動後も残す。system テーマは OS の設定に合わせて変わる
 
 ### AI 完了通知

@@ -155,6 +155,7 @@ export const chatUi: ChatUiController | null =
         shouldSend: (e) => ui.shouldSend(e),
         onSlashCommand: (text) => ui.handleSlashCommand(text),
         getSlashSuggestions: (text) => ui.getSlashSuggestions(text),
+        onHarnessSlashCommands: (commands) => ui.setHarnessSlashCommands(commands),
         getThreadLabel: (sessionId) =>
           sessionId && ui.getActiveSelection()?.sessionId !== sessionId
             ? ""

@@ -18,9 +18,10 @@ var thinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh"
 const defaultThinkingLevel = "medium"
 
 const (
-	rpcIDModels = "remoru-models"
-	rpcIDState  = "remoru-state"
-	rpcIDPrompt = "remoru-prompt"
+	rpcIDModels   = "remoru-models"
+	rpcIDCommands = "remoru-commands"
+	rpcIDState    = "remoru-state"
+	rpcIDPrompt   = "remoru-prompt"
 	// 作業の行の summary の上限文字数
 	maxToolSummaryChars = 120
 )
@@ -139,6 +140,49 @@ func parseModels(line string) ([]protocol.AiModel, error) {
 		levelMap, _ := m["thinkingLevelMap"].(map[string]any)
 		efforts, def := thinkingEfforts(reasoning, levelMap)
 		result = append(result, protocol.AiModel{ID: id, Efforts: efforts, DefaultEffort: def})
+	}
+	return result, nil
+}
+
+// parseCommands は get_commands の応答をコマンドの一覧にする。
+func parseCommands(line string) ([]protocol.AiCommand, error) {
+	o, err := decodeObj(line)
+	if err != nil {
+		return nil, err
+	}
+	if o.s("type") != "response" {
+		return nil, harness.Errorf(harness.KindProtocol, "get_commands の応答ではありません")
+	}
+	if ok, _ := o.boolean("success"); !ok {
+		msg, has := o.str("error")
+		if !has {
+			msg = "コマンド一覧の取得に失敗しました"
+		}
+		return nil, &harness.Error{Kind: harness.KindCommandFailed, Msg: msg}
+	}
+	if o.s("command") != "get_commands" {
+		return nil, harness.Errorf(harness.KindProtocol, "get_commands 以外の応答を受け取りました")
+	}
+	list, ok := o.sub("data")["commands"].([]any)
+	if !ok {
+		return nil, harness.Errorf(harness.KindProtocol, "get_commands の data.commands が配列ではありません")
+	}
+	result := make([]protocol.AiCommand, 0, len(list))
+	for _, v := range list {
+		m, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		c := obj(m)
+		name, ok := c.str("name")
+		if !ok || strings.TrimSpace(name) == "" {
+			continue
+		}
+		result = append(result, protocol.AiCommand{
+			Name:        name,
+			Description: c.s("description"),
+			Source:      c.s("source"),
+		})
 	}
 	return result, nil
 }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t, type Lang } from "../src/core";
 import type {
   ActiveRun,
+  AiCommand,
   AiModel,
   AiModelsResponse,
   ChatChunk,
@@ -162,6 +163,8 @@ interface HarnessSetupOptions {
   now?: () => number;
   onSlashCommand?: (text: string) => string | null;
   getSlashSuggestions?: (text: string) => { insertText: string; label: string; detail?: string }[];
+  harnessCommands?: AiCommand[];
+  onHarnessSlashCommands?: (commands: ReadonlyArray<AiCommand>) => void;
 }
 
 function setupChat(opts: HarnessSetupOptions = {}) {
@@ -193,6 +196,9 @@ function setupChat(opts: HarnessSetupOptions = {}) {
       const res: AiModelsResponse = { models: modelsMap[h] ?? [] };
       return Promise.resolve(res);
     }
+    if (type === "ai.commands") {
+      return Promise.resolve({ commands: opts.harnessCommands ?? [] });
+    }
     if (type === "chat.send") {
       const res: ChatSendResponse = { runId: "run-1", harnessContextFresh: false };
       return Promise.resolve(res);
@@ -222,6 +228,7 @@ function setupChat(opts: HarnessSetupOptions = {}) {
     isInactive: () => inactive,
     onSlashCommand: opts.onSlashCommand,
     getSlashSuggestions: opts.getSlashSuggestions,
+    onHarnessSlashCommands: opts.onHarnessSlashCommands,
   };
 
   const controller = mountChatUi(chatOptions);
@@ -433,6 +440,19 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       expect(ctx.transport.request.mock.calls.filter(([type]) => type === "chat.send")).toHaveLength(0);
     });
 
+    it("セッションの ai.commands を取って onHarnessSlashCommands へ渡す", async () => {
+      const commands: AiCommand[] = [{ name: "skill:foo", description: "foo のスキル", source: "skill" }];
+      const onHarnessSlashCommands = vi.fn();
+      const ctx = setupChat({ harnessCommands: commands, onHarnessSlashCommands });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      const calls = ctx.transport.request.mock.calls.filter(([type]) => type === "ai.commands");
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls[calls.length - 1][1]).toEqual({ sessionId: "sess-1" });
+      expect(onHarnessSlashCommands).toHaveBeenLastCalledWith(commands);
+    });
+
     it("`/` を入力すると候補が出て、↑↓と Enter で選べる（途中なら送信ではなく補完）", async () => {
       const suggestions = [
         { insertText: "/lang ", label: "/lang ja|en", detail: "言語" },
@@ -461,7 +481,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
     it("候補はクリックでも選べて、Esc で閉じ、入力し直すと再び出る", async () => {
       const suggestions = [
         { insertText: "/help", label: "/help", detail: "使い方" },
-        { insertText: "/settings", label: "/settings", detail: "現在の設定" },
+        { insertText: "/lang en", label: "/lang en", detail: "現在の設定" },
       ];
       const ctx = setupChat({ getSlashSuggestions: (text) => (text.startsWith("/") ? suggestions : []) });
       activeController = ctx.controller;
@@ -483,7 +503,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       // クリック（mousedown）で2つ目を選ぶ
       const second = menu().children[1] as HTMLElement;
       second.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-      expect(ctx.dom.inputEl.value).toBe("/settings");
+      expect(ctx.dom.inputEl.value).toBe("/lang en");
     });
 
     it("入力が候補と完全一致したら Enter は送信（スラッシュコマンド実行）になる", async () => {

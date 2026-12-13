@@ -208,6 +208,28 @@ func TestModelsFromCLI(t *testing.T) {
 	}
 }
 
+func TestCommandsFromCLI(t *testing.T) {
+	p, dir := fakePi(t, `echo "$@" > "$(dirname "$0")/args"; pwd > "$(dirname "$0")/cwd"
+read req
+echo '{"type":"response","id":"remoru-commands","command":"get_commands","success":true,"data":{"commands":[{"name":"skill:foo","description":"foo のスキル","source":"skill"},{"name":"","source":"extension"},{"name":"fix","source":"prompt"}]}}'
+read rest`)
+	work := t.TempDir()
+	cmds, err := p.Commands(context.Background(), work)
+	if err != nil || len(cmds) != 2 || cmds[0].Name != "skill:foo" || cmds[0].Description != "foo のスキル" || cmds[1].Name != "fix" || cmds[1].Description != "" {
+		t.Fatal(cmds, err)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	home, _ := os.UserHomeDir()
+	want := "--agent-dir " + filepath.Join(home, ".pi", "agent") + " --mode rpc --no-session --exclude-tools grep --no-mcp"
+	if strings.TrimSpace(string(args)) != want {
+		t.Fatal(string(args))
+	}
+	cwd, _ := os.ReadFile(filepath.Join(dir, "cwd"))
+	if real, _ := filepath.EvalSymlinks(work); strings.TrimSpace(string(cwd)) != real {
+		t.Fatal(string(cwd))
+	}
+}
+
 func TestModelsTimeoutAndMissingCLI(t *testing.T) {
 	shortGrace(t)
 	p, _ := fakePi(t, `echo boom >&2; sleep 30`)

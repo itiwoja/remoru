@@ -17,6 +17,9 @@ import {
 } from "../core";
 import type {
   ActiveRun,
+  AiCommand,
+  AiCommands,
+  AiCommandsResponse,
   AiModel,
   AiModels,
   AiModelsResponse,
@@ -81,6 +84,8 @@ export interface ChatUiOptions {
   onSlashCommand?: (text: string) => string | null;
   /** 入力中の `/` コマンドの候補（↑↓・Enter・Tab・クリックで選ぶ）。入力全体を置き換える形で返す */
   getSlashSuggestions?: (text: string) => SlashSuggestion[];
+  /** ハーネス側で使えるスラッシュコマンドが取れたら知らせる（セッションごとに差し替わる） */
+  onHarnessSlashCommands?: (commands: ReadonlyArray<AiCommand>) => void;
   getThreadLabel?: (sessionId?: string) => string;
   onSelectThread?: (sessionId: string) => void;
 }
@@ -224,6 +229,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   let suppressEffortClick = false;
   const modelsByHarness = new Map<HarnessKind, AiModel[]>();
   let modelsReqSeq = 0;
+  let commandsReqSeq = 0;
 
   let runOutcome: RunOutcome | null = null;
   let truncatedNotice = false;
@@ -562,11 +568,32 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     syncComposerState();
   }
 
+  /** このセッションのワークツリーで使えるハーネス側コマンドを取る（候補表示用） */
+  function fetchHarnessCommands(): void {
+    const sessionId = currentSessionId;
+    const reqSeq = ++commandsReqSeq;
+    options.onHarnessSlashCommands?.([]);
+    if (!sessionId || !options.isConnected()) return;
+    const payload: AiCommands = { sessionId };
+    void transport
+      .request<AiCommandsResponse>("ai.commands", payload)
+      .then((res) => {
+        if (disposed || reqSeq !== commandsReqSeq || sessionId !== currentSessionId) return;
+        const list = res && Array.isArray(res.commands) ? res.commands : [];
+        options.onHarnessSlashCommands?.(list);
+      })
+      .catch(() => {
+        if (disposed || reqSeq !== commandsReqSeq || sessionId !== currentSessionId) return;
+        options.onHarnessSlashCommands?.([]);
+      });
+  }
+
   function fetchModelsForHarness(
     harness: HarnessKind,
     savedForSession: SavedChatSelection | null,
     persist = false,
   ): void {
+    fetchHarnessCommands();
     if (!options.isConnected()) return;
     const reqSeq = ++modelsReqSeq;
     const payload: AiModels = { harness };
