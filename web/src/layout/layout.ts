@@ -370,18 +370,9 @@ export function initUi(options: UiOptions = {}): UiController {
   // ハーネス側のスラッシュコマンド（セッションごとに差し替わる）
   let harnessSlashCommands: ReadonlyArray<AiCommand> = [];
   const slashCommand = (text: string): string | null =>
-    handleSlashCommand(text, {
-      settings,
-      harnessCommands: harnessSlashCommands,
-      msg,
-      applyAllI18n: () => applyI18n(),
-      applyFontSize,
-      applyTheme,
-      onLangChange: options.onLangChange,
-      onForgetToken: options.onForgetToken,
-    });
+    handleSlashCommand(text, { harnessCommands: harnessSlashCommands, msg });
   const slashSuggestions = (text: string) =>
-    listSlashSuggestions(text, { settings, msg, harnessCommands: harnessSlashCommands });
+    listSlashSuggestions(text, { harnessCommands: harnessSlashCommands });
   const isConnected = (): boolean => connected;
   const repoAddModal = mountRepoAddModal({ signal, client, modals, msg, isConnected, getRepos: () => repos });
   const treeCreateModal = mountTreeCreateModal({

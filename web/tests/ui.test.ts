@@ -452,122 +452,69 @@ describe("Web UI (#9)", () => {
     });
   });
 
-  describe("7. 設定はスラッシュコマンドで即時反映・localStorage 永続化（旧 SCR-014 モーダルの後継）", () => {
-    it("言語・文字サイズ・テーマが /lang /font /theme で即反映され localStorage(remoru.ui) に残り再読込で復元される", () => {
+  describe("7. 設定の復元とスラッシュコマンド（ハーネス側のみ）", () => {
+    it("言語・文字サイズ・テーマは localStorage(remoru.ui) から復元され、送信は Enter のみ", () => {
+      localStorage.setItem(
+        "remoru.ui",
+        JSON.stringify({ lang: "en", fontSize: "large", theme: "dark" }),
+      );
       ui = initUi({});
 
-      // 言語を en へ
-      const langMsg = ui.handleSlashCommand("/lang en")!;
-      expect(langMsg).toContain("en");
       expect(document.documentElement.lang).toBe("en");
-
-      // 文字サイズを small / medium / large で切替
-      ui.handleSlashCommand("/font small");
-      expect(document.documentElement.dataset.fs).toBe("small");
-      ui.handleSlashCommand("/font large");
       expect(document.documentElement.dataset.fs).toBe("large");
-
-      // テーマを light / dark / system で切替
-      ui.handleSlashCommand("/theme dark");
       expect(document.documentElement.dataset.theme).toBe("dark");
-      ui.handleSlashCommand("/theme light");
-      expect(document.documentElement.dataset.theme).toBe("light");
-      ui.handleSlashCommand("/theme system");
-      expect(document.documentElement.dataset.theme).toBe("system");
+      expect("sendKey" in ui.getSettings()).toBe(false);
 
       // 送信は Enter のみ（修飾キー付きは改行）
       expect(ui.shouldSend(new KeyboardEvent("keydown", { key: "Enter" }))).toBe(true);
       expect(ui.shouldSend(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }))).toBe(false);
       expect(ui.shouldSend(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true }))).toBe(false);
-
-      // localStorage の remoru.ui に保存されている
-      const saved = JSON.parse(localStorage.getItem("remoru.ui")!);
-      expect(saved).toMatchObject({
-        lang: "en",
-        fontSize: "large",
-        theme: "system",
-      });
-      expect(saved.sendKey).toBeUndefined();
-
-      // 再初期化して復元されること
-      ui.destroy();
-      loadBodyFromIndexHtml();
-      ui = initUi({});
-      expect(document.documentElement.lang).toBe("en");
-      expect(document.documentElement.dataset.fs).toBe("large");
-      expect(document.documentElement.dataset.theme).toBe("system");
-      expect("sendKey" in ui.getSettings()).toBe(false);
     });
 
-    it("引数なしは現在値と候補、不正な値・不明なコマンドは変えずに案内を返す", () => {
+    it("ローカルコマンドは無く、未知の / は案内を返し通常文は null", () => {
       ui = initUi({});
 
-      // /settings は無い（各コマンドの引数なしで現在値を出す）
-      const unknown = ui.handleSlashCommand("/settings")!;
-      expect(unknown).toContain("/settings");
-      expect(unknown).toContain("不明なコマンド");
-      // /send も無い（送信は Enter のみ）
-      expect(ui.handleSlashCommand("/send enter")).toContain("不明なコマンド");
-
-      expect(ui.handleSlashCommand("/theme")).toContain("system");
-      expect(ui.handleSlashCommand("/theme bogus")).toContain("bogus");
+      for (const cmd of ["/lang ja", "/theme", "/font small", "/help", "/forget-token", "/settings", "/send enter", "/nope"]) {
+        const msg = ui.handleSlashCommand(cmd)!;
+        expect(msg).toContain("不明なコマンド");
+        expect(msg).toContain(cmd.split(" ")[0]);
+      }
+      // 設定は変わらない
+      expect(ui.getSettings().lang).toBe("ja");
       expect(ui.getSettings().theme).toBe("system");
-
-      expect(ui.handleSlashCommand("/nope")).toContain("/nope");
       expect(ui.handleSlashCommand("ふつうの文")).toBeNull();
     });
 
-    it("`/` 入力中の候補がコマンドと引数を返し、現在の値も分かる", () => {
+    it("`/` 入力中の候補はハーネス側コマンドだけ（何も無ければ空）", () => {
       ui = initUi({});
 
-      const all = ui.getSlashSuggestions("/");
-      expect(all.map((s) => s.label)).toEqual([
-        "/help",
-        "/lang ja|en",
-        "/font small|medium|large",
-        "/theme light|dark|system",
-        "/forget-token",
-      ]);
-      // 引数が要るコマンドは末尾の空白まで補完して引数候補に進む
-      expect(all.find((s) => s.label.startsWith("/lang"))?.insertText).toBe("/lang ");
-      expect(all.find((s) => s.label === "/help")?.detail).toContain("使い方");
-
-      expect(ui.getSlashSuggestions("/l").map((s) => s.label)).toEqual(["/lang ja|en"]);
-      expect(ui.getSlashSuggestions("/lang ").map((s) => s.insertText)).toEqual(["/lang ja", "/lang en"]);
-      expect(ui.getSlashSuggestions("/lang j").map((s) => s.insertText)).toEqual(["/lang ja"]);
-      expect(ui.getSlashSuggestions("/theme d").map((s) => s.insertText)).toEqual(["/theme dark"]);
-      // 現在の値には印が付く
-      expect(ui.getSlashSuggestions("/lang ja")[0].detail).toBe(t("ja", "slash.current"));
-
-      expect(ui.getSlashSuggestions("/nope")).toEqual([]);
-      expect(ui.getSlashSuggestions("/help x")).toEqual([]);
-      expect(ui.getSlashSuggestions("ふつうの文")).toEqual([]);
+      expect(ui.getSlashSuggestions("/")).toEqual([]);
+      expect(ui.getSlashSuggestions("/lang")).toEqual([]);
       expect(ui.getSlashSuggestions("")).toEqual([]);
     });
 
-    it("ハーネス側コマンドが候補に出て、実行は素通し（null）し、ローカルと重なる名前はローカル優先", () => {
+    it("ハーネス側コマンドが候補に出て、実行は素通し（null）になる", () => {
       ui = initUi({});
       ui.setHarnessSlashCommands([
         { name: "skill:foo", description: "foo のスキル", source: "skill" },
         { name: "fix-tests", description: "テストを直す", source: "prompt" },
-        { name: "lang", description: "ローカルと重なる", source: "extension" },
+        { name: "lang", description: "拡張の言語コマンド", source: "extension" },
       ]);
 
       const all = ui.getSlashSuggestions("/");
-      expect(all.map((s) => s.label)).toContain("/skill:foo");
+      expect(all.map((s) => s.label)).toEqual(["/skill:foo", "/fix-tests", "/lang"]);
       expect(all.find((s) => s.label === "/skill:foo")).toMatchObject({
         insertText: "/skill:foo ",
         detail: "foo のスキル",
       });
-      // /lang はローカル側だけ出て重複しない
-      expect(all.filter((s) => s.label.startsWith("/lang"))).toHaveLength(1);
       expect(ui.getSlashSuggestions("/skill").map((s) => s.label)).toEqual(["/skill:foo"]);
       expect(ui.getSlashSuggestions("/fix-tests x")).toEqual([]);
+      expect(ui.getSlashSuggestions("ふつうの文")).toEqual([]);
 
       // ハーネス側はローカルで処理せず AI へ送る
       expect(ui.handleSlashCommand("/skill:foo やって")).toBeNull();
       expect(ui.handleSlashCommand("/fix-tests")).toBeNull();
-      expect(ui.handleSlashCommand("/lang ja")).not.toBeNull();
+      expect(ui.handleSlashCommand("/lang ja")).toBeNull();
       expect(ui.handleSlashCommand("/nope")).toContain("不明なコマンド");
     });
 
@@ -577,18 +524,6 @@ describe("Web UI (#9)", () => {
       expect(document.getElementById("settings")).toBeNull();
     });
 
-    it("/forget-token で localStorage / sessionStorage の remoru.token を消す", () => {
-      localStorage.setItem("remoru.token", "secret-tok");
-      sessionStorage.setItem("remoru.token", "secret-tok");
-      const onForgetToken = vi.fn();
-
-      ui = initUi({ onForgetToken });
-      ui.handleSlashCommand("/forget-token");
-
-      expect(localStorage.getItem("remoru.token")).toBeNull();
-      expect(sessionStorage.getItem("remoru.token")).toBeNull();
-      expect(onForgetToken).toHaveBeenCalledTimes(1);
-    });
   });
 
   describe("7b. SCR-008 リポジトリ登録（設定の後ろにあったケース）", () => {
@@ -652,9 +587,9 @@ describe("Web UI (#9)", () => {
       expect(modal.classList.contains("open")).toBe(false);
     });
 
-    it("トークン削除は /forget-token で行う（旧ボタンのケースは上の describe で確認済み）", () => {
+    it("/forget-token も無く、不明なコマンドとして案内される", () => {
       ui = initUi({});
-      expect(ui.handleSlashCommand("/forget-token")).toBe(t("ja", "slash.forgotToken"));
+      expect(ui.handleSlashCommand("/forget-token")).toContain("不明なコマンド");
     });
   });
 
@@ -947,7 +882,7 @@ describe("Web UI (#9)", () => {
       expect(filesBody.querySelector(".ed-text")).toBeNull();
 
       // B の読み込み中に言語を en へ変更
-      ui.handleSlashCommand("/lang en");
+      ui.setSettings({ lang: "en" });
 
       // A のファイル・ファイル一覧・スレッドが再描画されないこと
       expect(filesBody.textContent).not.toContain("only-in-a.ts");
@@ -1006,7 +941,7 @@ describe("Web UI (#9)", () => {
       expect(filesBody.childElementCount).toBe(0);
 
       // 言語変更しても A のファイルや一覧が復活しないこと
-      ui.handleSlashCommand("/lang en");
+      ui.setSettings({ lang: "en" });
       expect(filesBody.childElementCount).toBe(0);
       expect(filesBody.textContent).not.toContain("only-in-a.ts");
       expect(filesBody.querySelector(".ed-text")).toBeNull();
@@ -1208,12 +1143,12 @@ describe("Web UI (#9)", () => {
       expect(indexHtml).not.toContain("fonts.gstatic.com");
     });
 
-    it("指摘5: 言語切替は /lang コマンドで行い、言語ボタンは無い", () => {
+    it("指摘5: 言語ボタンは無く、言語は設定（setSettings）で切り替わる", () => {
       expect(document.getElementById("langSwitch")).toBeNull();
       ui = initUi({});
-      ui.handleSlashCommand("/lang en");
+      ui.setSettings({ lang: "en" });
       expect(document.documentElement.lang).toBe("en");
-      ui.handleSlashCommand("/lang ja");
+      ui.setSettings({ lang: "ja" });
       expect(document.documentElement.lang).toBe("ja");
     });
   });

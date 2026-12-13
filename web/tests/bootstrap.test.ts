@@ -280,8 +280,8 @@ describe("M2 の起動結線", () => {
       t("ja", "conn.title"),
     );
 
-    // スラッシュコマンドで英語へ切替
-    mod.ui.handleSlashCommand("/lang en");
+    // 設定で英語へ切替
+    mod.ui.setSettings({ lang: "en" });
 
     // 保存キーが remoru.ui.lang に一本化されていること
     const saved = JSON.parse(localStorage.getItem(UI_STORAGE_KEY) ?? "{}") as Record<
@@ -387,7 +387,7 @@ describe("M2 の起動結線", () => {
     );
 
     // 再取得中に日本語へ戻すと即座に日本語へ切り替わること
-    mod.ui.handleSlashCommand("/lang ja");
+    mod.ui.setSettings({ lang: "ja" });
     expect(threadEl.querySelector('[data-role="hist-reloading"]')?.textContent).toBe(
       t("ja", "hist.reloading"),
     );
@@ -404,9 +404,9 @@ describe("M2 の起動結線", () => {
     mountIndexBody();
     globalThis.WebSocket = BootstrapFakeWebSocket as unknown as typeof WebSocket;
 
-    // 1回目の起動でスラッシュコマンドから英語を保存
+    // 1回目の起動で設定から英語を保存
     const first = await import("../src/main");
-    first.ui.handleSlashCommand("/lang en");
+    first.ui.setSettings({ lang: "en" });
     first.historyView?.dispose();
     first.connectView.dispose();
     first.ui.destroy();
@@ -655,11 +655,7 @@ describe("M2 の起動結線", () => {
       document.querySelector('.worktree[data-repo="repo-1"][data-branch="main"]'),
     ).not.toBeNull();
 
-    // /forget-token でトークン削除＋切断される
-    mod.ui.handleSlashCommand("/forget-token");
-    expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
-    expect(ws.readyState).toBe(BootstrapFakeWebSocket.CLOSED);
-    expect(connEl.classList.contains("off")).toBe(true);
+
   });
 
   it("12. 起動コード経由でワークツリー選択すると historyView.load と shellUi.setSession が両方呼ばれ ! 入力が shell.exec になる", async () => {
@@ -1008,12 +1004,12 @@ describe("M2 の起動結線", () => {
       error: null,
     });
 
-    // シェルモードに入り、スラッシュコマンドから英語へ切替える
+    // シェルモードに入り、設定から英語へ切替える
     const input = document.getElementById("input") as HTMLTextAreaElement;
     input.value = "!pwd";
     input.dispatchEvent(new Event("input", { bubbles: true }));
 
-    mod.ui.handleSlashCommand("/lang en");
+    mod.ui.setSettings({ lang: "en" });
     await Promise.resolve();
 
     const saved = JSON.parse(localStorage.getItem(UI_STORAGE_KEY) ?? "{}") as Record<
@@ -1211,7 +1207,7 @@ describe("M2 の起動結線", () => {
     expect(threadEl.querySelector('[data-shell-ui="1"][data-run-id="run-still-running"]')).not.toBeNull();
 
     // 再接続後に言語を変更しても履歴ビュー再描画で重複しない
-    mod.ui.handleSlashCommand("/lang en");
+    mod.ui.setSettings({ lang: "en" });
     await Promise.resolve();
     await Promise.resolve();
 

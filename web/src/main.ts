@@ -59,9 +59,6 @@ export const ui = initUi({
       chatUiRef?.submit(text);
     }
   },
-  onForgetToken: () => {
-    bridgeRef?.handleForgetToken();
-  },
   onLangChange: (lang) => {
     store.setLang(lang);
   },
