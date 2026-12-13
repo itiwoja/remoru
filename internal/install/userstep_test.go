@@ -220,3 +220,17 @@ func TestResolveReal(t *testing.T) {
 		t.Fatal("相対")
 	}
 }
+
+// ホームに展開した実行ファイル ~/remoru があると、既定の ~/remoru/repos を作れない。直し方を出し、トークンも作らない。
+func TestUserStepExplainsFileInTheWay(t *testing.T) {
+	tmp := t.TempDir()
+	os.WriteFile(filepath.Join(tmp, "remoru"), []byte("binary"), 0o755)
+	data := filepath.Join(tmp, ".local/share/remoru")
+	_, err := RunUserStep(ctx, stepOpts(data, filepath.Join(tmp, "remoru", "repos")))
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(tmp, "remoru")+" がディレクトリではないファイルです") || !strings.Contains(err.Error(), "--repos-root") {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(data); err == nil {
+		t.Fatal("データディレクトリを作ってしまった")
+	}
+}
