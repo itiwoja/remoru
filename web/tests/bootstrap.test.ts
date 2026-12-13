@@ -434,8 +434,7 @@ describe("M2 の起動結線", () => {
     expect(document.querySelector('[data-role="connect-submit"]')?.textContent).toBe(
       t("en", "conn.connect"),
     );
-    expect(document.getElementById("settings")).toBeNull();
-    expect(document.getElementById("railSettings")).toBeNull();
+    expect(document.getElementById("settingsTitle")?.textContent).toBe(t("en", "settings.title"));
 
     // 接続確立 → セッション選択 → 追加取得ボタンが英語
     const ws1 = BootstrapFakeWebSocket.instances[0];
@@ -553,7 +552,7 @@ describe("M2 の起動結線", () => {
     expect(document.getElementById("thread")?.querySelector(".empty h1")?.textContent).toBe(
       t("en", "chat.empty"),
     );
-    expect(document.getElementById("settings")).toBeNull();
+    expect(document.getElementById("settingsTitle")?.textContent).toBe(t("en", "settings.title"));
 
     // 接続画面の言語ボタンで日本語へ切替 -> remoru.ui.lang に保存され UI も同期する
     document.querySelector<HTMLButtonElement>('.connect-lang-btn[data-lang="ja"]')!.click();
@@ -564,6 +563,7 @@ describe("M2 の起動結線", () => {
     expect(saved.lang).toBe("ja");
     expect(saved.language).toBeUndefined();
     expect(document.documentElement.lang).toBe("ja");
+    expect(document.getElementById("settingsTitle")?.textContent).toBe(t("ja", "settings.title"));
     expect(document.getElementById("thread")?.querySelector(".empty h1")?.textContent).toBe(
       t("ja", "chat.empty"),
     );

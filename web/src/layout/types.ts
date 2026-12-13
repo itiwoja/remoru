@@ -1,6 +1,12 @@
 import type { Lang } from "../core";
 import type {
   AiCommand,
+  AiLoginAnswer,
+  AiLoginStart,
+  AiLoginStepEvent,
+  AiProviderDelete,
+  AiProviderSave,
+  AiProvidersResponse,
   FileEntry,
   FileReadResponse,
   HarnessKind,
@@ -42,6 +48,15 @@ export interface UiClient {
   loadThread?: (sessionId: string) => Promise<HistMessage[]>;
   listFiles?: (sessionId: string, path: string) => Promise<FileEntry[]>;
   readFile?: (sessionId: string, path: string) => Promise<FileReadResponse>;
+  listProviders?: (harness: HarnessKind) => Promise<AiProvidersResponse>;
+  saveProvider?: (req: AiProviderSave) => Promise<AiProvidersResponse>;
+  deleteProvider?: (req: AiProviderDelete) => Promise<AiProvidersResponse>;
+  /** アカウントでのログインを始め、loginId を返す */
+  startLogin?: (req: AiLoginStart) => Promise<string>;
+  answerLogin?: (req: AiLoginAnswer) => Promise<void>;
+  cancelLogin?: (loginId: string) => Promise<void>;
+  /** `ai.login.step` を受け取る。戻り値で受け取りをやめる */
+  onLoginStep?: (listener: (ev: AiLoginStepEvent) => void) => () => void;
 }
 
 export interface UiOptions {
@@ -52,6 +67,11 @@ export interface UiOptions {
   onSelectSession?: (sessionId: string | null, repoId: string, branch: string) => void;
   onSend?: (text: string) => void;
   onLangChange?: (lang: Lang) => void;
+  onForgetToken?: () => void;
+  /** ホストで使えるハーネス（プロバイダーの登録先）。省略時は登録できない */
+  getHarnesses?: () => ReadonlyArray<HarnessKind>;
+  /** プロバイダーを登録・削除したとき（モデルの一覧を取り直す） */
+  onProvidersChanged?: () => void;
 }
 
 /** 入力中のスラッシュコマンドの補完候補 */
@@ -80,6 +100,7 @@ export interface UiController {
   openRepoAddModal: (opener?: HTMLElement | null) => void;
   openTreeCreateModal: (repoId: string, opener?: HTMLElement | null) => void;
   openDeleteConfirmModal: (target: DeleteTarget, opener?: HTMLElement | null) => void;
+  openSettingsModal: (opener?: HTMLElement | null, tab?: "general" | "providers") => void;
   /** `/` 始まりの入力を設定として処理し、案内文を返す。対象外なら null */
   handleSlashCommand: (text: string) => string | null;
   /** 入力中のスラッシュコマンドの補完候補（コマンド名と、その引数） */

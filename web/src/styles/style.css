@@ -602,6 +602,82 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 .modal-warning { margin: 0; font-size: 13px; color: var(--text-2); line-height: 1.6; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
+/* ---------- 設定：左にタブ、右に中身 ---------- */
+.settings-modal { max-width: 720px; }
+.settings-wrap { display: grid; grid-template-columns: 168px 1fr; height: min(560px, calc(100vh - 120px)); }
+.settings-nav { display: flex; flex-direction: column; gap: 2px; padding: 10px; border-right: 1px solid var(--border); background: var(--sidebar); }
+.settings-nav button {
+  display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 8px;
+  color: var(--text-2); font-size: 13px; text-align: left;
+}
+.settings-nav button:hover { background: var(--panel-2); color: var(--text); }
+.settings-nav button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-hover); box-shadow: inset 2px 0 0 var(--accent); }
+.settings-nav svg { width: 15px; height: 15px; flex: none; }
+.settings-pane { min-width: 0; overflow-y: auto; }
+.settings-pane[hidden] { display: none; }
+
+.field-label { font-size: 13px; margin-bottom: 4px; }
+.field-desc { font-size: 12px; color: var(--text-3); margin-bottom: 12px; line-height: 1.55; }
+.segmented { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; }
+.segmented button { position: relative; z-index: 1; padding: 8px; border-radius: 7px; color: var(--text-2); font-size: 12.5px; transition: color .2s; }
+.segmented button[aria-pressed="true"] { color: var(--accent); font-weight: 600; background: var(--panel); box-shadow: 0 1px 3px rgba(60, 30, 15, .12); }
+.lang-thumb { border-radius: 7px; background: var(--panel); box-shadow: 0 1px 3px rgba(60, 30, 15, .12); }
+.setting-group { margin-bottom: 22px; }
+.setting-group:last-child { margin-bottom: 4px; }
+.segmented.cols3 { grid-template-columns: 1fr 1fr 1fr; }
+
+/* ---------- 設定：プロバイダー ---------- */
+.provider-status, .provider-notice {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 14px;
+  padding: 8px 10px; border-radius: 8px; font-size: 12.5px;
+  background: var(--panel-2); color: var(--text-2);
+}
+.provider-status[hidden], .provider-notice[hidden] { display: none; }
+.provider-status span { flex: 1; min-width: 0; }
+.provider-notice { color: var(--add); }
+.provider-list { display: flex; flex-direction: column; gap: 6px; }
+.provider-empty {
+  padding: 12px; border-radius: 10px; border: 1px dashed var(--border);
+  color: var(--text-3); font-size: 12.5px; text-align: center;
+}
+.provider-row { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.provider-row[data-open="true"] { border-color: var(--accent-line); }
+.provider-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 12px; min-height: 44px; }
+.provider-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.provider-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.provider-meta { font: 11.5px var(--mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.provider-badge {
+  flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11px;
+  border: 1px solid var(--border); color: var(--text-3); white-space: nowrap;
+}
+.provider-badge[data-status="api_key"], .provider-badge[data-status="oauth"] { color: var(--add); border-color: currentColor; }
+.provider-badge[data-status="env"] { color: var(--text-2); }
+.provider-actions { display: flex; gap: 6px; flex: none; }
+.provider-actions .btn { padding: 4px 10px; font-size: 12px; }
+.provider-actions .btn[data-confirm="true"] { background: var(--del); border-color: var(--del); color: var(--accent-text); }
+.provider-keyform { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+.provider-keyform-row { display: flex; gap: 6px; }
+.provider-keyform-row .field-input { flex: 1; min-width: 0; }
+.provider-login { display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px; }
+.provider-login-hint { margin: 0; font-size: 12px; color: var(--text-3); line-height: 1.5; }
+.provider-login-block { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 8px; background: var(--code-bg); }
+.provider-login-text { font-size: 12.5px; color: var(--text-2); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.provider-login-line { display: flex; align-items: center; gap: 6px; }
+.provider-login-line .field-input { flex: 1; min-width: 0; }
+.provider-login-url { flex: 1; min-width: 0; font: 11.5px var(--mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.provider-login-code { flex: 1; font: 600 20px var(--mono); letter-spacing: 0.08em; color: var(--text); user-select: all; }
+.provider-login-line .btn { padding: 4px 10px; font-size: 12px; text-decoration: none; }
+.provider-login-options { display: flex; flex-direction: column; gap: 6px; }
+.provider-login-options .btn { justify-content: flex-start; text-align: left; flex-direction: column; align-items: flex-start; gap: 2px; }
+.provider-login-options small { font-size: 11.5px; color: var(--text-3); }
+.provider-login-progress { font-size: 12px; color: var(--text-3); }
+.provider-login-actions { display: flex; justify-content: flex-end; }
+.provider-login-actions .btn { padding: 4px 10px; font-size: 12px; }
+.provider-add { margin-top: 8px; }
+.provider-form { margin-top: 10px; padding: 14px; border: 1px solid var(--accent-line); border-radius: 10px; background: var(--bg); }
+.provider-form[hidden] { display: none; }
+.field-input.mono { font-family: var(--mono); font-size: 12.5px; }
+textarea.field-input { resize: vertical; min-height: 64px; line-height: 1.5; }
 
 /* ---------- 右：ファイル ---------- */
 .files {

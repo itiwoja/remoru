@@ -71,6 +71,14 @@ func (f *fakeHarness) Models(context.Context) ([]protocol.AiModel, error) {
 func (f *fakeHarness) Commands(context.Context, string) ([]protocol.AiCommand, error) {
 	return nil, nil
 }
+func (f *fakeHarness) Providers(context.Context) (protocol.AiProvidersResponse, error) {
+	return protocol.AiProvidersResponse{}, nil
+}
+func (f *fakeHarness) SaveProvider(context.Context, protocol.AiProviderSave) error { return nil }
+func (f *fakeHarness) DeleteProvider(context.Context, string) error                { return nil }
+func (f *fakeHarness) Login(context.Context, string, harness.LoginIO) error {
+	return harness.Errorf(harness.KindInvalidParam, "unused")
+}
 func (f *fakeHarness) Start(req harness.RunRequest) (*harness.Run, error) {
 	f.mu.Lock()
 	f.reqs = append(f.reqs, req)

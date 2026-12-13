@@ -18,6 +18,11 @@ export type ToolState = "running" | "done" | "failed";
 export type Part = { "kind": "text", text: string, } | { "kind": "tool", toolId: string, name: string, summary: string, state: ToolState, } | { "kind": "file_edit", path: string, added: number, removed: number, };
 
 /**
+ * アカウントでのログインの進み具合（`ai.login.step` の `step`）。
+ */
+export type AiLoginStep = { "kind": "url", url: string, instructions: string, } | { "kind": "device_code", url: string, code: string, } | { "kind": "prompt", promptId: string, input: "text" | "secret" | "select", message: string, placeholder: string, options: AiLoginOption[], } | { "kind": "prompt_closed", promptId: string, } | { "kind": "info", message: string, links: AiLoginLink[], } | { "kind": "progress", message: string, } | { "kind": "done", status: "completed" | "cancelled" | "failed", error: string | null, };
+
+/**
  * エラーコードごとの `details` の形。
  */
 export type ErrorDetails = FileConflictDetails | SessionExistsDetails | CloneFailedDetails;
@@ -71,6 +76,151 @@ export interface AiCommand {
  */
 export interface AiCommandsResponse {
   commands: AiCommand[];
+}
+/**
+ * AiProviders は `ai.providers` の data。
+ */
+export interface AiProviders {
+  harness: HarnessKind;
+}
+/**
+ * AiKeyStatus はプロバイダのクレデンシャルの状態。キーそのものはクライアントへ返さない。
+ */
+/**
+ * API キーをハーネスの保存先に登録してある
+ */
+export const AiKeyStatusAPIKey = "api_key";
+/**
+ * ハーネス自身のログイン（OAuth など）で登録してある
+ */
+export const AiKeyStatusOAuth = "oauth";
+/**
+ * ホストの環境変数で渡されている
+ */
+export const AiKeyStatusEnv = "env";
+/**
+ * 登録していない
+ */
+export const AiKeyStatusNone = "none";
+export type AiKeyStatus = typeof AiKeyStatusAPIKey | typeof AiKeyStatusOAuth | typeof AiKeyStatusEnv | typeof AiKeyStatusNone;
+/**
+ * AiProvider は `ai.providers` の応答に入るプロバイダ1件。
+ */
+export interface AiProvider {
+  id: string;
+  name: string;
+  /**
+   * ユーザーが登録したプロバイダ（接続先とモデルを自分で決めたもの）なら true
+   */
+  custom: boolean;
+  keyStatus: AiKeyStatus;
+  /**
+   * 以下はカスタムのときだけ。組み込みは null と空
+   */
+  baseUrl: string | null;
+  api: string | null;
+  models: string[];
+  /**
+   * 組み込みで API キーを登録できるなら true（カスタムは false）
+   */
+  apiKey: boolean;
+  /**
+   * アカウントでログインできるときのハーネスの表記。できなければ null
+   */
+  loginLabel: string | null;
+}
+/**
+ * AiProvidersResponse は `ai.providers` の応答の data（`ai.provider.save`・`ai.provider.delete` の応答も同じ形）。
+ */
+export interface AiProvidersResponse {
+  providers: AiProvider[];
+  /**
+   * カスタムで選べる API の形式
+   */
+  customApis: string[];
+}
+/**
+ * AiCustomProvider は `ai.provider.save` でカスタムを登録・変更するときの中身。
+ */
+export interface AiCustomProvider {
+  name: string;
+  baseUrl: string;
+  api: string;
+  models: string[];
+}
+/**
+ * AiProviderSave は `ai.provider.save` の data。
+ */
+export interface AiProviderSave {
+  harness: HarnessKind;
+  id: string;
+  /**
+   * 組み込みでは必須。カスタムで null なら登録済みのキーを残す
+   */
+  apiKey: string | null;
+  /**
+   * カスタムのときだけ。null なら組み込みのキーの登録
+   */
+  custom: AiCustomProvider | null;
+}
+/**
+ * AiProviderDelete は `ai.provider.delete` の data。
+ */
+export interface AiProviderDelete {
+  harness: HarnessKind;
+  id: string;
+}
+/**
+ * AiLoginStart は `ai.login.start` の data。
+ */
+export interface AiLoginStart {
+  harness: HarnessKind;
+  providerId: string;
+}
+/**
+ * AiLoginStartResponse は `ai.login.start` の応答の data。
+ */
+export interface AiLoginStartResponse {
+  loginId: string;
+}
+/**
+ * AiLoginOption は入力の求め（select）の選択肢。
+ */
+export interface AiLoginOption {
+  id: string;
+  label: string;
+  description: string;
+}
+/**
+ * AiLoginLink は案内に付くリンク。
+ */
+export interface AiLoginLink {
+  url: string;
+  label: string;
+}
+/**
+ * AiLoginStepEvent は `ai.login.step` の data。
+ */
+export interface AiLoginStepEvent {
+  loginId: string;
+  step: AiLoginStep;
+}
+/**
+ * AiLoginAnswer は `ai.login.answer` の data。
+ */
+export interface AiLoginAnswer {
+  loginId: string;
+  promptId: string;
+  /**
+   * select は選んだ id
+   */
+  value: string;
+}
+/**
+ * AiLoginCancel は `ai.login.cancel` の data。
+ */
+export interface AiLoginCancel {
+  loginId: string;
 }
 /**
  * ChatSend は `chat.send` の data。

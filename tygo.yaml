@@ -8,6 +8,7 @@ packages:
       - part.go
       - details.go
       - harness.go
+      - login.go
     type_mappings:
       jsontext.Value: unknown
     frontmatter: |
@@ -28,6 +29,11 @@ packages:
        * AI の応答のパート。`chat.chunk` の `part` と `hist.load` の `messages[].parts[]` で同じ形を使う。
        */
       export type Part = { "kind": "text", text: string, } | { "kind": "tool", toolId: string, name: string, summary: string, state: ToolState, } | { "kind": "file_edit", path: string, added: number, removed: number, };
+
+      /**
+       * アカウントでのログインの進み具合（`ai.login.step` の `step`）。
+       */
+      export type AiLoginStep = { "kind": "url", url: string, instructions: string, } | { "kind": "device_code", url: string, code: string, } | { "kind": "prompt", promptId: string, input: "text" | "secret" | "select", message: string, placeholder: string, options: AiLoginOption[], } | { "kind": "prompt_closed", promptId: string, } | { "kind": "info", message: string, links: AiLoginLink[], } | { "kind": "progress", message: string, } | { "kind": "done", status: "completed" | "cancelled" | "failed", error: string | null, };
 
       /**
        * エラーコードごとの `details` の形。
