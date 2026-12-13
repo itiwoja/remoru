@@ -58,6 +58,7 @@ sudo remoru host install
 | `--data-dir <パス>` | データの置き場（既定 `~/.local/share/remoru`） |
 | `--repos-root <パス>` | リポジトリの置き場（既定 `~/remoru/repos`） |
 | `--no-serve` | `tailscale serve` をしない（サービスは起動する） |
+| `--serve-port <番号>` | `tailscale serve` で公開する HTTPS のポート（既定 443）。待ち受けるポートとは別の番号にする |
 | `--no-wsl-task` | WSL2 で Windows のタスクを登録しない |
 
 WSL2 のデータとリポジトリは、`/mnt/c` などの Windows のドライブではなく、WSL2 の中（`~` の下）に置きます。
@@ -86,6 +87,8 @@ WSL2 のホストは、Windows がスリープ・休止・ログオフしてい�
 | バックアップを取る | `remoru host dump --out backup.db`（動かしたままで取れる） |
 | スレッドを人が読める形で書き出す | `remoru host export --out remoru-export` |
 | データが壊れていないか調べる | `remoru host verify` |
+
+Tailscale の HTTPS の 443 番をすでに別のサービスに使っていると、`install` はその設定を上書きせず、`tailscale serve` をしないで続けます。表示された `--serve-port`（例：`sudo remoru host install --serve-port 8443`）でやり直すと、そのポートで公開し、Web のリンクも `https://<マシン名>.<tailnet>.ts.net:8443/` になります。いまの公開の設定は `tailscale serve status` で見られます。
 
 バックアップから戻すときは、`sudo systemctl stop remoru` で止めてから `~/.local/share/remoru/remoru.db` を置き換え、横の `remoru.db-wal`・`remoru.db-shm` を消して `sudo systemctl start remoru` します。
 

@@ -67,9 +67,11 @@ func Token(args []string, env Env, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		origin, ok := webOrigin()
-		if !ok {
-			origin = localOrigin(port)
+		origin := localOrigin(port)
+		if origins, ok := servedOrigins(port); len(origins) > 0 {
+			origin = origins[0]
+		} else if ok {
+			fmt.Fprintf(stderr, "tailscale serve でポート %d を公開していないため、このホストでしか開けないリンクを出します。ほかの端末から使うには `sudo remoru host install` で公開してください。\n", port)
 		}
 		fmt.Fprintln(stdout, tokenLink(origin, t.Raw()))
 		fmt.Fprintln(stderr, "このリンクにはトークンが含まれます。人に送らないでください。")
