@@ -49,7 +49,6 @@ export interface UiOptions {
   manageThread?: boolean;
   manageFiles?: boolean;
   onOpenFile?: (path: string) => void;
-  onForgetToken?: () => void;
   onSelectSession?: (sessionId: string | null, repoId: string, branch: string) => void;
   onSend?: (text: string) => void;
   onLangChange?: (lang: Lang) => void;

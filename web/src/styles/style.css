@@ -602,7 +602,6 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 .modal-warning { margin: 0; font-size: 13px; color: var(--text-2); line-height: 1.6; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
-/* 設定は入力欄のスラッシュコマンド（/theme など）で変える。旧モーダル用の組立部品は残さない */
 
 /* ---------- 右：ファイル ---------- */
 .files {
