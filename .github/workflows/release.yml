@@ -14,14 +14,12 @@ env:
 
 jobs:
   host-linux:
-    # glibc 2.35 以降で動かすため 22.04 でビルドする
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v6
         with:
-          key: release-host
+          go-version-file: go.mod
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -31,80 +29,31 @@ jobs:
         working-directory: web
         run: npm ci && npm run build
       - name: ホストのビルド
-        run: cargo build -p remoru-host --release --locked
-      - name: まとめる
+        # cgo を使わず静的にビルドする（glibc の版を問わない）
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
         run: |
           ver="${VERSION#v}"; [[ "$GITHUB_REF" == refs/tags/v* ]] || ver="${ver:0:7}"
-          mkdir -p dist/pkg
-          cp target/release/remoru-host dist/pkg/remoru
+          echo "VER=$ver" >> "$GITHUB_ENV"
+          go build -trimpath -ldflags "-s -w -X main.version=${ver}" -o dist/pkg/remoru ./cmd/remoru
+      - name: 静的リンクか
+        run: file dist/pkg/remoru | tee /dev/stderr | grep -q "statically linked"
+      - name: まとめる
+        run: |
           cp docs/setup.md dist/pkg/
-          tar -C dist/pkg -czf "dist/remoru-${ver}-x86_64-linux.tar.gz" remoru setup.md
+          tar -C dist/pkg -czf "dist/remoru-${VER}-x86_64-linux.tar.gz" remoru setup.md
       - uses: actions/upload-artifact@v7
         with:
           name: host-linux
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  client-linux:
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: システムライブラリ
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libfontconfig-dev
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-client-linux
-      - name: exe のビルド
-        run: cargo build -p remoru-client --release --locked
-      - name: まとめる
-        run: |
-          ver="${VERSION#v}"; [[ "$GITHUB_REF" == refs/tags/v* ]] || ver="${ver:0:7}"
-          mkdir -p dist
-          tar -C target/release -czf "dist/remoru-client-${ver}-x86_64-linux.tar.gz" remoru-client
-      - uses: actions/upload-artifact@v7
-        with:
-          name: client-linux
-          path: dist/*.tar.gz
-          if-no-files-found: error
-
-  client-windows:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: windows-exe-x86_64-pc-windows-msvc
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-xwin
-      - name: xwin の SDK キャッシュ
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/cargo-xwin
-          key: cargo-xwin-sdk-v1
-      - name: exe のビルド
-        run: cargo xwin build -p remoru-client --release --locked --target x86_64-pc-windows-msvc
-      - name: まとめる
-        run: |
-          ver="${VERSION#v}"; [[ "$GITHUB_REF" == refs/tags/v* ]] || ver="${ver:0:7}"
-          mkdir -p dist
-          (cd target/x86_64-pc-windows-msvc/release && zip -q "$GITHUB_WORKSPACE/dist/remoru-client-${ver}-x86_64-windows.zip" remoru-client.exe)
-      - uses: actions/upload-artifact@v7
-        with:
-          name: client-windows
-          path: dist/*.zip
-          if-no-files-found: error
-
   release:
     # タグの push のときだけ下書きのリリースを作る（workflow_dispatch はビルドの確認だけ）
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [host-linux, client-linux, client-windows]
+    needs: [host-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write

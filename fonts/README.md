@@ -1,7 +1,7 @@
-# 埋め込みフォント（remoru-client）
+# 同梱フォント
 
-`docs/design/03_architecture.md`「技術」の方針に従い、すべて SIL Open Font License 1.1（OFL）のフォントを `ui/theme.slint` から `import` して exe に埋め込む。
-Web（`web/src/style.css` の `@font-face`）も同じファイルを参照し、Vite が `web/dist/assets/` に書き出す（ホストの CSP が外部のフォントを止めるため）。
+`docs/design/03_architecture.md`「技術」の方針に従い、すべて SIL Open Font License 1.1（OFL）のフォントを同梱する。
+Web（`web/src/style.css` の `@font-face`）がこのファイルを参照し、Vite が `web/dist/assets/` に書き出す（ホストの CSP が外部のフォントを止めるため）。exe を作るときも同じファイルを使う。
 
 ## 一覧
 
@@ -27,5 +27,5 @@ uvx --from fonttools pyftsubset /tmp/YujiSyuku-Regular.ttf \
   --text=る \
   --layout-features= \
   --no-hinting \
-  --output-file=crates/remoru-client/fonts/YujiSyuku-ru.ttf
+  --output-file=fonts/YujiSyuku-ru.ttf
 ```

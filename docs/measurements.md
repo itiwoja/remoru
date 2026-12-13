@@ -5,9 +5,9 @@
 | 項目 | 目標 | 測った値 | 日付 | 状態 |
 |---|---|---|---|---|
 | Web の配信サイズ | gzip 後 500KB 以下 | 56.9KB（`web/dist` の全ファイルを `gzip -9` した合計。JS 45.4KB・CSS 7.3KB・HTML 4.2KB） | 2026-12-05 | 満たす |
-| ホストの idle 時のメモリ | 実メモリ 50MB 以下 | 9.6MB（release ビルド、空の DB、起動して 35 秒後の VmRSS） | 2026-12-05 | 満たす（履歴のある DB でも測る） |
-| exe のメモリ | チャットとファイル編集を開いて 80MB 以下 | 参考：Windows 32.0MB（ワーキング セット。プライベート ワーキング セットは 9.5MB。Windows 11 で `2d18049` の exe を起動し、WSL2 のホストに自動接続して 40 秒後。リポジトリ・スレッドなし）。Linux 33.0MB（WSLg で同じ条件の VmRSS、2026-12-05） | 2026-12-06 | 目標の条件（チャットとファイル編集を開く）では未測定 |
-| 再接続 | 通信が戻ってから 30 秒以内 | 参考：通信断をまねた条件で exe 13.5 秒・6.5 秒、Web 4.8 秒（切断が最後まで届かない、いちばん悪い条件）。ホストを止めて起動し直す条件では exe 9.9 秒・5.0 秒、Web 10.0 秒・5.0 秒 | 2026-12-06 | 参考値は満たす。Tailscale を切る条件（`docs/measuring.md` の C）では未測定 |
+| ホストの idle 時のメモリ | 実メモリ 50MB 以下 | 19.8MB（Go 版。配布と同じ `CGO_ENABLED=0`・Web を埋め込んだビルド、空の DB、起動して 35 秒後の VmRSS）。Rust 版は 9.6MB（2026-12-05） | 2026-12-13 | 満たす（履歴のある DB でも測る） |
+| exe のメモリ | チャットとファイル編集を開いて 80MB 以下 | exe を出す版で測る。参考（Rust 版の exe）：Windows 32.0MB（ワーキング セット。プライベート ワーキング セットは 9.5MB。Windows 11 で `2d18049` の exe を起動し、WSL2 のホストに自動接続して 40 秒後。リポジトリ・スレッドなし）。Linux 33.0MB（WSLg で同じ条件の VmRSS、2026-12-05） | 2026-12-06 | 後の版 |
+| 再接続 | 通信が戻ってから 30 秒以内 | 参考：通信断をまねた条件で exe 13.5 秒・6.5 秒、Web 4.8 秒（切断が最後まで届かない、いちばん悪い条件）。ホストを止めて起動し直す条件では exe 9.9 秒・5.0 秒、Web 10.0 秒・5.0 秒 | 2026-12-06 | 参考値は満たす（Rust 版のホスト）。Tailscale を切る条件（`docs/measuring.md` の B）では未測定 |
 | 導入から初回接続 | 10 分以内・手順書 1 ページ | 未測定（手順書は `docs/setup.md` の 1 ページ） | | |
 
 ## 測り方
@@ -22,15 +22,16 @@ cd web/dist && for f in $(find . -type f); do gzip -9 -c "$f" | wc -c; done | pa
 ### ホストの idle 時のメモリ
 
 ```sh
-cargo build -p remoru-host --release
+(cd web && npm ci && npm run build)
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /tmp/remoru ./cmd/remoru
 mkdir -m 700 /tmp/remoru-mem
-REMORU_DATA_DIR=/tmp/remoru-mem REMORU_PORT=4793 timeout 45 target/release/remoru-host host serve &
-sleep 35; grep VmRSS /proc/$(pgrep -x remoru-host)/status
+REMORU_DATA_DIR=/tmp/remoru-mem REMORU_PORT=4793 timeout 45 /tmp/remoru host serve &
+sleep 35; grep VmRSS /proc/$(pgrep -x remoru)/status
 ```
 
 測った環境：WSL2（Linux 6.18）、x86_64。
 
-### exe のメモリ（参考値の測り方）
+### exe のメモリ（Rust 版の参考値の測り方。コードは `v0.1.0-rc.2` のタグにある）
 
 手元の `config.toml` に触れないよう、`XDG_CONFIG_HOME` を一時ディレクトリに向ける。
 
@@ -44,15 +45,15 @@ XDG_CONFIG_HOME=$T/cfg timeout 60 target/release/remoru-client &
 sleep 40; grep VmRSS /proc/$(pgrep -x remoru-client)/status
 ```
 
-### exe のメモリ（Windows の参考値の測り方）
+### exe のメモリ（Rust 版の Windows の参考値の測り方）
 
 WSL2 で release ビルドのホストを `127.0.0.1` で起動し（Windows から WSL2 の localhost に届く）、Windows の `%APPDATA%\remoru\config.toml` を一時的にそのホストへの接続先に差し替えて exe を起動した。40 秒後に PowerShell で `WorkingSet64`・`PrivateMemorySize64` と、性能カウンタ `Process\Working Set - Private`（タスクマネージャーの「メモリ（アクティブなプライベート ワーキング セット）」）を読んだ。設定ファイルは測った後に元へ戻し、ハッシュが同じことを確かめた。
 
 ### 配布のワークフロー
 
-2026-12-05 に main で `workflow_dispatch` を実行し、3 つの成果物ができることを確かめた（host-linux 5.1MB・client-linux 18.9MB・client-windows 14.9MB。いずれも zip 化された artifact の大きさ）。リリースの作成は意図どおり飛ばされた。
+2026-12-05 に main で `workflow_dispatch` を実行し、3 つの成果物ができることを確かめた（Rust 版。host-linux 5.1MB・client-linux 18.9MB・client-windows 14.9MB。いずれも zip 化された artifact の大きさ）。リリースの作成は意図どおり飛ばされた。Go 版に切り替えてからは成果物は host-linux だけになる。
 
-### 再接続（参考値の測り方）
+### 再接続（参考値の測り方。Rust 版のホスト）
 
 Tailscale を使わず、同じ機械（WSL2）の上で測った。ホストを止めると接続がすぐ切れるので、つなぎ直す間隔が上限の 10 秒まで伸びた状態から、ホストが戻ってからの時間を見る。Tailscale を切る条件と違い、届かない相手への試行が止まる時間（最大 10 秒）は含まない。
 
@@ -80,6 +81,6 @@ sudo を使わずに測るため、ホストとクライアントの間に自前
 
 手順の詳細は `docs/measuring.md`。
 
-- **exe のメモリ**：Windows でホストにつなぎ、チャットとファイル編集を開いた状態で、タスクマネージャーの「メモリ（アクティブなプライベート ワーキング セット）」を見る
-- **再接続**：つないだ状態でホストの Tailscale を `sudo tailscale down` → `up` し、戻してから exe と Web の切断バナーが消えるまでの時間を測る
-- **導入から初回接続**：まっさらな WSL2（または Linux）で `docs/setup.md` の 1〜5 を通し、Releases のファイルを取ってきてから exe で初めてつながるまでの時間を測る
+- **再接続**：つないだ状態でホストの Tailscale を `sudo tailscale down` → `up` し、戻してから Web の切断バナーが消えるまでの時間を測る
+- **導入から初回接続**：まっさらな WSL2（または Linux）で `docs/setup.md` の 1〜5 を通し、Releases のファイルを取ってきてから Web で初めてつながるまでの時間を測る
+- **exe のメモリ**：exe を出す版で、Windows でホストにつなぎ、チャットとファイル編集を開いた状態で測る

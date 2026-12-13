@@ -1,19 +1,19 @@
-/* フォントは exe と同じ TTF を同梱する（CSP が外部のフォントを止めるため。crates/remoru-client/fonts/README.md） */
+/* フォントは exe と同じ TTF を同梱する（CSP が外部のフォントを止めるため。fonts/README.md） */
 @font-face {
   font-family: "M PLUS 2";
-  src: url("../../crates/remoru-client/fonts/MPLUS2-wght.ttf") format("truetype");
+  src: url("../../fonts/MPLUS2-wght.ttf") format("truetype");
   font-weight: 100 900;
   font-display: swap;
 }
 @font-face {
   font-family: "M PLUS 1 Code";
-  src: url("../../crates/remoru-client/fonts/MPLUS1Code-wght.ttf") format("truetype");
+  src: url("../../fonts/MPLUS1Code-wght.ttf") format("truetype");
   font-weight: 100 700;
   font-display: swap;
 }
 @font-face {
   font-family: "Yuji Syuku";
-  src: url("../../crates/remoru-client/fonts/YujiSyuku-ru.ttf") format("truetype");
+  src: url("../../fonts/YujiSyuku-ru.ttf") format("truetype");
   unicode-range: U+308B;
   font-display: block;
 }
