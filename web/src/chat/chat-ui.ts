@@ -79,8 +79,18 @@ export interface ChatUiOptions {
    * 戻り値が非 null なら送信せず、その文言を案内として出す。null なら通常どおり送る。
    */
   onSlashCommand?: (text: string) => string | null;
+  /** 入力中の `/` コマンドの候補（↑↓・Enter・Tab・クリックで選ぶ）。入力全体を置き換える形で返す */
+  getSlashSuggestions?: (text: string) => SlashSuggestion[];
   getThreadLabel?: (sessionId?: string) => string;
   onSelectThread?: (sessionId: string) => void;
+}
+
+/** スラッシュコマンドの補完候補1つ */
+export interface SlashSuggestion {
+  /** 選んだときに入力全体を置き換える文字列 */
+  insertText: string;
+  label: string;
+  detail?: string;
 }
 
 export interface ChatUiController {
@@ -219,6 +229,10 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   let truncatedNotice = false;
   // スラッシュコマンドの結果（次の通常送信かセッション切替まで残す）
   let localNotice: string | null = null;
+  // 入力中のスラッシュコマンド候補の表示状態
+  let slashItems: SlashSuggestion[] = [];
+  let slashIndex = 0;
+  let slashSuppressed = false;
 
   let activeRun: LiveChatRun | null = null;
   let editingState: EditingState | null = null;
@@ -242,6 +256,16 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   noticesEl.dataset.role = "chat-notices";
   noticesEl.hidden = true;
   composerEl.insertBefore(noticesEl, composerEl.firstChild);
+
+  // スラッシュコマンドの候補（入力欄の上に浮く）。入力欄の直前に置く
+  const slashMenuEl = document.createElement("div");
+  slashMenuEl.className = "slash-menu";
+  slashMenuEl.id = "chat-slash-menu";
+  slashMenuEl.dataset.role = "chat-slash-menu";
+  slashMenuEl.setAttribute("role", "listbox");
+  slashMenuEl.hidden = true;
+  (inputEl.parentElement ?? composerEl).insertBefore(slashMenuEl, inputEl);
+  inputEl.setAttribute("aria-autocomplete", "list");
 
   const currentLang = (): Lang => langOverride ?? options.getLang();
   const currentPlainHttp = (): boolean =>
@@ -632,6 +656,92 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
     noticesEl.replaceChildren(...items);
     noticesEl.hidden = items.length === 0;
+  }
+
+  function isSlashMenuOpen(): boolean {
+    return !slashMenuEl.hidden && slashItems.length > 0;
+  }
+
+  function hideSlashMenu(): void {
+    slashItems = [];
+    slashMenuEl.hidden = true;
+    slashMenuEl.replaceChildren();
+    inputEl.removeAttribute("aria-expanded");
+    inputEl.removeAttribute("aria-controls");
+    inputEl.removeAttribute("aria-activedescendant");
+  }
+
+  function syncSlashMenuSelection(): void {
+    for (let i = 0; i < slashMenuEl.children.length; i += 1) {
+      const el = slashMenuEl.children[i];
+      if (el instanceof HTMLElement) {
+        el.setAttribute("aria-selected", String(i === slashIndex));
+      }
+    }
+    const selected = slashMenuEl.children[slashIndex];
+    if (selected instanceof HTMLElement) {
+      inputEl.setAttribute("aria-activedescendant", selected.id);
+      try {
+        selected.scrollIntoView?.({ block: "nearest" });
+      } catch {
+        // スクロールできなくても候補の選択自体はできる
+      }
+    }
+  }
+
+  /** 現在の入力から候補を作り直して表示する。候補が無ければ隠す */
+  function refreshSlashMenu(resetIndex = false): void {
+    if (resetIndex) slashIndex = 0;
+    if (!options.getSlashSuggestions || slashSuppressed || isComposing || disposed) {
+      hideSlashMenu();
+      return;
+    }
+    const items = options.getSlashSuggestions(inputEl.value);
+    if (items.length === 0) {
+      hideSlashMenu();
+      return;
+    }
+    slashItems = items;
+    slashIndex = Math.min(Math.max(0, slashIndex), items.length - 1);
+    const buttons = items.map((item, i) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "slash-item";
+      btn.id = `chat-slash-item-${i}`;
+      btn.dataset.role = "chat-slash-item";
+      btn.dataset.index = String(i);
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", String(i === slashIndex));
+      const nameEl = document.createElement("span");
+      nameEl.className = "slash-item-name";
+      nameEl.textContent = item.label;
+      btn.appendChild(nameEl);
+      if (item.detail) {
+        const detailEl = document.createElement("span");
+        detailEl.className = "slash-item-detail";
+        detailEl.textContent = item.detail;
+        btn.appendChild(detailEl);
+      }
+      return btn;
+    });
+    slashMenuEl.replaceChildren(...buttons);
+    slashMenuEl.hidden = false;
+    inputEl.setAttribute("aria-expanded", "true");
+    inputEl.setAttribute("aria-controls", slashMenuEl.id);
+    syncSlashMenuSelection();
+  }
+
+  function applySlashSuggestion(item: SlashSuggestion): void {
+    inputEl.value = item.insertText;
+    slashSuppressed = false;
+    inputEl.focus();
+    try {
+      inputEl.setSelectionRange(item.insertText.length, item.insertText.length);
+    } catch {
+      // キャレット位置が合わなくても入力自体は反映されている
+    }
+    syncComposerState();
+    refreshSlashMenu(true);
   }
 
   function canRewindAction(): boolean {
@@ -1079,6 +1189,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   }
 
   function submit(text: string): boolean {
+    slashSuppressed = true;
+    hideSlashMenu();
     // `/` 始まりはホストへ送らず、ローカルのスラッシュコマンドとして処理する
     if (options.onSlashCommand && text.trimStart().startsWith("/")) {
       const message = options.onSlashCommand(text);
@@ -1513,6 +1625,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     "compositionstart",
     () => {
       isComposing = true;
+      hideSlashMenu();
     },
     { signal },
   );
@@ -1521,13 +1634,16 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     () => {
       isComposing = false;
       syncComposerState();
+      refreshSlashMenu(true);
     },
     { signal },
   );
   inputEl.addEventListener(
     "input",
     () => {
+      slashSuppressed = false;
       syncComposerState();
+      refreshSlashMenu(true);
     },
     { signal },
   );
@@ -1535,6 +1651,38 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     "keydown",
     (e: KeyboardEvent) => {
       if (isComposing || e.isComposing || e.keyCode === 229) return;
+      // 候補が出ている間は ↑↓・Tab・Esc と、補完してからの Enter を候補操作に使う
+      if (isSlashMenuOpen()) {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          const delta = e.key === "ArrowDown" ? 1 : -1;
+          slashIndex = (slashIndex + delta + slashItems.length) % slashItems.length;
+          syncSlashMenuSelection();
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          slashSuppressed = true;
+          hideSlashMenu();
+          return;
+        }
+        const selected = slashItems[slashIndex];
+        if (selected && e.key === "Tab") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          applySlashSuggestion(selected);
+          return;
+        }
+        // Enter: 入力が候補と一致していれば送信に進み、途中ならまず補完する
+        if (selected && e.key === "Enter" && selected.insertText !== inputEl.value.trim()) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          applySlashSuggestion(selected);
+          return;
+        }
+      }
       if (!shouldSendFn(e)) return;
       if (isShellMode()) return;
       e.preventDefault();
@@ -1560,6 +1708,35 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       submit(inputEl.value);
     },
     { capture: true, signal },
+  );
+
+  slashMenuEl.addEventListener(
+    "mouseover",
+    (e: MouseEvent) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(
+        "button[data-index]",
+      );
+      if (!btn) return;
+      const idx = Number(btn.dataset.index);
+      if (Number.isInteger(idx) && idx !== slashIndex) {
+        slashIndex = idx;
+        syncSlashMenuSelection();
+      }
+    },
+    { signal },
+  );
+  slashMenuEl.addEventListener(
+    "mousedown",
+    (e: MouseEvent) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(
+        "button[data-index]",
+      );
+      if (!btn) return;
+      e.preventDefault();
+      const item = slashItems[Number(btn.dataset.index)];
+      if (item) applySlashSuggestion(item);
+    },
+    { signal },
   );
 
   threadEl.addEventListener(
@@ -1786,6 +1963,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       renderEffortMenu();
       renderNotices();
       syncComposerState();
+      refreshSlashMenu();
       enhanceUserMessages();
     },
     setPlainHttp(v) {
@@ -1807,6 +1985,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       }
       copyTimers.clear();
       noticesEl.remove();
+      slashMenuEl.remove();
     },
   };
 }

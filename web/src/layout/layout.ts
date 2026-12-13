@@ -24,7 +24,7 @@ import { getEl, glide, setText, setTitle } from "./dom";
 import { createModalHost } from "./modal";
 import { mountRepoAddModal } from "./repo-add-modal";
 import { CLOSE_GAP, DEFAULT_FILES_W, DEFAULT_SIDEBAR_W, loadSettings, MAIN_MIN, saveSettings } from "./settings";
-import { handleSlashCommand } from "./slash-commands";
+import { handleSlashCommand, listSlashSuggestions } from "./slash-commands";
 import { mountTreeCreateModal } from "./tree-create-modal";
 import type { DeleteTarget, UiClient, UiController, UiOptions, UiSettings } from "./types";
 
@@ -377,6 +377,7 @@ export function initUi(options: UiOptions = {}): UiController {
       onLangChange: options.onLangChange,
       onForgetToken: options.onForgetToken,
     });
+  const slashSuggestions = (text: string) => listSlashSuggestions(text, { settings, msg });
   const isConnected = (): boolean => connected;
   const repoAddModal = mountRepoAddModal({ signal, client, modals, msg, isConnected, getRepos: () => repos });
   const treeCreateModal = mountTreeCreateModal({
@@ -1068,6 +1069,7 @@ export function initUi(options: UiOptions = {}): UiController {
     openTreeCreateModal,
     openDeleteConfirmModal,
     handleSlashCommand: slashCommand,
+    getSlashSuggestions: slashSuggestions,
     closeModal,
     setSidebarCollapsed,
     setFilesOpen,

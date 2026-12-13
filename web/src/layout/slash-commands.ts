@@ -7,6 +7,7 @@ import type { FontSize, SendKey, ThemeMode, UiSettings } from "./types";
  *
  * `/` で始まる入力は AI へ送らず、ここで処理して結果の文言を返す。
  * 接続中かどうか・セッションがあるかには依らない（すべてブラウザ内の設定）。
+ * 入力中は `listSlashSuggestions` が使えるコマンド（引数まで）を候補として返す。
  */
 
 export interface SlashCommandDeps {
@@ -24,6 +25,69 @@ const LANGS: ReadonlyArray<Lang> = ["ja", "en"];
 const FONT_SIZES: ReadonlyArray<FontSize> = ["small", "medium", "large"];
 const THEMES: ReadonlyArray<ThemeMode> = ["light", "dark", "system"];
 const SEND_KEYS: ReadonlyArray<SendKey> = ["enter", "ctrl-enter", "shift-enter"];
+
+/** 入力欄に出す補完候補（chat 側の候補表示と同形） */
+export interface SlashSuggestionItem {
+  /** 選んだときに入力全体を置き換える文字列 */
+  insertText: string;
+  label: string;
+  detail: string;
+}
+
+interface SlashCommandDef {
+  name: string;
+  descriptionKey: Key;
+  choices?: ReadonlyArray<string>;
+  current?: (settings: UiSettings) => string;
+}
+
+/** 使えるコマンドの正本。実行側の分岐と候補表示で共有する */
+export const SLASH_COMMANDS: ReadonlyArray<SlashCommandDef> = [
+  { name: "/help", descriptionKey: "slash.desc.help" },
+  { name: "/settings", descriptionKey: "slash.desc.settings" },
+  { name: "/lang", descriptionKey: "slash.desc.lang", choices: LANGS, current: (s) => s.lang },
+  { name: "/font", descriptionKey: "slash.desc.font", choices: FONT_SIZES, current: (s) => s.fontSize },
+  { name: "/theme", descriptionKey: "slash.desc.theme", choices: THEMES, current: (s) => s.theme },
+  { name: "/send", descriptionKey: "slash.desc.send", choices: SEND_KEYS, current: (s) => s.sendKey },
+  { name: "/forget-token", descriptionKey: "slash.desc.forgetToken" },
+];
+
+/**
+ * 入力中のスラッシュコマンドの候補を返す。
+ * コマンド名の途中ならコマンド名を、引数が必要なコマンドの後は引数の候補を出す。
+ */
+export function listSlashSuggestions(
+  text: string,
+  deps: { settings: UiSettings; msg: (key: Key) => string },
+): SlashSuggestionItem[] {
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith("/")) return [];
+  const { settings, msg } = deps;
+
+  const spaceAt = trimmed.search(/\s/);
+  if (spaceAt === -1) {
+    const prefix = trimmed.toLowerCase();
+    return SLASH_COMMANDS.filter((def) => def.name.startsWith(prefix)).map((def) => ({
+      insertText: def.choices ? `${def.name} ` : def.name,
+      label: def.choices ? `${def.name} ${def.choices.join("|")}` : def.name,
+      detail: msg(def.descriptionKey),
+    }));
+  }
+
+  const def = SLASH_COMMANDS.find((d) => d.name === trimmed.slice(0, spaceAt).toLowerCase());
+  if (!def?.choices) return [];
+  const rest = trimmed.slice(spaceAt).trim();
+  if (/\s/.test(rest)) return [];
+  const argPrefix = rest.toLowerCase();
+  const current = def.current?.(settings);
+  return def.choices
+    .filter((choice) => choice.startsWith(argPrefix))
+    .map((choice) => ({
+      insertText: `${def.name} ${choice}`,
+      label: `${def.name} ${choice}`,
+      detail: choice === current ? msg("slash.current") : msg(def.descriptionKey),
+    }));
+}
 
 function currentSettingsText(deps: SlashCommandDeps): string {
   const { settings, msg } = deps;
