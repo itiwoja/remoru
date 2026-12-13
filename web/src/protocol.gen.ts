@@ -15,7 +15,7 @@ export type ToolState = "running" | "done" | "failed";
 /**
  * AI の応答のパート。`chat.chunk` の `part` と `hist.load` の `messages[].parts[]` で同じ形を使う。
  */
-export type Part = { "kind": "text", text: string, } | { "kind": "tool", toolId: string, name: string, summary: string, state: ToolState, } | { "kind": "file_edit", path: string, added: number, removed: number, };
+export type Part = { "kind": "text", text: string, } | { "kind": "tool", toolId: string, name: string, summary: string, state: ToolState, } | { "kind": "file_edit", path: string, added: number, removed: number, } | { "kind": "compaction", reason: "manual" | "threshold" | "overflow", summary: string, tokensBefore: number | null, tokensAfter: number | null, };
 
 /**
  * アカウントでのログインの進み具合（`ai.login.step` の `step`）。
@@ -238,6 +238,28 @@ export interface ChatSend {
    * 指定するとその `seq` 以降の履歴を消してハーネス会話を初期化してから送り直す
    */
   rewindFromSeq?: number | null;
+}
+/**
+ * ChatCompact は `chat.compact` の data。
+ */
+export interface ChatCompact {
+  sessionId: string;
+  harness: HarnessKind;
+  model: string;
+  /**
+   * ハーネスが対応しなければ null
+   */
+  effort: string | null;
+  /**
+   * 要約の方針の指示。無ければ null
+   */
+  instructions: string | null;
+}
+/**
+ * ChatCompactResponse は `chat.compact` の応答の data。
+ */
+export interface ChatCompactResponse {
+  runId: string;
 }
 /**
  * ChatSendResponse は `chat.send` の応答の data。
@@ -588,7 +610,11 @@ export type HistRole = typeof HistRoleUser | typeof HistRoleAssistant;
  */
 export const HistKindChat = "chat";
 export const HistKindShell = "shell";
-export type HistKind = typeof HistKindChat | typeof HistKindShell;
+/**
+ * 会話の要約（role は assistant。user の発言を伴わない）
+ */
+export const HistKindCompact = "compact";
+export type HistKind = typeof HistKindChat | typeof HistKindShell | typeof HistKindCompact;
 /**
  * HistStatus はメッセージの実行状態。
  */

@@ -22,6 +22,7 @@ const (
 	rpcIDCommands = "remoru-commands"
 	rpcIDState    = "remoru-state"
 	rpcIDPrompt   = "remoru-prompt"
+	rpcIDCompact  = "remoru-compact"
 	// 作業の行の summary の上限文字数
 	maxToolSummaryChars = 120
 )
@@ -244,10 +245,21 @@ type parser struct {
 	hasUsage       bool
 	lastErr        *string
 	lastAborted    bool
+	// 要約だけの実行（compact の応答で終わる）
+	compact bool
+	// compact の実行で compaction パートを送った
+	compactionSent bool
 }
 
 func newParser() *parser {
 	return newParserWith(map[string]string{rpcIDState: "get_state", rpcIDPrompt: "prompt"})
+}
+
+// newCompactParser は要約だけの実行（get_state と compact）の parser。
+func newCompactParser() *parser {
+	p := newParserWith(map[string]string{rpcIDState: "get_state", rpcIDCompact: "compact"})
+	p.compact = true
+	return p
 }
 
 func newParserWith(reqs map[string]string) *parser {
@@ -292,6 +304,8 @@ func (p *parser) feed(line string) (parsed, error) {
 		return p.toolEnd(o), nil
 	case "message_end":
 		p.messageEnd(o)
+	case "compaction_end":
+		return p.compactionEnd(o), nil
 	case "auto_retry_end":
 		if ok, has := o.boolean("success"); has && !ok {
 			if e, has := o.str("finalError"); has {
@@ -358,6 +372,28 @@ func (p *parser) response(o obj) parsed {
 			p.sessionEmitted = true
 			return parsed{events: []harness.Event{{SessionID: sid}}}
 		}
+	case "compact":
+		if !success {
+			msg, ok := o.str("error")
+			if !ok {
+				msg = "会話を要約できませんでした"
+			}
+			if aborted, _ := o.boolean("aborted"); aborted {
+				d := harness.Aborted(p.usage())
+				return parsed{done: &d}
+			}
+			return parsed{done: p.failed(msg)}
+		}
+		data := o.sub("data")
+		var events []harness.Event
+		// compaction_end で受け取っていれば、パートも使った分もそちらで数え済み
+		if !p.compactionSent {
+			p.compactionSent = true
+			p.addUsage(data.sub("usage"))
+			events = append(events, part(compactionPart(protocol.CompactionManual, data)))
+		}
+		d := harness.Completed(p.usage())
+		return parsed{events: events, done: &d}
 	case "prompt":
 		if !success {
 			msg, ok := o.str("error")
@@ -434,15 +470,7 @@ func (p *parser) messageEnd(o obj) {
 	if m.s("role") != "assistant" {
 		return
 	}
-	if u := m.sub("usage"); u != nil {
-		in, ok1 := u.u64("input")
-		out, ok2 := u.u64("output")
-		if ok1 && ok2 {
-			p.in += in
-			p.out += out
-			p.hasUsage = true
-		}
-	}
+	p.addUsage(m.sub("usage"))
 	reason, ok := m.str("stopReason")
 	if !ok {
 		return
@@ -461,6 +489,58 @@ func (p *parser) messageEnd(o obj) {
 		p.lastErr = nil
 		p.lastAborted = false
 	}
+}
+
+// addUsage は usage（input・output）を足す。無ければ何もしない。
+func (p *parser) addUsage(u obj) {
+	if u == nil {
+		return
+	}
+	in, ok1 := u.u64("input")
+	out, ok2 := u.u64("output")
+	if ok1 && ok2 {
+		p.in += in
+		p.out += out
+		p.hasUsage = true
+	}
+}
+
+// compactionEnd は要約の終わり。結果があれば compaction パートにする。
+// 要約だけの実行では、失敗・中断は compact の応答で決める。
+func (p *parser) compactionEnd(o obj) parsed {
+	result := o.sub("result")
+	if result == nil {
+		return parsed{}
+	}
+	p.addUsage(result.sub("usage"))
+	reason := protocol.CompactionReason(o.s("reason"))
+	switch reason {
+	case protocol.CompactionManual, protocol.CompactionThreshold, protocol.CompactionOverflow:
+	default:
+		reason = protocol.CompactionThreshold
+	}
+	if p.compact {
+		if p.compactionSent {
+			return parsed{}
+		}
+		p.compactionSent = true
+		reason = protocol.CompactionManual
+	}
+	return parsed{events: []harness.Event{part(compactionPart(reason, result))}}
+}
+
+// compactionPart は要約の結果（summary・tokensBefore・estimatedTokensAfter）からパートを作る。
+func compactionPart(reason protocol.CompactionReason, result obj) protocol.Part {
+	pt := protocol.Part{Kind: protocol.PartKindCompaction, Reason: reason, Summary: result.s("summary")}
+	if v, ok := result.u64("tokensBefore"); ok {
+		pt.TokensBefore = &v
+	}
+	// 見積もりなので小数のこともある
+	if f, ok := result["estimatedTokensAfter"].(float64); ok && f >= 0 && f < math.MaxUint64 {
+		v := uint64(math.Round(f))
+		pt.TokensAfter = &v
+	}
+	return pt
 }
 
 func pathFromPatch(patch string) string {

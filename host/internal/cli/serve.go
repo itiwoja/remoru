@@ -99,6 +99,7 @@ func serve(ctx context.Context, env Env, version string) error {
 	d.Parallel("ai", ai)
 	// chat.send は履歴の作成から実行の登録までを削除と順に並べる。chat.abort はその場で処理する
 	d.SerialType("chat.send", chat)
+	d.SerialType("chat.compact", chat)
 	d.Parallel("chat", chat)
 	d.Parallel("hist", session.NewHist(dc))
 	go d.Run(ctx, inbound)

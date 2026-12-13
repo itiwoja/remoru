@@ -269,7 +269,9 @@ func TestParts(t *testing.T) {
 	text := protocol.Part{Kind: protocol.PartKindText, Text: "やあ"}
 	tool := protocol.Part{Kind: protocol.PartKindTool, ToolID: "t1", Name: "read", Summary: "a.go", State: protocol.ToolStateRunning}
 	edit := protocol.Part{Kind: protocol.PartKindFileEdit, Path: "a.go", Added: 3, Removed: 1}
-	for i, p := range []protocol.Part{text, tool, edit} {
+	before := uint64(150000)
+	compaction := protocol.Part{Kind: protocol.PartKindCompaction, Reason: protocol.CompactionOverflow, Summary: "要約", TokensBefore: &before}
+	for i, p := range []protocol.Part{text, tool, edit, compaction} {
 		if no := must(s.AppendPart(ctx, "s1", m1.Seq, p)); no != uint64(i) {
 			t.Fatalf("part_no = %d, want %d", no, i)
 		}
@@ -282,7 +284,7 @@ func TestParts(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := must(s.ListParts(ctx, "s1", m1.Seq))
-	want := []PartEntry{{0, text}, {1, tool}, {2, edit}}
+	want := []PartEntry{{0, text}, {1, tool}, {2, edit}, {3, compaction}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parts = %+v", got)
 	}

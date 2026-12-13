@@ -52,8 +52,12 @@ type RunRequest struct {
 	Model string
 	// effort の段階名。対応しない・省略なら空
 	Effort string
-	// ユーザーの入力
+	// ユーザーの入力（Compact のときは使わない）
 	Text string
+	// 送る代わりに会話を要約する（SessionID の会話が要る）。結果は compaction パートで届く
+	Compact bool
+	// 要約の方針の指示（Compact のときだけ。空なら無し）
+	Instructions string
 	// 続きから再開するときのハーネスの会話 ID。初回は空
 	SessionID string
 }

@@ -579,3 +579,93 @@ func TestRewindWaitsForInFlightStartAndBlocksNewRuns(t *testing.T) {
 		t.Fatal(r.Error)
 	}
 }
+
+func compactionStep(summary string) step {
+	before := uint64(100)
+	return step{part: &protocol.Part{Kind: protocol.PartKindCompaction, Reason: protocol.CompactionManual, Summary: summary, TokensBefore: &before}}
+}
+
+func TestChatCompactNeedsConversationAndSavesCompactionPart(t *testing.T) {
+	h := newFake(pi)
+	f := newFixture(t, h)
+	req := protocol.ChatCompact{SessionID: f.sid, Harness: pi, Model: "gpt-5"}
+
+	// まだ Pi との会話が無ければ断り、履歴も作らない
+	if r := f.do("chat.compact", req); r.Error == nil || r.Error.Code != protocol.ErrorCodeInvalidParam {
+		t.Fatalf("%+v", r)
+	}
+	if f.messageCount() != 0 {
+		t.Fatal("history must stay empty")
+	}
+
+	h.push(plan{steps: []step{{sid: "pi-sess-1"}, text("やあ"), done(harness.Completed(nil))}})
+	first := f.send(pi, "hi")
+	f.finished(first.RunID)
+
+	h.push(plan{steps: []step{compactionStep("これまでの要約"), done(harness.Completed(nil))}})
+	instr := "  コードに絞る  "
+	effort := "low"
+	req.Instructions, req.Effort = &instr, &effort
+	r := f.do("chat.compact", req)
+	if r.Error != nil {
+		t.Fatalf("%+v", r.Error)
+	}
+	res := dispatchtest.Decode[protocol.ChatCompactResponse](t, r)
+	d, _ := f.done(res.RunID)
+	if d.Status != protocol.ChatStatusCompleted {
+		t.Fatalf("%+v", d)
+	}
+	f.finished(res.RunID)
+	if got := f.chunks(res.RunID); len(got) != 1 || got[0].Kind != protocol.PartKindCompaction {
+		t.Fatalf("%+v", got)
+	}
+	if r := h.requests()[1]; !r.Compact || r.SessionID != "pi-sess-1" || r.Instructions != "コードに絞る" || r.Text != "" || r.Model != "gpt-5" || r.Effort != "low" {
+		t.Fatalf("%+v", r)
+	}
+	hist := f.histLoad()
+	if len(hist.Messages) != 3 {
+		t.Fatalf("%+v", hist.Messages)
+	}
+	c := hist.Messages[0]
+	if c.Role != protocol.HistRoleAssistant || c.Kind != protocol.HistKindCompact || c.Status != protocol.HistStatusComplete || c.Content != "コードに絞る" ||
+		len(c.Parts) != 1 || c.Parts[0].Summary != "これまでの要約" || *c.Parts[0].TokensBefore != 100 || c.Parts[0].Reason != protocol.CompactionManual {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestChatCompactRefusedWhileRunning(t *testing.T) {
+	h := newFake(pi)
+	f := newFixture(t, h)
+	h.push(plan{steps: []step{{sid: "pi-sess-1"}, done(harness.Completed(nil))}})
+	f.finished(f.send(pi, "hi").RunID)
+
+	release := make(chan struct{})
+	h.push(plan{steps: []step{{wait: release}}})
+	running := f.send(pi, "続けて")
+	r := f.do("chat.compact", protocol.ChatCompact{SessionID: f.sid, Harness: pi, Model: "gpt-5"})
+	if r.Error == nil || r.Error.Code != protocol.ErrorCodeInvalidParam {
+		t.Fatalf("%+v", r)
+	}
+	close(release)
+	f.finished(running.RunID)
+}
+
+func TestChatCompactCanBeAborted(t *testing.T) {
+	h := newFake(pi)
+	f := newFixture(t, h)
+	h.push(plan{steps: []step{{sid: "pi-sess-1"}, done(harness.Completed(nil))}})
+	f.finished(f.send(pi, "hi").RunID)
+
+	h.push(plan{steps: []step{{wait: make(chan struct{})}}})
+	r := f.do("chat.compact", protocol.ChatCompact{SessionID: f.sid, Harness: pi, Model: "gpt-5"})
+	res := dispatchtest.Decode[protocol.ChatCompactResponse](t, r)
+	f.do("chat.abort", protocol.ChatAbort{RunID: res.RunID})
+	d, _ := f.done(res.RunID)
+	if d.Status != protocol.ChatStatusAborted {
+		t.Fatalf("%+v", d)
+	}
+	f.finished(res.RunID)
+	if m := f.histLoad().Messages[0]; m.Kind != protocol.HistKindCompact || m.Status != protocol.HistStatusInterrupted {
+		t.Fatalf("%+v", m)
+	}
+}

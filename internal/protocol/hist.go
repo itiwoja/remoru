@@ -16,6 +16,8 @@ type HistKind string
 const (
 	HistKindChat  HistKind = "chat"
 	HistKindShell HistKind = "shell"
+	// 会話の要約（role は assistant。user の発言を伴わない）
+	HistKindCompact HistKind = "compact"
 )
 
 // HistStatus はメッセージの実行状態。

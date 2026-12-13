@@ -161,6 +161,22 @@ type ChatSend struct {
 	RewindFromSeq *uint64 `json:"rewindFromSeq,omitzero" tstype:"number | null"`
 }
 
+// ChatCompact は `chat.compact` の data。
+type ChatCompact struct {
+	SessionID string      `json:"sessionId"`
+	Harness   HarnessKind `json:"harness"`
+	Model     string      `json:"model"`
+	// ハーネスが対応しなければ null
+	Effort *string `json:"effort" tstype:"string | null,required"`
+	// 要約の方針の指示。無ければ null
+	Instructions *string `json:"instructions" tstype:"string | null,required"`
+}
+
+// ChatCompactResponse は `chat.compact` の応答の data。
+type ChatCompactResponse struct {
+	RunID string `json:"runId"`
+}
+
 // ChatSendResponse は `chat.send` の応答の data。
 type ChatSendResponse struct {
 	RunID string `json:"runId"`

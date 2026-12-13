@@ -114,7 +114,7 @@ func (p *Pi) Start(req harness.RunRequest) (*harness.Run, error) {
 		return nil, err
 	}
 	run, w := harness.NewRun()
-	go drive(proc, req.Text, maxLineBytes, w)
+	go drive(proc, req, maxLineBytes, w)
 	return run, nil
 }
 
@@ -238,9 +238,12 @@ wait:
 }
 
 // drive は 1 回の実行を動かす。どう終わっても最後に Finish を 1 回だけ呼ぶ。
-func drive(proc *harness.Proc, text string, lineLimit int, w *harness.RunWriter) {
+func drive(proc *harness.Proc, req harness.RunRequest, lineLimit int, w *harness.RunWriter) {
 	defer proc.Close()
 	parser := newParser()
+	if req.Compact {
+		parser = newCompactParser()
+	}
 	tail, tailDone := harness.DrainStderr(proc.Stderr)
 	stop := func(d harness.Done) {
 		proc.Stdin.Close()
@@ -257,7 +260,16 @@ func drive(proc *harness.Proc, text string, lineLimit int, w *harness.RunWriter)
 	// Pi は標準入力が閉じると終わり始めるので、書き終えても閉じない
 	go func() {
 		state, _ := json.Marshal(map[string]string{"id": rpcIDState, "type": "get_state"})
-		prompt, _ := json.Marshal(map[string]string{"id": rpcIDPrompt, "type": "prompt", "message": text})
+		var prompt []byte
+		if req.Compact {
+			cmd := map[string]string{"id": rpcIDCompact, "type": "compact"}
+			if req.Instructions != "" {
+				cmd["customInstructions"] = req.Instructions
+			}
+			prompt, _ = json.Marshal(cmd)
+		} else {
+			prompt, _ = json.Marshal(map[string]string{"id": rpcIDPrompt, "type": "prompt", "message": req.Text})
+		}
 		if harness.WriteLine(proc.Stdin, state) == nil {
 			_ = harness.WriteLine(proc.Stdin, prompt)
 		}

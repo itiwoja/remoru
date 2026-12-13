@@ -210,3 +210,66 @@ func TestToolSummaryAndPatchPath(t *testing.T) {
 		t.Fatalf("%+v", r.events)
 	}
 }
+
+func TestParseCompactRun(t *testing.T) {
+	p := newCompactParser()
+	var events []harness.Event
+	var done *harness.Done
+	for _, line := range []string{
+		`{"id":"remoru-state","type":"response","command":"get_state","success":true,"data":{"sessionId":"s-1"}}`,
+		`{"type":"compaction_start","reason":"manual"}`,
+		`{"type":"compaction_end","reason":"manual","result":{"summary":"これまでの要約","firstKeptEntryId":"e1","tokensBefore":150000,"estimatedTokensAfter":32000.4,"usage":{"input":30000,"output":1200}},"aborted":false,"willRetry":false}`,
+		`{"id":"remoru-compact","type":"response","command":"compact","success":true,"data":{"summary":"これまでの要約","tokensBefore":150000,"estimatedTokensAfter":32000.4,"usage":{"input":30000,"output":1200}}}`,
+	} {
+		r, err := p.feed(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, r.events...)
+		if r.done != nil {
+			done = r.done
+		}
+	}
+	before, after := uint64(150000), uint64(32000)
+	want := []harness.Event{{SessionID: "s-1"}, part(protocol.Part{Kind: protocol.PartKindCompaction, Reason: protocol.CompactionManual, Summary: "これまでの要約", TokensBefore: &before, TokensAfter: &after})}
+	if !reflect.DeepEqual(events, want) {
+		t.Fatalf("%+v", events)
+	}
+	// 使った分は compaction_end の分だけ数える（応答と二重に数えない）
+	if done == nil || done.Status != protocol.ChatStatusCompleted || done.Usage == nil || done.Usage.Input != 30000 || done.Usage.Output != 1200 {
+		t.Fatalf("%+v", done)
+	}
+}
+
+func TestParseCompactFailureAndAbort(t *testing.T) {
+	r, _ := newCompactParser().feed(`{"id":"remoru-compact","type":"response","command":"compact","success":false,"error":"Nothing to compact"}`)
+	if r.done == nil || r.done.Status != protocol.ChatStatusFailed || r.done.Error.Message != "Nothing to compact" {
+		t.Fatalf("%+v", r)
+	}
+	// 応答に要約だけがあれば（イベントが来なくても）パートにする
+	r, _ = newCompactParser().feed(`{"id":"remoru-compact","type":"response","command":"compact","success":true,"data":{"summary":"s"}}`)
+	if len(r.events) != 1 || r.events[0].Part.Kind != protocol.PartKindCompaction || r.events[0].Part.TokensBefore != nil || r.done.Status != protocol.ChatStatusCompleted {
+		t.Fatalf("%+v", r)
+	}
+	// 失敗した compaction_end（result なし）はパートにしない
+	r, _ = newCompactParser().feed(`{"type":"compaction_end","reason":"manual","aborted":true}`)
+	if len(r.events) != 0 || r.done != nil {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestParseAutoCompactionDuringRun(t *testing.T) {
+	p := newParser()
+	r, err := p.feed(`{"type":"compaction_end","reason":"overflow","result":{"summary":"自動の要約","tokensBefore":200000},"aborted":false,"willRetry":true}`)
+	if err != nil || len(r.events) != 1 {
+		t.Fatal(r, err)
+	}
+	pt := r.events[0].Part
+	if pt.Reason != protocol.CompactionOverflow || pt.Summary != "自動の要約" || *pt.TokensBefore != 200000 || pt.TokensAfter != nil {
+		t.Fatalf("%+v", pt)
+	}
+	// 要約だけの実行でなければ compact の応答は待たない
+	if r, _ := p.feed(`{"id":"remoru-compact","type":"response","command":"compact","success":true,"data":{}}`); r.done != nil || len(r.events) != 0 {
+		t.Fatalf("%+v", r)
+	}
+}

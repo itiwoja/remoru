@@ -1,5 +1,5 @@
 import type { Key } from "./i18n";
-import { iconFile, iconTerminal } from "./icons";
+import { iconChevDown, iconFile, iconTerminal } from "./icons";
 import type { HistMessage, Part } from "../protocol.gen";
 
 /**
@@ -47,6 +47,55 @@ export function mergeOlderMessages(
 
 type ToolPart = Extract<Part, { kind: "tool" }>;
 type FileEditPart = Extract<Part, { kind: "file_edit" }>;
+type CompactionPart = Extract<Part, { kind: "compaction" }>;
+
+/** トークン数を「152k」のように短くする */
+export function formatTokens(n: number): string {
+  return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+}
+
+/** 要約の区切りの見出し（文言だけ。押すと本文を開閉するボタンにはしない） */
+function compactionNote(text: string, state: "running" | "done" | "failed"): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "compaction";
+  wrap.dataset.partKind = "compaction";
+  const head = document.createElement("div");
+  head.className = "compaction-head";
+  head.dataset.state = state;
+  if (state === "running") head.setAttribute("role", "status");
+  head.textContent = text;
+  wrap.appendChild(head);
+  return wrap;
+}
+
+/** 要約の区切り。押すと要約の本文（文字列）を開閉する */
+function buildCompactionElement(part: CompactionPart, msg: (key: Key) => string): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "compaction";
+  wrap.dataset.partKind = "compaction";
+  const head = document.createElement("button");
+  head.type = "button";
+  head.className = "compaction-head";
+  head.setAttribute("aria-expanded", "false");
+  let label = msg(part.reason === "manual" ? "chat.compacted" : "chat.compactedAuto");
+  if (part.tokensBefore !== null) {
+    const after = part.tokensAfter !== null ? formatTokens(part.tokensAfter) : "?";
+    label += ` · ${msg("chat.compactTokens").replace("{before}", formatTokens(part.tokensBefore)).replace("{after}", after)}`;
+  }
+  const text = document.createElement("span");
+  text.textContent = label;
+  head.append(text, iconChevDown());
+  const body = document.createElement("div");
+  body.className = "compaction-body";
+  body.textContent = part.summary;
+  body.hidden = true;
+  head.addEventListener("click", () => {
+    body.hidden = !body.hidden;
+    head.setAttribute("aria-expanded", String(!body.hidden));
+  });
+  wrap.append(head, body);
+  return wrap;
+}
 
 /** 作業の行の見出しとアイコン（docs/design/02_ui.md「作業の行」）。Pi の組み込みツールに合わせる */
 const TOOL_LABELS: Record<string, { key: Key; file: boolean }> = {
@@ -116,6 +165,10 @@ export function buildPartElement(part: Part, options: RenderMessageOptions): HTM
     body.textContent = part.name === "bash" && part.summary ? `$ ${text}` : text;
     step.appendChild(body);
     return step;
+  }
+
+  if (part.kind === "compaction") {
+    return buildCompactionElement(part, msg);
   }
 
   const step = document.createElement("div");
@@ -220,7 +273,24 @@ export function buildMessageElement(m: HistMessage, options: RenderMessageOption
   const ai = document.createElement("div");
   ai.className = "msg-ai";
   ai.dataset.seq = String(m.seq);
+  ai.dataset.kind = m.kind;
   const parts = m.parts;
+  if (m.kind === "compact") {
+    // 要約だけの実行。結果のパートが無ければ、状態をカードに出す
+    const part = parts?.find((p) => p.kind === "compaction");
+    if (part) {
+      ai.appendChild(buildPartElement(part, options));
+    } else if (m.status === "running") {
+      ai.appendChild(compactionNote(options.msg("chat.compactRunning"), "running"));
+    } else if (m.status === "complete") {
+      ai.appendChild(compactionNote(options.msg("chat.compacted"), "done"));
+    } else {
+      ai.appendChild(
+        compactionNote(options.msg(m.status === "interrupted" ? "chat.compactAborted" : "chat.compactFailed"), "failed"),
+      );
+    }
+    return ai;
+  }
   if (parts && parts.length > 0) {
     parts.forEach((part, i) => {
       if (part.kind === "tool" && isToolSupersededByEdit(part, parts[i + 1])) return;
@@ -228,6 +298,7 @@ export function buildMessageElement(m: HistMessage, options: RenderMessageOption
     });
   } else if (m.content) {
     const p = document.createElement("p");
+    p.dataset.partKind = "text";
     p.textContent = m.content;
     ai.appendChild(p);
   }

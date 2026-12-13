@@ -309,6 +309,26 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 
 .msg-ai { display: flex; flex-direction: column; gap: 12px; }
 .msg-ai p { margin: 0; white-space: pre-wrap; }
+/* AI の返答の下のボタン（コピー） */
+.msg-ai > .msg-actions { margin: -6px 0 0 -5px; }
+/* 会話の要約：横線つきの区切り。押すと要約の本文を開く */
+.compaction { display: flex; flex-direction: column; gap: 8px; }
+.compaction-head {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  font-size: 12px; color: var(--text-3); text-align: center;
+}
+.compaction-head::before, .compaction-head::after { content: ""; flex: 1; border-top: 1px dashed var(--border-strong); }
+button.compaction-head:hover { color: var(--text-2); }
+.compaction-head .chev-sm { width: 12px; height: 12px; flex: none; transition: transform .15s; }
+.compaction-head[aria-expanded="true"] .chev-sm { transform: rotate(180deg); }
+.compaction-head[data-state="failed"] { color: var(--del); }
+.compaction-body {
+  padding: 10px 12px; border-radius: 10px; background: var(--code-bg);
+  font-size: 12.5px; line-height: 1.6; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 320px; overflow-y: auto;
+  -webkit-user-select: text; user-select: text;
+}
+.compaction-body[hidden] { display: none; }
 .step {
   border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overflow: hidden;
 }
@@ -400,7 +420,9 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
   display: inline-flex; align-items: center; gap: 6px;
   padding: 5px 9px; border-radius: 8px; font-size: 12.5px; color: var(--text-2);
 }
-.tool-btn:hover { background: var(--panel-2); color: var(--text); }
+.tool-btn:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+.tool-btn:disabled { opacity: .4; cursor: default; }
+.tool-btn svg { width: 16px; height: 16px; }
 .composer-bar .spacer { flex: 1; }
 
 /* ---------- シェルモード ---------- */

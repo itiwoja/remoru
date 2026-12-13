@@ -790,7 +790,8 @@ export function bindUiBridge(options: BindUiBridgeOptions): UiBridgeController {
       }
     }
     return shellReconciled.filter(
-      (m) => !(m.kind === "chat" && m.role === "assistant" && m.status === "running"),
+      (m) =>
+        !((m.kind === "chat" || m.kind === "compact") && m.role === "assistant" && m.status === "running"),
     );
   }
 
