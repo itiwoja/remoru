@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	pi     = protocol.HarnessKindPi
-	claude = protocol.HarnessKindClaudeCode
+	pi = protocol.HarnessKindPi
+	// other は 2 つ目のハーネス（テストの中だけ）。セッションがハーネスごとに会話 ID を分けて持つことを確かめる
+	other = protocol.HarnessKind("other")
 )
 
 func TestChatStreamsPartsUpsertsToolsAndSavesSessionID(t *testing.T) {
@@ -232,7 +233,7 @@ func TestChatSendRejectsWithoutCreatingHistory(t *testing.T) {
 			t.Fatalf("%s: %d messages", name, n)
 		}
 	}
-	check("unregistered", f.sendReq(protocol.HarnessKindOpencode, "x"), protocol.ErrorCodeHarnessUnavailable)
+	check("unregistered", f.sendReq(protocol.HarnessKind("unregistered"), "x"), protocol.ErrorCodeHarnessUnavailable)
 	h.signedIn = false
 	check("not signed in", f.sendReq(pi, "x"), protocol.ErrorCodeHarnessNotSignedIn)
 	h.statusErr = harness.Errorf(harness.KindCLINotFound, "pi")
@@ -256,14 +257,14 @@ func TestChatSendRejectsWithoutCreatingHistory(t *testing.T) {
 }
 
 func TestChatHarnessSwitchingKeepsContextPerHarness(t *testing.T) {
-	p, c := newFake(pi), newFake(claude)
+	p, c := newFake(pi), newFake(other)
 	p.push(plan{steps: []step{{sid: "pi-100"}, done(harness.Completed(nil))}})
-	c.push(plan{steps: []step{{sid: "cc-200"}, done(harness.Completed(nil))}})
+	c.push(plan{steps: []step{{sid: "other-200"}, done(harness.Completed(nil))}})
 	f := newFixture(t, p, c)
 	for i, want := range []struct {
 		kind  protocol.HarnessKind
 		fresh bool
-	}{{pi, true}, {pi, false}, {claude, true}, {claude, false}} {
+	}{{pi, true}, {pi, false}, {other, true}, {other, false}} {
 		res := f.send(want.kind, "x")
 		if res.HarnessContextFresh != want.fresh {
 			t.Fatalf("turn %d: fresh=%v", i, res.HarnessContextFresh)
@@ -273,11 +274,11 @@ func TestChatHarnessSwitchingKeepsContextPerHarness(t *testing.T) {
 	if r := p.requests(); len(r) != 2 || r[0].SessionID != "" || r[1].SessionID != "pi-100" {
 		t.Fatalf("%+v", r)
 	}
-	if r := c.requests(); len(r) != 2 || r[0].SessionID != "" || r[1].SessionID != "cc-200" {
+	if r := c.requests(); len(r) != 2 || r[0].SessionID != "" || r[1].SessionID != "other-200" {
 		t.Fatalf("%+v", r)
 	}
 	sess, _ := f.dc.Store.GetSession(context.Background(), f.sid)
-	if sess.HarnessSessions[pi] != "pi-100" || sess.HarnessSessions[claude] != "cc-200" {
+	if sess.HarnessSessions[pi] != "pi-100" || sess.HarnessSessions[other] != "other-200" {
 		t.Fatal(sess.HarnessSessions)
 	}
 }
@@ -368,17 +369,17 @@ func (w *writingHarness) Start(req harness.RunRequest) (*harness.Run, error) {
 // ---- 巻き戻し ----
 
 func TestRewindDeletesFromSeqAndResendsWithFreshContext(t *testing.T) {
-	p, c := newFake(pi), newFake(claude)
+	p, c := newFake(pi), newFake(other)
 	p.push(plan{steps: []step{{sid: "pi-1"}, text("最初"), done(harness.Completed(nil))}})
-	c.push(plan{steps: []step{{sid: "cc-1"}, text("消える"), done(harness.Completed(nil))}})
+	c.push(plan{steps: []step{{sid: "other-1"}, text("消える"), done(harness.Completed(nil))}})
 	p.push(plan{steps: []step{{sid: "pi-2"}, text("やり直し"), done(harness.Completed(nil))}})
 	p.push(plan{steps: []step{text("続き"), done(harness.Completed(nil))}})
-	c.push(plan{steps: []step{{sid: "cc-2"}, done(harness.Completed(nil))}})
+	c.push(plan{steps: []step{{sid: "other-2"}, done(harness.Completed(nil))}})
 	f := newFixture(t, p, c)
 	ctx := context.Background()
 
-	f.finished(f.send(pi, "残す").RunID)     // 1, 2
-	f.finished(f.send(claude, "消す").RunID) // 3, 4
+	f.finished(f.send(pi, "残す").RunID)    // 1, 2
+	f.finished(f.send(other, "消す").RunID) // 3, 4
 	sh := f.do("shell.exec", protocol.ShellExec{SessionID: f.sid, Command: "printf gone"})
 	shellRun := dispatchtest.Decode[protocol.ShellExecResponse](t, sh).RunID
 	f.rec.WaitFor(t, 5*time.Second, func(envs []protocol.Envelope) bool {
@@ -414,7 +415,7 @@ func TestRewindDeletesFromSeqAndResendsWithFreshContext(t *testing.T) {
 		t.Fatal("shell output should be deleted")
 	}
 	after, _ := f.dc.Store.GetSession(ctx, f.sid)
-	if after.RewindGeneration != before.RewindGeneration+1 || after.HarnessSessions[pi] != "pi-2" || after.HarnessSessions[claude] != "" {
+	if after.RewindGeneration != before.RewindGeneration+1 || after.HarnessSessions[pi] != "pi-2" || after.HarnessSessions[other] != "" {
 		t.Fatalf("%+v", after)
 	}
 	// 同じハーネスは新しい会話を続け、もう一方は会話を忘れている
@@ -426,9 +427,9 @@ func TestRewindDeletesFromSeqAndResendsWithFreshContext(t *testing.T) {
 	if reqs := p.requests(); reqs[2].SessionID != "pi-2" {
 		t.Fatalf("%+v", reqs[2])
 	}
-	r = f.send(claude, "claude")
+	r = f.send(other, "other")
 	if !r.HarnessContextFresh {
-		t.Fatal("claude should be fresh after rewind")
+		t.Fatal("other should be fresh after rewind")
 	}
 	f.finished(r.RunID)
 }

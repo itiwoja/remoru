@@ -74,10 +74,10 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 
 | type | 向き | data |
 |---|---|---|
-| `ai.models` | C→H | `harness`（`pi` / `opencode` / `claude-code`）。応答：`models[]`（`id`・`efforts[]`・`defaultEffort`）。`efforts[]` はハーネスの段階名そのまま（対応しなければ空） |
-| `ai.signin.begin` | C→H | `harness`、`provider`（Pi のときだけ。`anthropic`・`opencode-go` など。Pi は TTY が必要なため PTY 経由で `pi auth login <provider> --no-browser` を起動する）。応答：`authUrl`、`userCode`（デバイスコード方式のとき）、`expiresIn`。すでにサインイン済みならログインを開始せず、代わりに `statuses[]`（`ai.signin.status` と同じ形）を返す |
-| `ai.signin.token` | C→H | `harness`、`provider`（Pi のときだけ）、`token`（API キーかトークン、または進行中の認証コード入力待ちへ渡す `code#state`・コールバック URL）。Pi で当該プロバイダの認証コード入力待ち（`userCode` なしの `ai.signin.begin`）が進行中かつ `token` が `code#state` 形式または `code=` を含むコールバック URL の場合は、待機中の PTY プロセスへ渡して OAuth ログインを完了させる（待機中でなければ `INVALID_PARAM` を返し保存しない）。それ以外の API キー・トークンは進行中のサインインを停止したうえで各 CLI の保存先に登録する |
-| `ai.signin.status` ★ | H→C（C→H の再取得要求も可） | `statuses[]`（`harness`・`provider`（Pi のときだけ）・`signedIn`）。`ai.signin.token` の応答と、状態が変わったときの配信も同じ形。C→H で空の要求を送ると現在の状態を応答として返す（★ の配信は行わない）。`ai.signin.begin` の応答は別で `authUrl`・`userCode`・`expiresIn` |
+| `ai.models` | C→H | `harness`（`pi`）。応答：`models[]`（`id`・`efforts[]`・`defaultEffort`）。`efforts[]` はハーネスの段階名そのまま（対応しなければ空） |
+| `ai.signin.begin` | C→H | `harness`、`provider`（Pi のプロバイダ。`anthropic`・`opencode-go` など。Pi は TTY が必要なため PTY 経由で `pi auth login <provider> --no-browser` を起動する）。応答：`authUrl`、`userCode`（デバイスコード方式のとき）、`expiresIn`。すでにサインイン済みならログインを開始せず、代わりに `statuses[]`（`ai.signin.status` と同じ形）を返す |
+| `ai.signin.token` | C→H | `harness`、`provider`（Pi のプロバイダ）、`token`（API キーかトークン、または進行中の認証コード入力待ちへ渡す `code#state`・コールバック URL）。Pi で当該プロバイダの認証コード入力待ち（`userCode` なしの `ai.signin.begin`）が進行中かつ `token` が `code#state` 形式または `code=` を含むコールバック URL の場合は、待機中の PTY プロセスへ渡して OAuth ログインを完了させる（待機中でなければ `INVALID_PARAM` を返し保存しない）。それ以外の API キー・トークンは進行中のサインインを停止したうえで各 CLI の保存先に登録する |
+| `ai.signin.status` ★ | H→C（C→H の再取得要求も可） | `statuses[]`（`harness`・`provider`（Pi のプロバイダ）・`signedIn`）。`ai.signin.token` の応答と、状態が変わったときの配信も同じ形。C→H で空の要求を送ると現在の状態を応答として返す（★ の配信は行わない）。`ai.signin.begin` の応答は別で `authUrl`・`userCode`・`expiresIn` |
 | `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`、`rewindFromSeq`（任意・null 可。指定するとその `seq` 以降の履歴を消して送り直す）。応答：`runId`、`harnessContextFresh`（このハーネスがこのスレッドで初めて使われるか、巻き戻しにより会話 ID を作り直したためそれまでの会話を知らないとき true） |
 | `chat.chunk` | H→C | `sessionId`、`runId`、`chunkIndex`、`part`。`part` は `{ kind: "text", text }`（本文の追加分）/ `{ kind: "tool", toolId, name, summary, state }`（作業の行。同じ `toolId` は上書き）/ `{ kind: "file_edit", path, added, removed }`。形は [04 のパート](04_data.md) と同じ |
 | `chat.done` ★ | H→C | `sessionId`、`runId`、`status`（`completed` / `aborted` / `failed`）、`error`、`usage`（`input`・`output` のトークン数。取れなければ null）、`truncated`（[再同期](#再接続と再同期)のために貯めた `chat.chunk` を上限で省いたとき true） |

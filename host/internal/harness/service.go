@@ -331,17 +331,8 @@ func overlaps(ha protocol.HarnessKind, pa string, hb protocol.HarnessKind, pb st
 	if ha != hb {
 		return false
 	}
-	switch ha {
-	case protocol.HarnessKindClaudeCode:
-		// Claude Code はプロバイダを区別しない
-		return true
-	case protocol.HarnessKindPi:
-		// Pi はプロバイダごと（未指定は不正な要求なので既存を止めない）
-		return pa != "" && pa == pb
-	default:
-		// OpenCode は片方が省略なら全体、両方指定なら一致したときだけ
-		return pa == "" || pb == "" || pa == pb
-	}
+	// Pi はプロバイダごと（未指定は不正な要求なので既存を止めない）
+	return pa != "" && pa == pb
 }
 
 func (r *signinRegistry) begin(h protocol.HarnessKind, provider string) (*signinEntry, context.Context) {

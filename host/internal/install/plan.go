@@ -84,7 +84,7 @@ func resolvePaths(home, dataDir, reposRoot string) (paths, error) {
 	return paths{dataDir: d, reposRoot: r}, nil
 }
 
-// toolNotices は pi・opencode・claude が実行者の PATH に無いときの案内。pi は既定のハーネスなので強めに出す。
+// toolNotices は pi が実行者の PATH に無いときの案内。
 func toolNotices(loginPath string, exists func(string) bool) []string {
 	found := func(cmd string) bool {
 		for _, d := range strings.Split(loginPath, ":") {
@@ -96,13 +96,7 @@ func toolNotices(loginPath string, exists func(string) bool) []string {
 	}
 	var out []string
 	if !found("pi") {
-		out = append(out, "【重要】pi が実行者の PATH に見つかりません。既定のハーネスなので、入れるまで AI の会話が始められません。入れ方の例: npm install -g @mariozechner/pi-coding-agent")
-	}
-	if !found("opencode") {
-		out = append(out, "opencode が見つかりません。使うなら入れてください。入れ方の例: npm install -g opencode-ai")
-	}
-	if !found("claude") {
-		out = append(out, "claude が見つかりません。使うなら入れてください。入れ方の例: npm install -g @anthropic-ai/claude-code")
+		out = append(out, "【重要】pi が実行者の PATH に見つかりません。入れるまで AI の会話が始められません。入れ方の例: npm install -g @mariozechner/pi-coding-agent")
 	}
 	return out
 }

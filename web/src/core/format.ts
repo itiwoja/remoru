@@ -12,6 +12,5 @@ export function formatTemplate(template: string, vars: Record<string, string>): 
 /** ハーネスの表示名。 */
 export function formatHarnessName(harness: HarnessKind): string {
   if (harness === "pi") return "Pi";
-  if (harness === "opencode") return "OpenCode";
-  return "Claude Code";
+  return harness;
 }

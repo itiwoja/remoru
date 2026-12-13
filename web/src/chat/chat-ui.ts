@@ -127,7 +127,7 @@ interface RunOutcome {
 }
 
 const COPY_FEEDBACK_MS = 1_500;
-const ALL_HARNESSES: ReadonlyArray<HarnessKind> = ["pi", "opencode", "claude-code"];
+const ALL_HARNESSES: ReadonlyArray<HarnessKind> = ["pi"];
 
 function formatEffortLabel(lang: Lang, effort: string): string {
   // 一覧はハーネスが返す（ハードコードしない）。知っている段階だけ訳し、知らないものはそのまま出す

@@ -79,8 +79,8 @@ describe("SCR-007 AI サインイン", () => {
       controller.handleStatus([
         { harness: "pi", provider: "anthropic", signedIn: true },
         { harness: "pi", provider: "opencode-go", signedIn: false },
-        { harness: "opencode", provider: null, signedIn: false },
-        { harness: "claude-code", provider: null, signedIn: true },
+        { harness: "pi", provider: "openai", signedIn: false },
+        { harness: "pi", provider: "google", signedIn: true },
       ]);
 
       const rows = Array.from(document.querySelectorAll<HTMLElement>("#aiSigninList .ai-signin-row"));
@@ -102,15 +102,15 @@ describe("SCR-007 AI サインイン", () => {
         t("ja", "aiSignin.notSignedIn"),
       );
 
-      expect(rows[2].dataset.harness).toBe("opencode");
-      expect(rows[2].dataset.provider).toBeUndefined();
-      expect(rows[2].textContent).toContain("OpenCode");
+      expect(rows[2].dataset.harness).toBe("pi");
+      expect(rows[2].dataset.provider).toBe("openai");
+      expect(rows[2].textContent).toContain("openai");
       expect(rows[2].querySelector('[data-role="ai-signin-status"]')?.textContent).toBe(
         t("ja", "aiSignin.notSignedIn"),
       );
 
-      expect(rows[3].dataset.harness).toBe("claude-code");
-      expect(rows[3].textContent).toContain("Claude Code");
+      expect(rows[3].dataset.harness).toBe("pi");
+      expect(rows[3].textContent).toContain("google");
       expect(rows[3].querySelector('[data-role="ai-signin-status"]')?.textContent).toBe(
         t("ja", "aiSignin.signedIn"),
       );
@@ -176,7 +176,7 @@ describe("SCR-007 AI サインイン", () => {
       controller.onOpen();
       controller.handleStatus([
         { harness: "pi", provider: "anthropic", signedIn: false },
-        { harness: "claude-code", provider: null, signedIn: false },
+        { harness: "pi", provider: "google", signedIn: false },
       ]);
 
       // Pi (anthropic) を選択して URL を発行
@@ -223,7 +223,7 @@ describe("SCR-007 AI サインイン", () => {
       controller.handleEnvelope(
         makeStatusEnvelope([
           { harness: "pi", provider: "anthropic", signedIn: true },
-          { harness: "claude-code", provider: null, signedIn: false },
+          { harness: "pi", provider: "google", signedIn: false },
         ]),
       );
 
@@ -250,8 +250,8 @@ describe("SCR-007 AI サインイン", () => {
 
       controller = mountAiSignin({ client: { beginSignin } });
       controller.onOpen();
-      controller.handleStatus([{ harness: "opencode", provider: null, signedIn: false }]);
-      controller.selectTarget("opencode", null);
+      controller.handleStatus([{ harness: "pi", provider: "openai", signedIn: false }]);
+      controller.selectTarget("pi", "openai");
 
       document.getElementById("aiSigninBeginBtn")!.click();
       await Promise.resolve();
@@ -283,8 +283,8 @@ describe("SCR-007 AI サインイン", () => {
         copyText,
       });
       controller.onOpen();
-      controller.handleStatus([{ harness: "claude-code", provider: null, signedIn: false }]);
-      controller.selectTarget("claude-code", null);
+      controller.handleStatus([{ harness: "pi", provider: "google", signedIn: false }]);
+      controller.selectTarget("pi", "google");
 
       // 不正なスキームは拒否され href に流れない
       document.getElementById("aiSigninBeginBtn")!.click();
@@ -318,8 +318,8 @@ describe("SCR-007 AI サインイン", () => {
       const onStatusChange = vi.fn();
       const beginSignin = vi.fn<NonNullable<AiSigninClient["beginSignin"]>>().mockResolvedValue({
         statuses: [
-          { harness: "claude-code", provider: null, signedIn: true },
-          { harness: "opencode", provider: null, signedIn: true },
+          { harness: "pi", provider: "google", signedIn: true },
+          { harness: "pi", provider: "openai", signedIn: true },
         ],
       });
 
@@ -329,13 +329,13 @@ describe("SCR-007 AI サインイン", () => {
       });
       controller.onOpen();
       controller.handleStatus([
-        { harness: "claude-code", provider: null, signedIn: true },
-        { harness: "opencode", provider: null, signedIn: false },
+        { harness: "pi", provider: "google", signedIn: true },
+        { harness: "pi", provider: "openai", signedIn: false },
       ]);
 
       // ログイン済みハーネスの「再サインイン」から認証開始を押す
       const reSignInBtn = document.querySelector<HTMLButtonElement>(
-        '[data-select-harness="claude-code"]',
+        '[data-select-harness="pi"][data-select-provider="google"]',
       )!;
       expect(reSignInBtn.textContent).toBe(t("ja", "aiSignin.reSignIn"));
       reSignInBtn.click();
@@ -345,7 +345,7 @@ describe("SCR-007 AI サインイン", () => {
       await Promise.resolve();
       await Promise.resolve();
 
-      expect(beginSignin).toHaveBeenCalledWith({ harness: "claude-code", provider: null });
+      expect(beginSignin).toHaveBeenCalledWith({ harness: "pi", provider: "google" });
       expect(beginBtn.disabled).toBe(false);
 
       // URL 発行フローには進まず、エラーも出ず、完了メッセージが出る
@@ -359,13 +359,13 @@ describe("SCR-007 AI サインイン", () => {
       );
 
       // statuses[] が反映されていること
-      const opencodeRow = document.querySelector<HTMLElement>(
-        '.ai-signin-row[data-harness="opencode"]',
+      const openaiRow = document.querySelector<HTMLElement>(
+        '.ai-signin-row[data-harness="pi"][data-provider="openai"]',
       )!;
-      expect(opencodeRow.dataset.signedIn).toBe("true");
+      expect(openaiRow.dataset.signedIn).toBe("true");
       expect(onStatusChange).toHaveBeenLastCalledWith([
-        { harness: "claude-code", provider: null, signedIn: true },
-        { harness: "opencode", provider: null, signedIn: true },
+        { harness: "pi", provider: "google", signedIn: true },
+        { harness: "pi", provider: "openai", signedIn: true },
       ]);
 
       // 有効期限タイマーも動いていないこと
@@ -447,8 +447,8 @@ describe("SCR-007 AI サインイン", () => {
       const submitToken = vi.fn<NonNullable<AiSigninClient["submitToken"]>>();
       controller = mountAiSignin({ client: { submitToken } });
       controller.onOpen();
-      controller.handleStatus([{ harness: "opencode", provider: null, signedIn: false }]);
-      controller.selectTarget("opencode", null);
+      controller.handleStatus([{ harness: "pi", provider: "openai", signedIn: false }]);
+      controller.selectTarget("pi", "openai");
 
       const input = document.getElementById("aiSigninTokenInput") as HTMLInputElement;
       const form = document.getElementById("aiSigninTokenForm") as HTMLFormElement;
@@ -486,8 +486,8 @@ describe("SCR-007 AI サインイン", () => {
 
       controller = mountAiSignin({ client: { beginSignin } });
       controller.onOpen();
-      controller.handleStatus([{ harness: "claude-code", provider: null, signedIn: false }]);
-      controller.selectTarget("claude-code", null);
+      controller.handleStatus([{ harness: "pi", provider: "google", signedIn: false }]);
+      controller.selectTarget("pi", "google");
 
       document.getElementById("aiSigninBeginBtn")!.click();
       await Promise.resolve();
@@ -538,15 +538,15 @@ describe("SCR-007 AI サインイン", () => {
 
       controller = mountAiSignin({ client: { beginSignin } });
       controller.onOpen();
-      controller.handleStatus([{ harness: "opencode", provider: null, signedIn: false }]);
-      controller.selectTarget("opencode", null);
+      controller.handleStatus([{ harness: "pi", provider: "openai", signedIn: false }]);
+      controller.selectTarget("pi", "openai");
 
       document.getElementById("aiSigninBeginBtn")!.click();
       await Promise.resolve();
       await Promise.resolve();
 
       // 期限切れ前にサインイン完了イベント
-      controller.handleStatus([{ harness: "opencode", provider: null, signedIn: true }]);
+      controller.handleStatus([{ harness: "pi", provider: "openai", signedIn: true }]);
       expect(document.getElementById("aiSigninSuccess")?.hidden).toBe(false);
 
       // 10 秒以上進めても期限切れ表示にならない
@@ -635,8 +635,8 @@ describe("SCR-007 AI サインイン", () => {
 
       controller = mountAiSignin({ client: { beginSignin } });
       controller.onOpen();
-      controller.handleStatus([{ harness: "claude-code", provider: null, signedIn: false }]);
-      controller.selectTarget("claude-code", null);
+      controller.handleStatus([{ harness: "pi", provider: "google", signedIn: false }]);
+      controller.selectTarget("pi", "google");
 
       document.getElementById("aiSigninBeginBtn")!.click();
       controller.onClose();
@@ -670,15 +670,15 @@ describe("SCR-007 AI サインイン", () => {
       controller.onOpen();
       controller.handleStatus([
         { harness: "pi", provider: "anthropic", signedIn: false },
-        { harness: "opencode", provider: null, signedIn: false },
+        { harness: "pi", provider: "openai", signedIn: false },
       ]);
 
       // Pi で begin 開始
       controller.selectTarget("pi", "anthropic");
       document.getElementById("aiSigninBeginBtn")!.click();
 
-      // 応答前に OpenCode へ切替
-      controller.selectTarget("opencode", null);
+      // 応答前に別のプロバイダ（openai）へ切替
+      controller.selectTarget("pi", "openai");
 
       // 古い Pi の応答が後から届く → 無視される
       firstReq.resolve({
@@ -692,10 +692,10 @@ describe("SCR-007 AI サインイン", () => {
       expect(document.getElementById("aiSigninFlow")?.hidden).toBe(true);
       expect(document.getElementById("aiSigninUrlText")?.textContent).toBe("");
 
-      // OpenCode の新しい begin は正常に反映される
+      // openai の新しい begin は正常に反映される
       document.getElementById("aiSigninBeginBtn")!.click();
       secondReq.resolve({
-        authUrl: "https://example.com/fresh-opencode",
+        authUrl: "https://example.com/fresh-openai",
         userCode: null,
         expiresIn: 60,
       });
@@ -704,7 +704,7 @@ describe("SCR-007 AI サインイン", () => {
 
       expect(document.getElementById("aiSigninFlow")?.hidden).toBe(false);
       expect(document.getElementById("aiSigninUrlText")?.textContent).toBe(
-        "https://example.com/fresh-opencode",
+        "https://example.com/fresh-openai",
       );
     });
 
@@ -717,30 +717,30 @@ describe("SCR-007 AI サインイン", () => {
       controller = mountAiSignin({ client: { beginSignin } });
       controller.onOpen();
       controller.handleStatus([
-        { harness: "claude-code", provider: null, signedIn: true },
-        { harness: "opencode", provider: null, signedIn: false },
+        { harness: "pi", provider: "google", signedIn: true },
+        { harness: "pi", provider: "openai", signedIn: false },
       ]);
 
-      controller.selectTarget("claude-code", null);
+      controller.selectTarget("pi", "google");
       document.getElementById("aiSigninBeginBtn")!.click();
 
       // 応答前に別ハーネスへ切替
-      controller.selectTarget("opencode", null);
+      controller.selectTarget("pi", "openai");
 
       pending.resolve({
         statuses: [
-          { harness: "claude-code", provider: null, signedIn: true },
-          { harness: "opencode", provider: null, signedIn: true },
+          { harness: "pi", provider: "google", signedIn: true },
+          { harness: "pi", provider: "openai", signedIn: true },
         ],
       });
       await Promise.resolve();
       await Promise.resolve();
 
       expect(document.getElementById("aiSigninSuccess")?.hidden).toBe(true);
-      const opencodeRow = document.querySelector<HTMLElement>(
-        '.ai-signin-row[data-harness="opencode"]',
+      const openaiRow = document.querySelector<HTMLElement>(
+        '.ai-signin-row[data-harness="pi"][data-provider="openai"]',
       )!;
-      expect(opencodeRow.dataset.signedIn).toBe("false");
+      expect(openaiRow.dataset.signedIn).toBe("false");
     });
 
     it("別のハーネスへ切替・閉じた後に届いた ai.signin.token の古い応答やエラーを無視する", async () => {
@@ -753,7 +753,7 @@ describe("SCR-007 AI サインイン", () => {
       controller.onOpen();
       controller.handleStatus([
         { harness: "pi", provider: "anthropic", signedIn: false },
-        { harness: "claude-code", provider: null, signedIn: false },
+        { harness: "pi", provider: "google", signedIn: false },
       ]);
 
       controller.selectTarget("pi", "anthropic");
@@ -763,7 +763,7 @@ describe("SCR-007 AI サインイン", () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 
       // 別のハーネスへ切替
-      controller.selectTarget("claude-code", null);
+      controller.selectTarget("pi", "google");
 
       // 古いエラー応答が届いても表示されない
       pending.reject(
@@ -792,7 +792,7 @@ describe("SCR-007 AI サインイン", () => {
 
       controller.onClose();
       pendingStatus.resolve({
-        statuses: [{ harness: "opencode", provider: null, signedIn: true }],
+        statuses: [{ harness: "pi", provider: "openai", signedIn: true }],
       });
       await Promise.resolve();
       await Promise.resolve();
@@ -816,8 +816,8 @@ describe("SCR-007 AI サインイン", () => {
 
       controller = mountAiSignin({ client: { beginSignin } });
       controller.onOpen();
-      controller.handleStatus([{ harness: "claude-code", provider: null, signedIn: false }]);
-      controller.selectTarget("claude-code", null);
+      controller.handleStatus([{ harness: "pi", provider: "google", signedIn: false }]);
+      controller.selectTarget("pi", "google");
 
       document.getElementById("aiSigninBeginBtn")!.click();
       await Promise.resolve();
@@ -856,7 +856,7 @@ describe("SCR-007 AI サインイン", () => {
         client: { beginSignin },
       });
       signinRef = controller;
-      controller.handleStatus([{ harness: "claude-code", provider: null, signedIn: false }]);
+      controller.handleStatus([{ harness: "pi", provider: "google", signedIn: false }]);
 
       const opener = document.getElementById("openSettings") as HTMLButtonElement;
       opener.focus();
@@ -870,7 +870,7 @@ describe("SCR-007 AI サインイン", () => {
       expect(document.getElementById("pane-extensions")?.hidden).toBe(false);
 
       // 発行途中で ESC によりモーダルを閉じる
-      controller.selectTarget("claude-code", null);
+      controller.selectTarget("pi", "google");
       document.getElementById("aiSigninBeginBtn")!.click();
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 

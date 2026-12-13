@@ -2,6 +2,12 @@
 // internal/protocol の Go の型から tygo で生成する。手で直さない（go generate ./internal/protocol）。
 
 /**
+ * HarnessKind はハーネスの種類。Pi だけ（OpenCode・Claude Code は載せない）。
+ */
+export type HarnessKind = "pi";
+export const HarnessKindPi: HarnessKind = "pi";
+
+/**
  * tool パートの状態。`state` が変わったら同じ `toolId` のパートを上書きする。
  */
 export type ToolState = "running" | "done" | "failed";
@@ -372,13 +378,6 @@ export const ErrorCodeSessionExists = "SESSION_EXISTS";
 export const ErrorCodeSeqTooOld = "SEQ_TOO_OLD";
 export const ErrorCodeInternal = "INTERNAL";
 export type ErrorCode = typeof ErrorCodeAuthFailed | typeof ErrorCodeProtocolVersionMismatch | typeof ErrorCodeSuperseded | typeof ErrorCodeInvalidParam | typeof ErrorCodeNotFound | typeof ErrorCodeCloneFailed | typeof ErrorCodeHarnessNotSignedIn | typeof ErrorCodeHarnessUnavailable | typeof ErrorCodeFileConflict | typeof ErrorCodeSessionExists | typeof ErrorCodeSeqTooOld | typeof ErrorCodeInternal;
-/**
- * HarnessKind はハーネスの種類。既定は Pi。
- */
-export const HarnessKindPi = "pi";
-export const HarnessKindOpencode = "opencode";
-export const HarnessKindClaudeCode = "claude-code";
-export type HarnessKind = typeof HarnessKindPi | typeof HarnessKindOpencode | typeof HarnessKindClaudeCode;
 
 //////////
 // source: file.go

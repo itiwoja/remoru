@@ -109,7 +109,7 @@ func TestModelsAndUnknownHarness(t *testing.T) {
 	if m := dispatchtest.Decode[protocol.AiModelsResponse](t, r); len(m.Models) != 1 || m.Models[0].ID != "google/x" {
 		t.Fatal(m)
 	}
-	r = call(t, s, rec, "ai.models", protocol.AiModels{Harness: protocol.HarnessKindOpencode})
+	r = call(t, s, rec, "ai.models", protocol.AiModels{Harness: protocol.HarnessKind("opencode")})
 	if errCode(r) != protocol.ErrorCodeHarnessUnavailable {
 		t.Fatal(r)
 	}

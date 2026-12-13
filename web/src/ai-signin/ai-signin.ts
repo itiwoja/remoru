@@ -85,7 +85,7 @@ export function isAiSigninStatusResponse(data: unknown): data is AiSigninStatusR
     if (!item || typeof item !== "object") return false;
     const s = item as Record<string, unknown>;
     return (
-      (s.harness === "pi" || s.harness === "opencode" || s.harness === "claude-code") &&
+      s.harness === "pi" &&
       (s.provider === null || s.provider === undefined || typeof s.provider === "string") &&
       typeof s.signedIn === "boolean"
     );

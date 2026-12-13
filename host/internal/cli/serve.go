@@ -78,7 +78,7 @@ func serve(ctx context.Context, env Env, version string) error {
 
 	dc := dispatch.New(st, nil)
 	shells := shell.New(dc)
-	// 初期の版のハーネスは Pi だけ（OpenCode・Claude Code は後で足す）
+	// ハーネスは Pi だけ
 	ai := harness.NewService(dc, pi.New())
 	defer ai.Close()
 	chat := session.NewChat(dc, ai)

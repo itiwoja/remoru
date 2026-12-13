@@ -21,7 +21,7 @@ flowchart LR
   web -->|"GET /"| webui
   gw --> sess --> har & sh & git & st
   fs -.変更通知.-> sess
-  har --> pi[Pi CLI] & oc[OpenCode サーバー] & cc[Claude Code CLI]
+  har --> pi[Pi CLI]
   git --> remote[(Git リモート)]
 ```
 
@@ -41,8 +41,6 @@ flowchart LR
 | git | git CLI を子プロセスで呼ぶ（clone・worktree） |
 | ハーネス共通 | interface `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、サインイン状態。ハーネスを足すときはこれを1つ実装する |
 | Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`、effort は `--thinking`（モデルの `thinkingLevelMap`）。URL サインインは PTY（`github.com/creack/pty`）で動かす |
-| OpenCode（後の版） | `opencode serve --hostname 127.0.0.1 --port <空き>` を子プロセスで起動し、パスワード付きの HTTP と SSE（`/api/event`）で話す（`net/http`）。OpenCode Go などの認証は OpenCode に任せる |
-| Claude Code（後の版） | `claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode bypassPermissions` を実行ごとに起動して読む。続きは `--resume <会話 ID>` |
 | ハーネスの中断 | SIGTERM のあと、5 秒待って SIGKILL |
 | シェル | `os/exec`。`Setpgid` でプロセスグループを作って起動する |
 | ファイルの変化 | AI・シェルの実行の前と後にワークツリーを走査し（`.git` を除く。シンボリックリンクはたどらない）、大きさ・更新時刻・inode が変わったファイルの SHA-256 を比べる。同じセッションで実行が重なったら前の状態を共有する。fsnotify は Linux でサブディレクトリまで監視できず、ディレクトリごとに監視を足す仕組みが要るので使わない |
@@ -65,7 +63,7 @@ flowchart LR
 | `host/internal/token` | ペアリングトークンの生成・保存・照合（`serve` と `token` が使う） |
 | `host/internal/dispatch` | 処理が共有する口：応答とイベントの送り先、実行の中断、セッションごとの開始と排他（巻き戻し・削除の最中に実行を始めさせない）、ファイルの変化の収集 |
 | `host/internal/session` | リクエストの振り分け（ディスパッチャ）、セッションごとの AI の取りまとめ、中断、履歴保存の指示 |
-| `host/internal/harness` | interface `Harness` と実装（下位パッケージ。最初の版は `pi` だけで、後の版で `opencode`・`claudecode` を足す）、子プロセスの停止、`ai.models`・`ai.signin.*` の処理、サインインの仲介（各 CLI のログインを PTY などで起動し、URL を取り出す。同じ対象のログインが重なったら古いほうを止める） |
+| `host/internal/harness` | interface `Harness` と実装（下位パッケージ `pi`）、子プロセスの停止、`ai.models`・`ai.signin.*` の処理、サインインの仲介（`pi auth login` を PTY で起動し、URL を取り出す。同じ対象のログインが重なったら古いほうを止める） |
 | `host/internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
 | `host/internal/gitops` | clone・worktree・削除、失敗理由の整形 |
 | `host/internal/filesvc` | ファイルの読み書き、変更の監視、保存時の衝突判定 |
@@ -95,7 +93,7 @@ flowchart LR
 
 ## 動き方
 
-- ホストは1プロセス。子プロセスはハーネス（Pi・Claude CLI・OpenCode サーバー）・git・シェルだけで、ほかは goroutine
+- ホストは1プロセス。子プロセスはハーネス（Pi）・git・シェルだけで、ほかは goroutine
 - DB への書き込みは1つの接続に集めて順に行う（[04 の決まり](04_data.md#決まり)）
 - ディスパッチャは `repo.*`・`tree.*` と `chat.send` を専用キューで順に処理し（git やサインイン確認を待つ間もほかを止めない）、`chat.abort` を含むほかはその場で処理する。`chat.send` を削除と直列化するのは、サインイン確認の途中に `tree.delete`・`repo.delete` が走って中断対象から漏れないようにするため
 - 履歴はチャンクを受け取ってから 500ms 以内に保存する（続けて来た本文はまとめて1回で書く）。クラッシュで失うのは最後の 500ms 分まで
@@ -106,7 +104,7 @@ flowchart LR
 
 ### ホスト
 
-ホストは `sudo remoru host install` を実行した本人（`SUDO_USER`）として動く。シェル・git・ハーネスもこのユーザーの権限・ホーム・設定（`~/.ssh`、`gh`、`~/.pi`、`~/.claude`、OpenCode の設定と認証）で動く。下の `~` はこのユーザーのホーム。
+ホストは `sudo remoru host install` を実行した本人（`SUDO_USER`）として動く。シェル・git・ハーネスもこのユーザーの権限・ホーム・設定（`~/.ssh`、`gh`、`~/.pi`）で動く。下の `~` はこのユーザーのホーム。
 
 | パス | 中身 | 権限 |
 |---|---|---|
@@ -116,8 +114,8 @@ flowchart LR
 | `~/remoru/repos/` | リポジトリの既定保存先 | 0755 |
 | `/etc/systemd/system/remoru.service` | unit。`User=<実行者>`、`ExecStart=remoru host serve`、`Restart=on-failure` | — |
 
-- AI のクレデンシャルは remoru のデータに置かない。各 CLI の保存先（[01](01_requirements.md#ai-サインイン)）に登録する
-- `install` は実行者のログインシェルの `PATH` を unit の `Environment=PATH=` に書く。nvm や `~/.local/bin` に入れた CLI（pi・opencode・claude）を systemd からも見つけるため
+- AI のクレデンシャルは remoru のデータに置かない。Pi の保存先（[01](01_requirements.md#ai-サインイン)）に登録する
+- `install` は実行者のログインシェルの `PATH` を unit の `Environment=PATH=` に書く。nvm や `~/.local/bin` に入れた CLI（pi）を systemd からも見つけるため
 - 待ち受けは `127.0.0.1:4649` と Tailscale の IPv4（`tailscale ip -4`）だけ。`0.0.0.0` では開かない。WebSocket は `/remoru`、それ以外のパスは Web の配信
 - 環境変数は次の3つと `PATH` だけ。`install` で `--port` / `--data-dir` を指定したら、unit の環境変数に書く
 
@@ -213,7 +211,7 @@ effort = "medium"    # 無ければ省く
    | `SUDO_USER` がない（root で直接実行した） | 普段使うユーザーから `sudo` で実行し直す |
    | `--data-dir` / `--repos-root` が `/mnt/*` | WSL2 の ext4 上を指定する |
 
-   - 次の場合は中断せず、入れ方を表示して続ける：`pi`・`opencode`・`claude` のどれかが `PATH` にない（既定の `pi` がないときは強めに出す）
+   - 次の場合は中断せず、入れ方を表示して続ける：`pi` が `PATH` にない
 
 2. データディレクトリ・リポジトリ置き場（所有者は実行者）・unit を作り、`systemctl enable --now` する
 3. トークンを発行して表示する
@@ -261,7 +259,7 @@ effort = "medium"    # 無ければ省く
 | 通信が切れた | 切断バナーを出し、送信を止め、自動で再接続する。下書きは残す | 実行と保存を続ける。再接続したら続きを送る |
 | ホストが再起動した | 再接続し、スレッドを読み直す | systemd が起動し、DB から状態を戻す |
 | WSL2 で Windows がスリープ・ログオフ | 戻るまで「切断」のまま再接続を続ける | WSL2 ごと止まる。ログオンで戻る。止まっていた実行は「中断」として残す |
-| ハーネスが異常終了 | エラーを出し、ほかのハーネスへの切替を案内 | 途中までを保存する。自動で再起動しない（OpenCode サーバーは次の実行のときに起動し直す） |
+| ハーネスが異常終了 | エラーを出す | 途中までを保存する。自動で再起動しない |
 | シェルが終わらない | 出力を見ながら中断できる | 出力の保持を続ける |
 
 ## 運用

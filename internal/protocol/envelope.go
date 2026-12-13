@@ -61,12 +61,3 @@ const (
 	ErrorCodeSeqTooOld               ErrorCode = "SEQ_TOO_OLD"
 	ErrorCodeInternal                ErrorCode = "INTERNAL"
 )
-
-// HarnessKind はハーネスの種類。既定は Pi。
-type HarnessKind string
-
-const (
-	HarnessKindPi         HarnessKind = "pi"
-	HarnessKindOpencode   HarnessKind = "opencode"
-	HarnessKindClaudeCode HarnessKind = "claude-code"
-)

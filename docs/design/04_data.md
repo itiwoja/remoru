@@ -5,7 +5,7 @@
 DB に置かないもの：
 
 - ペアリングトークン：0600 のファイル（[03](03_architecture.md#ホスト)）
-- AI のクレデンシャル：各 CLI の保存先（remoru は持たない）
+- AI のクレデンシャル：Pi の保存先（remoru は持たない）
 - UI 設定：クライアント側
 - ワークツリーのファイル：ファイルシステムが正本
 
@@ -31,7 +31,7 @@ DB に置かないもの：
 | `name` | TEXT | 表示名 |
 | `remote_url` | TEXT | |
 | `path` | TEXT | メインワークツリーのパス |
-| `default_harness` | TEXT | `pi` / `opencode` / `claude-code`。既定は `pi` |
+| `default_harness` | TEXT | `pi`（ほかの値は持たない） |
 | `clone_state` | TEXT | `cloning` / `ready` / `failed` |
 | `created_at` | INTEGER | |
 
@@ -46,7 +46,7 @@ DB に置かないもの：
 | `branch` | TEXT | |
 | `worktree_path` | TEXT | |
 | `last_seq` | INTEGER | このセッションで最後に振った `seq`。セッションを作ったときは 0 |
-| `harness_sessions` | TEXT | ハーネスごとの会話 ID の JSON。`{ "pi": "…", "claude-code": "…" }`。続きから再開するのに使う |
+| `harness_sessions` | TEXT | ハーネスごとの会話 ID の JSON。`{ "pi": "…" }`。続きから再開するのに使う |
 | `rewind_generation` | INTEGER | 巻き戻し回数。旧実行が後から `harness_sessions` を書き戻すのを防ぐ世代番号 |
 | `created_at` | INTEGER | |
 | `last_activity_at` | INTEGER | スレッド一覧の並び順 |

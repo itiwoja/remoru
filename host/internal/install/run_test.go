@@ -234,10 +234,9 @@ func TestPortAndDataDirGoToUnit(t *testing.T) {
 func TestMissingToolsAreReportedButInstallContinues(t *testing.T) {
 	f := newLinux()
 	delete(f.existing, "/home/alice/.local/bin/pi")
-	delete(f.existing, "/home/alice/.local/bin/claude")
 	out := mustRun(t, f, opts())
-	assertContains(t, out, "【重要】pi", "claude が見つかりません")
-	if strings.Contains(out, "opencode が見つかりません") || !f.ran("systemctl enable --now") {
+	assertContains(t, out, "【重要】pi")
+	if !f.ran("systemctl enable --now") {
 		t.Fatal(out)
 	}
 }

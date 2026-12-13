@@ -75,8 +75,8 @@ function makeMessage(seq: number, overrides: Partial<HistMessage> = {}): HistMes
     role: "assistant",
     kind: "chat",
     content: `msg-${seq}`,
-    harness: "claude-code",
-    model: "claude-sonnet-4",
+    harness: "pi",
+    model: "anthropic/claude-sonnet-4",
     effort: "medium",
     status: "complete",
     exitCode: null,
@@ -145,13 +145,6 @@ const DEFAULT_MODELS: Record<HarnessKind, AiModel[]> = {
     { id: "anthropic/claude-sonnet-4", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
     { id: "openai/gpt-4.1-mini", efforts: [], defaultEffort: null },
   ],
-  opencode: [
-    { id: "opencode/big-pickle", efforts: ["low", "high"], defaultEffort: "low" },
-  ],
-  "claude-code": [
-    { id: "claude-sonnet-4-5", efforts: ["low", "medium", "high", "max"], defaultEffort: "high" },
-    { id: "claude-haiku-4-5", efforts: [], defaultEffort: null },
-  ],
 };
 
 interface HarnessSetupOptions {
@@ -179,7 +172,7 @@ function setupChat(opts: HarnessSetupOptions = {}) {
   let repoHarness: HarnessKind | null = opts.repoHarness !== undefined ? opts.repoHarness : "pi";
   let plainHttp = opts.plainHttp ?? false;
   let connected = opts.connected ?? true;
-  let capabilities: HarnessKind[] = opts.capabilities ?? ["pi", "opencode", "claude-code"];
+  let capabilities: HarnessKind[] = opts.capabilities ?? ["pi"];
   let activeRuns: ActiveRun[] = opts.activeRuns ?? [];
   let historyMessages: HistMessage[] = opts.historyMessages ?? [];
   let inactive = opts.inactive ?? false;
@@ -190,8 +183,6 @@ function setupChat(opts: HarnessSetupOptions = {}) {
   };
   const signinStatuses: AiSigninStatusResponse["statuses"] = opts.signinStatuses ?? [
     { harness: "pi", provider: "anthropic", signedIn: true },
-    { harness: "opencode", provider: null, signedIn: true },
-    { harness: "claude-code", provider: null, signedIn: true },
   ];
 
   const reloadHistory = vi.fn();
@@ -652,60 +643,46 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       expect(ctx.dom.effortTextEl.textContent).toBe("");
     });
 
-    it("ハーネス切替で ai.models を再取得し、選択をスレッドごとに localStorage['remoru.chat'] へ保存・復元する", async () => {
+    it("ハーネスの段は Pi だけで、モデルと effort をスレッドごとに localStorage['remoru.chat'] へ保存・復元する", async () => {
       const ctx = setupChat({ sessionId: "sess-1", repoHarness: "pi" });
       activeController = ctx.controller;
       await flushMicrotasks();
 
       ctx.dom.effortBtn.click();
-      const claudeBtn = ctx.dom.effortMenu.querySelector<HTMLButtonElement>(
-        '[data-harness="claude-code"]',
-      )!;
-      claudeBtn.click();
-      await flushMicrotasks();
+      const harnessBtns = ctx.dom.effortMenu.querySelectorAll<HTMLButtonElement>("[data-harness]");
+      expect(Array.from(harnessBtns).map((b) => b.dataset.harness)).toEqual(["pi"]);
 
-      const modelReqs = ctx.transport.request.mock.calls.filter(([type]) => type === "ai.models");
-      expect(modelReqs.some(([, data]) => (data as { harness: string }).harness === "claude-code")).toBe(
-        true,
-      );
+      // effort を high に変更
+      ctx.dom.effortMenu.querySelector<HTMLButtonElement>('[data-effort="high"]')!.click();
       expect(ctx.controller.getSelection()).toEqual({
-        harness: "claude-code",
-        model: "claude-sonnet-4-5",
+        harness: "pi",
+        model: "anthropic/claude-sonnet-4",
         effort: "high",
-      });
-
-      // effort を max に変更
-      const maxBtn = ctx.dom.effortMenu.querySelector<HTMLButtonElement>('[data-effort="max"]')!;
-      maxBtn.click();
-      expect(ctx.controller.getSelection()).toEqual({
-        harness: "claude-code",
-        model: "claude-sonnet-4-5",
-        effort: "max",
       });
 
       // localStorage["remoru.chat"] に保存されている
       const saved = JSON.parse(localStorage.getItem("remoru.chat") || "{}");
       expect(saved["sess-1"]).toEqual({
-        harness: "claude-code",
-        model: "claude-sonnet-4-5",
-        effort: "max",
+        harness: "pi",
+        model: "anthropic/claude-sonnet-4",
+        effort: "high",
       });
 
-      // 別スレッドに切り替えると初期値（opencode）になり、戻すと sess-1 の選択が復元される
-      ctx.setSessionFlag("sess-2", "opencode");
+      // 別スレッドに切り替えると初期値（モデルの既定の effort）になり、戻すと sess-1 の選択が復元される
+      ctx.setSessionFlag("sess-2", "pi");
       await flushMicrotasks();
       expect(ctx.controller.getSelection()).toEqual({
-        harness: "opencode",
-        model: "opencode/big-pickle",
-        effort: "low",
+        harness: "pi",
+        model: "anthropic/claude-sonnet-4",
+        effort: "medium",
       });
 
       ctx.setSessionFlag("sess-1", "pi");
       await flushMicrotasks();
       expect(ctx.controller.getSelection()).toEqual({
-        harness: "claude-code",
-        model: "claude-sonnet-4-5",
-        effort: "max",
+        harness: "pi",
+        model: "anthropic/claude-sonnet-4",
+        effort: "high",
       });
     });
 
@@ -775,7 +752,6 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
         signinStatuses: [
           { harness: "pi", provider: "anthropic", signedIn: false },
           { harness: "pi", provider: "openai", signedIn: false },
-          { harness: "claude-code", provider: null, signedIn: true },
         ],
       });
       activeController = ctx.controller;
@@ -833,15 +809,15 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       ).toHaveLength(1);
     });
 
-    it("履歴に無いハーネスは送る前に警告し、chat.send 応答の harnessContextFresh と食い違ったら応答を正として確定する", async () => {
+    it("履歴に AI の発言が無いスレッドは送る前に警告し、chat.send 応答の harnessContextFresh と食い違ったら応答を正として確定する", async () => {
       const ctx = setupChat({
         repoHarness: "pi",
-        historyMessages: [makeMessage(1, { harness: "claude-code" })],
+        historyMessages: [makeMessage(1, { role: "user", kind: "shell", harness: null })],
       });
       activeController = ctx.controller;
       await flushMicrotasks();
 
-      // 履歴には claude-code しか無いので、pi 選択時は送る前から警告が出る
+      // 履歴にはシェルの実行しか無い（pi が無い）ので、送る前から警告が出る
       expect(ctx.dom.composerEl.textContent).toContain(t("ja", "chat.harnessFresh"));
 
       // chat.send 応答が harnessContextFresh: false を返したら、応答を正として警告を消す
@@ -1127,7 +1103,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       const welcome: ConnWelcome = {
         hostVersion: "0.1.0",
         currentSeq: 10,
-        capabilities: ["pi", "claude-code"],
+        capabilities: ["pi"],
         activeRuns: [{ runId: "run-restored", sessionId: "sess-1", kind: "chat" }],
       };
       ctx.transport.emit(makeEnvelope("conn.welcome", welcome));
