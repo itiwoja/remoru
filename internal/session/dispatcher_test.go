@@ -84,3 +84,48 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("timed out")
 }
+
+// chat.send は repo.*・tree.* と同じ列に並び、サインインの確認を待つあいだも chat.abort はその場で処理する。
+func TestChatSendIsSerialButChatAbortIsNot(t *testing.T) {
+	dc, rec := dispatchtest.Setup(t)
+	d := NewDispatcher(dc)
+	repo := &recordingHandler{}
+	chat := &recordingHandler{block: make(chan struct{})}
+	d.Serial("tree", repo)
+	d.SerialType("chat.send", blockingSend{chat})
+	d.Parallel("chat", chat)
+	in := make(chan protocol.Envelope)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { d.Run(ctx, in); close(done) }()
+
+	in <- dispatchtest.Req("chat.send", nil)
+	in <- dispatchtest.Req("tree.delete", nil)
+	in <- dispatchtest.Req("chat.abort", nil)
+	waitFor(t, func() bool { return len(chat.got()) == 1 })
+	if g := chat.got(); g[0] != "chat.abort" || len(repo.got()) != 0 {
+		t.Fatal(g, repo.got())
+	}
+	close(chat.block)
+	waitFor(t, func() bool { return len(repo.got()) == 1 && len(chat.got()) == 2 })
+	if g := chat.got(); g[1] != "chat.send" {
+		t.Fatal(g)
+	}
+	// 知らない type は INVALID_PARAM
+	u := dispatchtest.Req("nope.x", nil)
+	in <- u
+	waitFor(t, func() bool { _, ok := rec.Reply(u.ID); return ok })
+	if r, _ := rec.Reply(u.ID); r.Error == nil || r.Error.Code != protocol.ErrorCodeInvalidParam {
+		t.Fatal(r.Error)
+	}
+	cancel()
+	<-done
+}
+
+// blockingSend は chat.send のサインイン確認が詰まっている様子をまねる。
+type blockingSend struct{ h *recordingHandler }
+
+func (b blockingSend) Handle(ctx context.Context, req protocol.Envelope) {
+	<-b.h.block
+	b.h.Handle(ctx, req)
+}

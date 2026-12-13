@@ -103,7 +103,11 @@ func NewRun() (*Run, *RunWriter) {
 }
 
 // Abort は中断を求める。何度呼んでもよい。
-func (r *Run) Abort() { r.once.Do(r.abort) }
+func (r *Run) Abort() {
+	if r.abort != nil {
+		r.once.Do(r.abort)
+	}
+}
 
 // Aborted は中断が求められたら閉じる。
 func (w *RunWriter) Aborted() <-chan struct{} { return w.aborted }
