@@ -9,6 +9,7 @@ import (
 
 	"github.com/itiwoja/remoru/internal/dispatch"
 	"github.com/itiwoja/remoru/internal/protocol"
+	"github.com/itiwoja/remoru/internal/utf8stream"
 )
 
 // task は 1 回のシェルの実行。
@@ -85,7 +86,7 @@ func (t *task) run(ctx context.Context) {
 		waited <- p.cmd.ProcessState
 	}()
 
-	decs := [2]utf8Decoder{}
+	decs := [2]utf8stream.Decoder{}
 	open := 2
 	var state *os.ProcessState
 	exited := false
@@ -97,7 +98,7 @@ func (t *task) run(ctx context.Context) {
 
 	closePipes := func() {
 		for i := range decs {
-			if tail := decs[i].finish(); tail != "" {
+			if tail := decs[i].Finish(); tail != "" {
 				t.chunk(tail)
 			}
 		}
@@ -137,14 +138,14 @@ func (t *task) run(ctx context.Context) {
 			closePipes()
 		case res := <-reads:
 			if res.eof {
-				if tail := decs[res.stream].finish(); tail != "" {
+				if tail := decs[res.stream].Finish(); tail != "" {
 					t.chunk(tail)
 				}
 				open--
 				continue
 			}
 			t.pending = append(t.pending, res.data...)
-			if s := decs[res.stream].push(res.data); s != "" {
+			if s := decs[res.stream].Push(res.data); s != "" {
 				t.chunk(s)
 			}
 			if len(t.pending) >= storeFlushBytes {

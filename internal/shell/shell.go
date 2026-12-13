@@ -19,6 +19,7 @@ import (
 	"github.com/itiwoja/remoru/internal/id"
 	"github.com/itiwoja/remoru/internal/protocol"
 	"github.com/itiwoja/remoru/internal/store"
+	"github.com/itiwoja/remoru/internal/utf8stream"
 )
 
 const (
@@ -194,8 +195,8 @@ func trimIncompleteTail(b []byte) []byte {
 }
 
 func toValidUTF8(b []byte) string {
-	var d utf8Decoder
-	return d.push(b) + d.finish()
+	var d utf8stream.Decoder
+	return d.Push(b) + d.Finish()
 }
 
 func (r *Runner) exec(ctx context.Context, req protocol.Envelope) {

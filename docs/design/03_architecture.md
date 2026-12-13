@@ -69,7 +69,8 @@ flowchart LR
 | `internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
 | `internal/gitops` | clone・worktree・削除、失敗理由の整形 |
 | `internal/filesvc` | ファイルの読み書き、変更の監視、保存時の衝突判定 |
-| `internal/store` | SQLite の読み書きと移行 |
+| `internal/store` | SQLite の読み書きと移行、`dump` / `export` / `verify` の読み取り |
+| `internal/utf8stream` | 区切りで割れて届くバイト列を UTF-8 の文字列にする（シェルと `export`） |
 | `internal/install` | `install` と実行者側ステップ |
 | `internal/cli` | `serve` / `token` / `dump` / `export` / `verify` |
 | `web/` | Web クライアント（ui / state / conn）。保存先はブラウザ。`web/embed.go` が `dist` を `embed` する |
@@ -174,8 +175,8 @@ effort = "medium"    # 無ければ省く
 
 - `dump` / `export` / `verify` は DB を読み取り専用で直接開く。WAL なので `serve` の稼働中でも開け、1 つの読み取りトランザクションで読むので一貫した内容になる。`serve` との通信（ソケットなど）は使わない
 - `dump [--out FILE]` は `VACUUM INTO` で DB の一貫した写しを 1 ファイルに書く。既定の `FILE` は `./remoru-<日時>.db`。出力先がすでにあれば断る（DB 自身を含む）。戻すときはサービスを止めて `remoru.db` を置き換え、`-wal`・`-shm` を消す
-- `export [--out DIR]` はスレッドごとに `DIR/<リポジトリ名>/<ブランチ>.md` を書く。既定の `DIR` は `./remoru-export`。書き出しは、出力先ルートを開いた FD から 1 段ずつリンクをたどらずに開き、既存のファイルは切り詰めず、同じディレクトリの一時ファイルに書いてから置き換える（失敗したら一時ファイルを消す）。シェル出力の UTF-8 の持ち越しはメッセージごとに閉じる。出力のファイル名・ディレクトリ名は 255 バイトに収まるよう UTF-8 の境界で切り詰め、切ったときは元の名前の 8 桁のハッシュを付ける
-- `verify` は `PRAGMA integrity_check`・`PRAGMA foreign_key_check` と、JSON の列が壊れていないか（`json_valid`）、シェル出力のチャンク数と `output_bytes` が合うかを調べる
+- `export [--out DIR]` はスレッドごとに `DIR/<リポジトリ名>/<ブランチ>.md` を書く。既定の `DIR` は `./remoru-export`。書き出しは、出力先ルートを開いた FD から 1 段ずつリンクをたどらずに開き、既存のファイルは切り詰めず、同じディレクトリの一時ファイルに書いてから置き換える（失敗したら一時ファイルを消す）。メッセージごとに見出し（`seq`・発言者・種類・ハーネスとモデル・状態・日時）を付け、シェルはコマンドと出力を 4 文字下げのコードブロックで書く（出力に ``` があっても崩れない）。シェル出力の UTF-8 の持ち越しはメッセージごとに閉じる。出力のファイル名・ディレクトリ名は 255 バイトに収まるよう UTF-8 の境界で切り詰め、切ったときは元の名前の 8 桁のハッシュを付ける
+- `verify` は `PRAGMA integrity_check`、参照切れ（行を名指しする照合と `PRAGMA foreign_key_check`、`last_seq` を超える `seq`）、JSON の列が壊れていないか（`json_valid`）、シェル出力のチャンクの番号・大きさと `output_bytes`・`output_truncated` が合うかを調べる
 - `verify` は問題を 1 件 1 行で出し、問題があれば終了コード 1 で終わる
 - トークンの認証は `conn.hello` ごとにトークンファイルを読み直す（書き込みは一時ファイル＋`rename`）。`serve` の稼働中でも `--reissue` / `--revoke` が即座に効く
 - `--revoke` はトークンファイルを空にして `conn.hello` を全拒否する。復帰は `--reissue`（ファイルが無ければ勝手に生成し直すので、失効に削除は使わない）
@@ -207,7 +208,7 @@ effort = "medium"    # 無ければ省く
 - `--no-serve` は 4 の `tailscale serve` をしない（常駐はさせる）。`--no-wsl-task` は 5 をしない
 - 実行者のホーム・uid は `/etc/passwd` から、ログインシェルの `PATH` は `sudo -u <実行者> -i printenv PATH` で取る。取れなければ今の `PATH` を使い、そう表示する
 - データディレクトリ・リポジトリ置き場・DB・トークンの作成と書き込みは、root ではなく実行者の権限で行う（実行ファイルを `runuser` / `setpriv` / `sudo -u` で再実行する隠しサブコマンド `remoru host install-user-step`）。root が書くのは unit と、`systemctl`・`tailscale`・`schtasks.exe` の実行だけで、実行者のパスを chown しない。`--data-dir` と `--repos-root` は、同じ場所や入れ子にしない。実行者側ステップはシンボリックリンクを解決した実体で、同一・入れ子と `/mnt/*` を作成の前に拒否する
-- `--repos-root` を付けた再実行は、DB の `config.repos_root`（稼働中でも読み取り専用で読める）と同じときだけ通し、違うときは `sudo systemctl stop remoru` を案内して中断する
+- サービスの稼働中（`systemctl is-active`）は、DB の設定（`config.repos_root`・`install_done`）を書き換えず前回のままにし、そう表示する。`--repos-root` を付けた再実行は、DB の `config.repos_root`（稼働中でも読み取り専用で読める）と同じときだけ通し、違うときは `sudo systemctl stop remoru` を案内して中断する
 - 2 回目以降の実行でも壊さない。トークンは作り直さず、unit が変わったときだけサービスを再起動する
 - WSL2 の判定：`/proc/sys/fs/binfmt_misc/WSLInterop` か `WSL_DISTRO_NAME` があれば WSL2。PID 1 が systemd でなければ systemd 無効
 - WSL2 では Tailscale を WSL2 の中に入れる

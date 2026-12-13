@@ -1,14 +1,16 @@
-package shell
+// Package utf8stream は、区切りで割れて届くバイト列を UTF-8 の文字列にする。
+package utf8stream
 
 import (
 	"strings"
 	"unicode/utf8"
 )
 
-// utf8Decoder は区切りで割れたマルチバイト文字を壊さずに文字列にする。不正なバイトは U+FFFD にする。
-type utf8Decoder struct{ pending []byte }
+// Decoder は区切りで割れたマルチバイト文字を壊さずに文字列にする。不正なバイトは U+FFFD にする。
+type Decoder struct{ pending []byte }
 
-func (d *utf8Decoder) push(p []byte) string {
+// Push は p を足し、文字として確定した分を返す。末尾の途中の文字は次の Push まで持ち越す。
+func (d *Decoder) Push(p []byte) string {
 	d.pending = append(d.pending, p...)
 	var b strings.Builder
 	i := 0
@@ -29,8 +31,8 @@ func (d *utf8Decoder) push(p []byte) string {
 	return b.String()
 }
 
-// finish は残りを（不完全なら U+FFFD にして）出す。
-func (d *utf8Decoder) finish() string {
+// Finish は持ち越した残りを（不完全なら U+FFFD にして）出し、空に戻す。
+func (d *Decoder) Finish() string {
 	if len(d.pending) == 0 {
 		return ""
 	}
