@@ -10,6 +10,7 @@ import {
   iconEdit,
   iconResend,
   iconSendArrow,
+  isToolSupersededByEdit,
   type Key,
   type Lang,
   setErrorText,
@@ -30,6 +31,7 @@ import type {
   HarnessStatus,
   HistMessage,
   Part,
+  ToolState,
 } from "../protocol.gen";
 import {
   isAiSigninStatusData,
@@ -869,6 +871,17 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
           run.thinkStepEl.textContent = part.summary || part.name;
         }
       } else {
+        // 直前の作業の行が同じパスの edit なら、カードだけにする（履歴の描き方とそろえる）
+        const prev = run.thinkingEl.previousElementSibling as HTMLElement | null;
+        if (
+          prev?.dataset.partKind === "tool" &&
+          isToolSupersededByEdit(
+            { kind: "tool", toolId: prev.dataset.toolId ?? "", name: prev.dataset.toolName ?? "", summary: prev.dataset.toolSummary ?? "", state: (prev.dataset.toolState ?? "running") as ToolState },
+            part,
+          )
+        ) {
+          prev.remove();
+        }
         const el = buildPartElement(part, renderOpts);
         run.cardEl.insertBefore(el, run.thinkingEl);
       }
