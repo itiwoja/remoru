@@ -1,5 +1,22 @@
-import { t, type Key, type Lang } from "./i18n";
-import { buildMessageElement, errorMessageKey, setErrorText } from "./render-message";
+import {
+  buildMessageElement,
+  errorMessageKey,
+  extractErrorBody,
+  formatTemplate,
+  iconBranch,
+  iconChev,
+  iconFile,
+  iconFolder,
+  iconPlus,
+  iconRepo,
+  iconTrash,
+  type Key,
+  type Lang,
+  setErrorText,
+  t,
+  TOKEN_STORAGE_KEY,
+  UI_STORAGE_KEY,
+} from "../core";
 import type {
   CloneFailedDetails,
   ErrorBody,
@@ -16,7 +33,7 @@ import type {
   TreeCreate,
   TreeDelete,
   WorktreeInfo,
-} from "./protocol.gen";
+} from "../protocol.gen";
 
 export type FontSize = "small" | "medium" | "large";
 export type ThemeMode = "light" | "dark" | "system";
@@ -90,8 +107,6 @@ export interface UiController {
   destroy: () => void;
 }
 
-const STORAGE_KEY = "remoru.ui";
-const TOKEN_STORAGE_KEY = "remoru.token";
 const CLOSE_GAP = 60;
 const MAIN_MIN = 360;
 const DEFAULT_SIDEBAR_W = 264;
@@ -108,59 +123,9 @@ const DEFAULT_SETTINGS: UiSettings = {
   filesOpen: false,
 };
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function createSvgIcon(paths: Array<{ tag: "path" | "circle" | "rect"; attrs: Record<string, string> }>, cls?: string): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  if (cls) svg.setAttribute("class", cls);
-  for (const item of paths) {
-    const el = document.createElementNS(SVG_NS, item.tag);
-    for (const [k, v] of Object.entries(item.attrs)) {
-      el.setAttribute(k, v);
-    }
-    svg.appendChild(el);
-  }
-  return svg;
-}
-
-const iconChev = () => createSvgIcon([{ tag: "path", attrs: { d: "m9 6 6 6-6 6" } }], "chev");
-const iconRepo = () =>
-  createSvgIcon([
-    { tag: "path", attrs: { d: "M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" } },
-    { tag: "path", attrs: { d: "M9 7h6" } },
-  ]);
-const iconBranch = () =>
-  createSvgIcon([
-    { tag: "circle", attrs: { cx: "6", cy: "6", r: "2" } },
-    { tag: "circle", attrs: { cx: "6", cy: "18", r: "2" } },
-    { tag: "circle", attrs: { cx: "18", cy: "8", r: "2" } },
-    { tag: "path", attrs: { d: "M6 8v8M18 10c0 4-6 3-10 7" } },
-  ]);
-const iconPlus = () => createSvgIcon([{ tag: "path", attrs: { d: "M12 5v14M5 12h14" } }]);
-const iconTrash = () =>
-  createSvgIcon([
-    { tag: "path", attrs: { d: "M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" } },
-  ]);
-const iconFile = () =>
-  createSvgIcon([
-    { tag: "path", attrs: { d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" } },
-    { tag: "path", attrs: { d: "M14 3v5h5" } },
-  ]);
-const iconFolder = () =>
-  createSvgIcon([
-    { tag: "path", attrs: { d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" } },
-  ]);
-
 function loadSettings(): UiSettings {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(UI_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<UiSettings> & { language?: unknown };
     const savedLang: Lang =
@@ -201,7 +166,7 @@ function loadSettings(): UiSettings {
 
 function saveSettings(settings: UiSettings): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(UI_STORAGE_KEY, JSON.stringify(settings));
   } catch {
     // ストレージ制限時は無視
   }
@@ -221,21 +186,6 @@ export function isValidRepoUrl(url: string): boolean {
   const isScp = /^[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+:[^\s]+$/.test(trimmed);
   if (!hasScheme && !isScp) return false;
   return deriveRepoName(trimmed).length > 0;
-}
-
-function extractErrorBody(err: unknown): ErrorBody | null {
-  if (!err || typeof err !== "object") return null;
-  const rec = err as Record<string, unknown>;
-  if (typeof rec.code === "string" && typeof rec.message === "string") {
-    return rec as unknown as ErrorBody;
-  }
-  if (rec.error && typeof rec.error === "object") {
-    const inner = rec.error as Record<string, unknown>;
-    if (typeof inner.code === "string" && typeof inner.message === "string") {
-      return inner as unknown as ErrorBody;
-    }
-  }
-  return null;
 }
 
 function isSessionExistsDetails(d: ErrorBody["details"]): d is SessionExistsDetails {
@@ -286,14 +236,6 @@ function glide(hl: HTMLElement | null, target: HTMLElement | null, animate = tru
   hl.style.width = `${target.offsetWidth}px`;
   hl.style.height = `${target.offsetHeight}px`;
   hl.dataset.vis = "1";
-}
-
-function formatTemplate(template: string, vars: Record<string, string>): string {
-  let out = template;
-  for (const [k, v] of Object.entries(vars)) {
-    out = out.replace(`{${k}}`, v);
-  }
-  return out;
 }
 
 export function initUi(options: UiOptions = {}): UiController {

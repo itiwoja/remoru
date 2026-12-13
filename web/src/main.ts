@@ -1,14 +1,12 @@
-import "./style.css";
-import "./connect.css";
-import { initUi } from "./ui";
+import "./styles/style.css";
+import "./styles/connect.css";
+import { initUi } from "./layout";
 import { mountAiSignin, type AiSigninController } from "./ai-signin";
-import { mountChatUi, type ChatUiController } from "./chat-ui";
-import { ConnClient, isPlainHttp, loadSavedLang } from "./conn";
-import { mountConnectView } from "./connect";
-import { mountFilesUi, type FilesUiController } from "./files-ui";
-import { createConnStore } from "./state";
-import { mountShellUi, type ShellUiController } from "./shell-ui";
-import { mountHistoryView } from "./history";
+import { type ChatUiController, mountChatUi, mountHistoryView } from "./chat";
+import { ConnClient, isPlainHttp, loadSavedLang, mountConnectView } from "./conn";
+import { mountFilesUi, type FilesUiController } from "./files";
+import { createConnStore } from "./core";
+import { mountShellUi, type ShellUiController } from "./shell";
 import type {
   AiSigninBeginResponse,
   AiSigninStatusResponse,

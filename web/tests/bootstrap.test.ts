@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import html from "../index.html?raw";
 import { TOKEN_STORAGE_KEY, UI_STORAGE_KEY } from "../src/conn";
-import { t } from "../src/i18n";
+import { t } from "../src/core";
 import type { Envelope, HistLoadResponse, HistMessage } from "../src/protocol.gen";
 
 class BootstrapFakeWebSocket {

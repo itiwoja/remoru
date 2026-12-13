@@ -1,5 +1,12 @@
-import { t, type Lang } from "./i18n";
-import { errorMessageKey, setErrorText } from "./render-message";
+import {
+  defaultShouldSend,
+  errorMessageKey,
+  formatTemplate,
+  iconSendArrow,
+  type Lang,
+  setErrorText,
+  t,
+} from "../core";
 import type {
   Envelope,
   ShellAbort,
@@ -7,7 +14,7 @@ import type {
   ShellExec,
   ShellExecResponse,
   ShellExit,
-} from "./protocol.gen";
+} from "../protocol.gen";
 
 export const DEFAULT_MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 
@@ -76,8 +83,6 @@ interface ShellRunView {
   truncated: boolean;
 }
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-
 function utf8ByteLengthOfCodePoint(cp: number): number {
   if (cp <= 0x7f) return 1;
   if (cp <= 0x7ff) return 2;
@@ -132,34 +137,6 @@ function sliceTailByUtf8Bytes(
     return { text, bytes, trimmed: false };
   }
   return { text: text.slice(start), bytes, trimmed: true };
-}
-
-function createSendArrowIcon(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2.5");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(SVG_NS, "path");
-  path.setAttribute("d", "M12 19V5M5 12l7-7 7 7");
-  svg.appendChild(path);
-  return svg;
-}
-
-function formatTemplate(template: string, vars: Record<string, string>): string {
-  let out = template;
-  for (const [k, v] of Object.entries(vars)) {
-    out = out.replace(`{${k}}`, v);
-  }
-  return out;
-}
-
-function defaultShouldSend(e: KeyboardEvent): boolean {
-  if (e.isComposing || e.keyCode === 229) return false;
-  return e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
 }
 
 function requireElement<T extends HTMLElement>(id: string, provided?: T): T {
@@ -244,7 +221,7 @@ export function mountShellUi(options: ShellUiOptions): ShellUiController {
     sendBtn.dataset.action = "send";
     sendBtn.title = sendLabel;
     sendBtn.setAttribute("aria-label", sendLabel);
-    sendBtn.replaceChildren(createSendArrowIcon());
+    sendBtn.replaceChildren(iconSendArrow());
 
     const shellMode = isShellMode();
     const trimmed = shellMode ? inputEl.value.slice(1).trim() : inputEl.value.trim();

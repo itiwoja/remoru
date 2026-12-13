@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { t, type Key } from "../src/i18n";
+import { t, type Key } from "../src/core";
 import type { HistMessage, Part } from "../src/protocol.gen";
 import {
   buildMessageElement,
   buildPartElement,
   errorMessageKey,
   setErrorText,
-} from "../src/render-message";
+} from "../src/core";
 
 const msg = (key: Key) => t("ja", key);
 

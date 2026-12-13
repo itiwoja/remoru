@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { t, type Key, type Lang } from "../src/i18n";
+import { t, type Key, type Lang } from "../src/core";
 import type { Envelope } from "../src/protocol.gen";
-import { createConnStore, type ConnPhase } from "../src/state";
+import { createConnStore, type ConnPhase } from "../src/core";
 import {
   ConnClient,
   TOKEN_STORAGE_KEY,
@@ -15,7 +15,7 @@ import {
   type StorageLike,
   type WebSocketLike,
 } from "../src/conn";
-import { applyHttpFeatureGuard, mountConnectView } from "../src/connect";
+import { applyHttpFeatureGuard, mountConnectView } from "../src/conn";
 
 class FakeWebSocket implements WebSocketLike {
   static readonly CONNECTING = 0;

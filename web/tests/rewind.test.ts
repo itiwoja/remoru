@@ -4,9 +4,9 @@ import {
   mountChatUi,
   type ChatUiController,
   type ChatUiTransport,
-} from "../src/chat-ui";
-import { mountHistoryView, type HistoryTransport } from "../src/history";
-import { t, type Lang } from "../src/i18n";
+} from "../src/chat";
+import { mountHistoryView, type HistoryTransport } from "../src/chat";
+import { t, type Lang } from "../src/core";
 import type {
   AiModel,
   AiModelsResponse,
@@ -20,9 +20,9 @@ import type {
   HistMessage,
   ShellExit,
 } from "../src/protocol.gen";
-import { mountShellUi } from "../src/shell-ui";
-import { createConnStore } from "../src/state";
-import type { UiController } from "../src/ui";
+import { mountShellUi } from "../src/shell";
+import { createConnStore } from "../src/core";
+import type { UiController } from "../src/layout";
 
 function makeEnvelope(
   type: string,

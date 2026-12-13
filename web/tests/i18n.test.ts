@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import ja from "../../i18n/ja.json";
 import en from "../../i18n/en.json";
-import { t } from "../src/i18n";
+import { t } from "../src/core";
 
 describe("i18n", () => {
   it("ja と en のキーがそろっている", () => {

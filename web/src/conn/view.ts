@@ -1,6 +1,5 @@
-import { t, type Key, type Lang } from "./i18n";
-import { saveLang, type ConnClient, type StorageLike } from "./conn";
-import type { ConnState, ConnStore } from "./state";
+import { type ConnState, type ConnStore, type Key, type Lang, t } from "../core";
+import { saveLang, type ConnClient, type StorageLike } from "./client";
 
 const HTTP_GUARDED_SELECTOR =
   'button[data-action="copy"], button[data-action="notify"], button[data-requires-https]';

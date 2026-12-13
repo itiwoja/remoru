@@ -1,5 +1,14 @@
-import type { HistoryReloadReason } from "./conn";
-import { t, type Key, type Lang } from "./i18n";
+import type { HistoryReloadReason } from "../conn";
+import {
+  buildMessageElement as renderMessageElement,
+  type ConnStore,
+  formatTemplate,
+  type Key,
+  type Lang,
+  mergeOlderMessages,
+  sortAscendingUnique,
+  t,
+} from "../core";
 import type {
   Envelope,
   HistLoad,
@@ -7,13 +16,7 @@ import type {
   HistMessage,
   HistMore,
   ShellOutput,
-} from "./protocol.gen";
-import {
-  buildMessageElement as renderMessageElement,
-  mergeOlderMessages,
-  sortAscendingUnique,
-} from "./render-message";
-import type { ConnStore } from "./state";
+} from "../protocol.gen";
 
 export const DEFAULT_HIST_MORE_LIMIT = 500;
 
@@ -67,14 +70,6 @@ export interface HistoryViewController {
   hasMore(): boolean;
   getOldestSeq(): number | null;
   dispose(): void;
-}
-
-function formatTemplate(template: string, vars: Record<string, string>): string {
-  let out = template;
-  for (const [k, v] of Object.entries(vars)) {
-    out = out.replace(`{${k}}`, v);
-  }
-  return out;
 }
 
 function isHistLoadResponse(data: unknown): data is HistLoadResponse {

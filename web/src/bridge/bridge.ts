@@ -1,13 +1,13 @@
-import type { ChatUiController } from "./chat-ui";
-import type { FilesUiController } from "./files-ui";
+import type { ChatUiController, HistoryViewController } from "../chat";
+import type { FilesUiController } from "../files";
+import { clearSavedToken, type HistoryReloadReason, type StorageLike } from "../conn";
 import {
-  clearSavedToken,
-  type HistoryReloadReason,
+  type ConnStore,
+  defaultScheduler,
+  mergeOlderMessages,
   type Scheduler,
-  type StorageLike,
-} from "./conn";
-import type { HistoryViewController } from "./history";
-import { mergeOlderMessages, sortAscendingUnique } from "./render-message";
+  sortAscendingUnique,
+} from "../core";
 import type {
   Envelope,
   ErrorBody,
@@ -29,10 +29,9 @@ import type {
   TreeList,
   TreeListResponse,
   WorktreeInfo,
-} from "./protocol.gen";
-import type { ShellUiController, TrackedShellRun } from "./shell-ui";
-import type { ConnStore } from "./state";
-import type { UiClient, UiController } from "./ui";
+} from "../protocol.gen";
+import type { ShellUiController, TrackedShellRun } from "../shell";
+import type { UiClient, UiController } from "../layout";
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 /**
@@ -117,17 +116,6 @@ interface PendingEntry {
   resolve: (value: unknown) => void;
   reject: (reason?: unknown) => void;
   timer: unknown;
-}
-
-function defaultScheduler(): Scheduler {
-  return {
-    setTimeout(fn, ms) {
-      return globalThis.setTimeout(fn, ms);
-    },
-    clearTimeout(id) {
-      globalThis.clearTimeout(id as ReturnType<typeof setTimeout>);
-    },
-  };
 }
 
 function isHistLoadResponse(data: unknown): data is HistLoadResponse {

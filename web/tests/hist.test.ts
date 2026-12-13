@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ConnClient, IDLE_TIMEOUT_MS, WELCOME_TIMEOUT_MS, type LocationLike, type HistoryLike, type StorageLike, type WebSocketLike } from "../src/conn";
-import { t } from "../src/i18n";
-import { mountHistoryView, type HistoryTransport } from "../src/history";
+import { t } from "../src/core";
+import { mountHistoryView, type HistoryTransport } from "../src/chat";
 import type { Envelope, HistLoadResponse, HistMessage } from "../src/protocol.gen";
-import { createConnStore } from "../src/state";
+import { createConnStore } from "../src/core";
 
 class FakeTransport implements HistoryTransport {
   private seq = 0;

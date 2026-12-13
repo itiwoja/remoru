@@ -1,5 +1,20 @@
-import { applyHttpFeatureGuard } from "./connect";
-import { t, type Key, type Lang } from "./i18n";
+import { applyHttpFeatureGuard } from "../conn";
+import {
+  buildPartElement,
+  defaultShouldSend,
+  errorMessageKey,
+  extractErrorBody,
+  formatHarnessName,
+  iconCheck,
+  iconCopy,
+  iconEdit,
+  iconResend,
+  iconSendArrow,
+  type Key,
+  type Lang,
+  setErrorText,
+  t,
+} from "../core";
 import type {
   ActiveRun,
   AiModel,
@@ -19,8 +34,7 @@ import type {
   HarnessStatus,
   HistMessage,
   Part,
-} from "./protocol.gen";
-import { buildPartElement, errorMessageKey, setErrorText } from "./render-message";
+} from "../protocol.gen";
 
 export interface ChatUiTransport {
   request<T = unknown>(type: string, data: unknown): Promise<T>;
@@ -129,17 +143,10 @@ function writeFreshMap(map: Map<string, boolean>): void {
   }
 }
 const COPY_FEEDBACK_MS = 1_500;
-const SVG_NS = "http://www.w3.org/2000/svg";
 const ALL_HARNESSES: ReadonlyArray<HarnessKind> = ["pi", "opencode", "claude-code"];
 
 function isHarnessKind(value: unknown): value is HarnessKind {
   return value === "pi" || value === "opencode" || value === "claude-code";
-}
-
-function formatHarnessName(harness: HarnessKind): string {
-  if (harness === "pi") return "Pi";
-  if (harness === "opencode") return "OpenCode";
-  return "Claude Code";
 }
 
 function formatEffortLabel(lang: Lang, effort: string): string {
@@ -148,11 +155,6 @@ function formatEffortLabel(lang: Lang, effort: string): string {
   if (effort === "high") return t(lang, "chat.effortHigh");
   if (effort === "max") return t(lang, "chat.effortMax");
   return effort;
-}
-
-function defaultShouldSend(e: KeyboardEvent): boolean {
-  if (e.isComposing || e.keyCode === 229) return false;
-  return e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
 }
 
 function defaultIsInactive(): boolean {
@@ -165,29 +167,6 @@ function defaultNow(): number {
   return typeof performance !== "undefined" && typeof performance.now === "function"
     ? performance.now()
     : Date.now();
-}
-
-function extractErrorBody(err: unknown): ErrorBody | null {
-  if (!err || typeof err !== "object") return null;
-  const rec = err as Record<string, unknown>;
-  if (typeof rec.code === "string" && typeof rec.message === "string") {
-    return {
-      code: rec.code as ErrorCode,
-      message: rec.message,
-      details: (rec.details as ErrorBody["details"]) ?? null,
-    };
-  }
-  if (rec.error && typeof rec.error === "object") {
-    const inner = rec.error as Record<string, unknown>;
-    if (typeof inner.code === "string" && typeof inner.message === "string") {
-      return {
-        code: inner.code as ErrorCode,
-        message: inner.message,
-        details: (inner.details as ErrorBody["details"]) ?? null,
-      };
-    }
-  }
-  return null;
 }
 
 function isSigninErrorCode(code: ErrorCode | null | undefined): boolean {
@@ -261,96 +240,6 @@ function writeSavedSelection(sessionId: string, sel: SavedChatSelection): void {
   } catch {
     // ストレージ制限時は無視
   }
-}
-
-function createSendArrowIcon(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2.5");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(SVG_NS, "path");
-  path.setAttribute("d", "M12 19V5M5 12l7-7 7 7");
-  svg.appendChild(path);
-  return svg;
-}
-
-function createCopyIcon(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  const rect = document.createElementNS(SVG_NS, "rect");
-  rect.setAttribute("x", "9");
-  rect.setAttribute("y", "9");
-  rect.setAttribute("width", "12");
-  rect.setAttribute("height", "12");
-  rect.setAttribute("rx", "2");
-  const path = document.createElementNS(SVG_NS, "path");
-  path.setAttribute("d", "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1");
-  svg.append(rect, path);
-  return svg;
-}
-
-function createCheckIcon(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(SVG_NS, "path");
-  path.setAttribute("d", "M20 6 9 17l-5-5");
-  svg.appendChild(path);
-  return svg;
-}
-
-function createEditIcon(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  const p1 = document.createElementNS(SVG_NS, "path");
-  p1.setAttribute("d", "M12 20h9");
-  const p2 = document.createElementNS(SVG_NS, "path");
-  p2.setAttribute("d", "M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z");
-  svg.append(p1, p2);
-  return svg;
-}
-
-function createResendIcon(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  for (const d of [
-    "M3 12a9 9 0 0 1 15.5-6.2L21 8",
-    "M21 3v5h-5",
-    "M21 12a9 9 0 0 1-15.5 6.2L3 16",
-    "M3 21v-5h5",
-  ]) {
-    const p = document.createElementNS(SVG_NS, "path");
-    p.setAttribute("d", d);
-    svg.appendChild(p);
-  }
-  return svg;
 }
 
 function parsePositiveSeq(raw: string | undefined): number | null {
@@ -890,7 +779,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     sendBtn.dataset.action = "send";
     sendBtn.title = sendLabel;
     sendBtn.setAttribute("aria-label", sendLabel);
-    sendBtn.replaceChildren(createSendArrowIcon());
+    sendBtn.replaceChildren(iconSendArrow());
 
     if (shell) {
       sendBtn.disabled = inputEl.value.slice(1).trim().length === 0;
@@ -1530,7 +1419,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
           copyBtn.dataset.action = "copy";
           copyBtn.title = copyLabel;
           copyBtn.setAttribute("aria-label", copyLabel);
-          copyBtn.appendChild(createCopyIcon());
+          copyBtn.appendChild(iconCopy());
           actions.appendChild(copyBtn);
         } else if (!copyBtn.classList.contains("done")) {
           copyBtn.title = copyLabel;
@@ -1544,7 +1433,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
           editBtn.dataset.action = "edit";
           editBtn.title = editLabel;
           editBtn.setAttribute("aria-label", editLabel);
-          editBtn.appendChild(createEditIcon());
+          editBtn.appendChild(iconEdit());
           actions.appendChild(editBtn);
         } else {
           editBtn.title = editLabel;
@@ -1558,7 +1447,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
           resendBtn.dataset.action = "resend";
           resendBtn.title = resendLabel;
           resendBtn.setAttribute("aria-label", resendLabel);
-          resendBtn.appendChild(createResendIcon());
+          resendBtn.appendChild(iconResend());
           actions.appendChild(resendBtn);
         } else {
           resendBtn.title = resendLabel;
@@ -1708,7 +1597,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       btn.classList.add("done");
       btn.title = copiedLabel;
       btn.setAttribute("aria-label", copiedLabel);
-      btn.replaceChildren(createCheckIcon());
+      btn.replaceChildren(iconCheck());
       if (feedback) {
         feedback.textContent = copiedLabel;
         feedback.hidden = false;
@@ -1719,7 +1608,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         if (disposed) return;
         const copyLabel = msg("chat.copy");
         btn.classList.remove("done");
-        btn.replaceChildren(createCopyIcon());
+        btn.replaceChildren(iconCopy());
         if (!currentPlainHttp()) {
           btn.title = copyLabel;
           btn.setAttribute("aria-label", copyLabel);

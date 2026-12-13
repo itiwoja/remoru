@@ -1,5 +1,6 @@
 import type { Key } from "./i18n";
-import type { ErrorCode, HistMessage, Part } from "./protocol.gen";
+import { iconFile, iconTerminal } from "./icons";
+import type { HistMessage, Part } from "../protocol.gen";
 
 /**
  * チャット履歴（`HistMessage`）の描画と整列を 1 か所にまとめる。
@@ -14,32 +15,6 @@ export interface RenderMessageOptions {
   /** シェル実行カードを差し替える（cwd・exit code の色付きカードなど） */
   renderShellMessage?: (message: HistMessage) => HTMLElement;
 }
-
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function createSvgIcon(paths: Array<{ d: string }>): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  for (const item of paths) {
-    const p = document.createElementNS(SVG_NS, "path");
-    p.setAttribute("d", item.d);
-    svg.appendChild(p);
-  }
-  return svg;
-}
-
-const iconTerminal = () => createSvgIcon([{ d: "m4 17 6-6-6-6M12 19h8" }]);
-const iconFile = () =>
-  createSvgIcon([
-    { d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" },
-    { d: "M14 3v5h5" },
-  ]);
 
 /**
  * メッセージ配列を `seq` 昇順（画面の古い→新しい順）に整列し、重複 `seq` を除く。
@@ -222,46 +197,4 @@ export function buildMessageElement(m: HistMessage, options: RenderMessageOption
     ai.appendChild(p);
   }
   return ai;
-}
-
-const ERROR_KEYS: Record<ErrorCode, Key> = {
-  AUTH_FAILED: "error.authFailed",
-  PROTOCOL_VERSION_MISMATCH: "error.protocolMismatch",
-  SUPERSEDED: "error.superseded",
-  INVALID_PARAM: "error.invalidParam",
-  NOT_FOUND: "error.notFound",
-  CLONE_FAILED: "error.cloneFailed",
-  HARNESS_NOT_SIGNED_IN: "error.harnessNotSignedIn",
-  HARNESS_UNAVAILABLE: "error.harnessUnavailable",
-  FILE_CONFLICT: "error.fileConflict",
-  SESSION_EXISTS: "error.sessionExists",
-  SEQ_TOO_OLD: "error.seqTooOld",
-  INTERNAL: "error.internal",
-};
-
-/**
- * ホストのエラーコードから画面に出す文言のキーを選ぶ。未知のコードは汎用キー。
- * ホストの生の `message` は画面本文に出さず、`title` 属性などの補足にだけ使う。
- */
-export function errorMessageKey(code: string | null | undefined): Key {
-  if (code && Object.prototype.hasOwnProperty.call(ERROR_KEYS, code)) {
-    return ERROR_KEYS[code as ErrorCode];
-  }
-  return "error.unknown";
-}
-
-/**
- * エラー表示要素に、コード別の文言を本文、ホストの生メッセージを `title` に設定する。
- */
-export function setErrorText(
-  el: HTMLElement,
-  text: string,
-  rawMessage: string | null | undefined,
-): void {
-  el.textContent = text;
-  if (rawMessage) {
-    el.title = rawMessage;
-  } else {
-    el.removeAttribute("title");
-  }
 }

@@ -1,5 +1,5 @@
 import type { Lang } from "./i18n";
-import type { ConnWelcome, ErrorCode, HostStatus } from "./protocol.gen";
+import type { ConnWelcome, ErrorCode, HostStatus } from "../protocol.gen";
 
 export type ConnPhase =
   | "unregistered"

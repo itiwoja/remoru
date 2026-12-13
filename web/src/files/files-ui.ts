@@ -1,9 +1,20 @@
-import { t, type Key, type Lang } from "./i18n";
+import {
+  errorMessageKey,
+  extractErrorBody,
+  formatTemplate,
+  iconChev,
+  iconClose,
+  iconFile,
+  iconFolder,
+  type Key,
+  type Lang,
+  setErrorText,
+  t,
+} from "../core";
 import type {
   ChatChunk,
   Envelope,
   ErrorBody,
-  ErrorCode,
   FileChanged,
   FileConflictDetails,
   FileEntry,
@@ -14,12 +25,10 @@ import type {
   FileSave,
   HistLoadResponse,
   HistMessage,
-} from "./protocol.gen";
-import { errorMessageKey, setErrorText } from "./render-message";
+} from "../protocol.gen";
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_LCS_CELLS = 250_000;
-const SVG_NS = "http://www.w3.org/2000/svg";
 
 export interface FilesUiTransport {
   request<T = unknown>(type: string, data: unknown): Promise<T>;
@@ -356,70 +365,6 @@ export function sha256Hex(text: string): string {
   return [h0, h1, h2, h3, h4, h5, h6, h7]
     .map((n) => n.toString(16).padStart(8, "0"))
     .join("");
-}
-
-function formatTemplate(template: string, vars: Record<string, string>): string {
-  let out = template;
-  for (const [k, v] of Object.entries(vars)) {
-    out = out.replace(`{${k}}`, v);
-  }
-  return out;
-}
-
-function createSvgIcon(
-  paths: Array<{ d: string }>,
-  cls?: string,
-): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  if (cls) svg.setAttribute("class", cls);
-  for (const item of paths) {
-    const p = document.createElementNS(SVG_NS, "path");
-    p.setAttribute("d", item.d);
-    svg.appendChild(p);
-  }
-  return svg;
-}
-
-const iconChev = () => createSvgIcon([{ d: "m9 6 6 6-6 6" }], "chev");
-const iconFile = () =>
-  createSvgIcon([
-    { d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" },
-    { d: "M14 3v5h5" },
-  ]);
-const iconFolder = () =>
-  createSvgIcon([
-    { d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" },
-  ]);
-const iconClose = () => createSvgIcon([{ d: "M18 6 6 18M6 6l12 12" }]);
-
-function extractErrorBody(err: unknown): ErrorBody | null {
-  if (!err || typeof err !== "object") return null;
-  const rec = err as Record<string, unknown>;
-  if (typeof rec.code === "string" && typeof rec.message === "string") {
-    return {
-      code: rec.code as ErrorCode,
-      message: rec.message,
-      details: (rec.details as ErrorBody["details"]) ?? null,
-    };
-  }
-  if (rec.error && typeof rec.error === "object") {
-    const inner = rec.error as Record<string, unknown>;
-    if (typeof inner.code === "string" && typeof inner.message === "string") {
-      return {
-        code: inner.code as ErrorCode,
-        message: inner.message,
-        details: (inner.details as ErrorBody["details"]) ?? null,
-      };
-    }
-  }
-  return null;
 }
 
 function isFileConflictDetails(d: ErrorBody["details"]): d is FileConflictDetails {

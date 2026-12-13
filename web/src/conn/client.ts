@@ -1,4 +1,11 @@
-import type { Lang } from "./i18n";
+import {
+  type ConnStore,
+  defaultScheduler,
+  type Lang,
+  type Scheduler,
+  TOKEN_STORAGE_KEY,
+  UI_STORAGE_KEY,
+} from "../core";
 import type {
   ConnHello,
   ConnResync,
@@ -7,13 +14,10 @@ import type {
   ErrorCode,
   HistLoad,
   HostStatus,
-} from "./protocol.gen";
-import type { ConnStore } from "./state";
+} from "../protocol.gen";
 
 export const PROTOCOL_VERSION = 1;
 export const CLIENT_VERSION = "0.1.0";
-export const TOKEN_STORAGE_KEY = "remoru.token";
-export const UI_STORAGE_KEY = "remoru.ui";
 export const BACKOFF_INITIAL_MS = 1000;
 export const BACKOFF_MAX_MS = 10_000;
 /** ソケットを作ってから `conn.welcome` までの期限（docs/design/03_architecture.md「Web」） */
@@ -37,11 +41,6 @@ export interface WebSocketLike {
 }
 
 export type WebSocketFactory = (url: string) => WebSocketLike;
-
-export interface Scheduler {
-  setTimeout(fn: () => void, ms: number): unknown;
-  clearTimeout(id: unknown): void;
-}
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -206,17 +205,6 @@ export function saveLang(lang: Lang, storage: StorageLike): void {
   current.lang = lang;
   delete current.language;
   storage.setItem(UI_STORAGE_KEY, JSON.stringify(current));
-}
-
-function defaultScheduler(): Scheduler {
-  return {
-    setTimeout(fn, ms) {
-      return globalThis.setTimeout(fn, ms);
-    },
-    clearTimeout(id) {
-      globalThis.clearTimeout(id as ReturnType<typeof setTimeout>);
-    },
-  };
 }
 
 function defaultWebSocketFactory(): WebSocketFactory {

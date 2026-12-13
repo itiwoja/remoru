@@ -1,5 +1,13 @@
-import type { Scheduler } from "./conn";
-import { t, type Key, type Lang } from "./i18n";
+import {
+  defaultScheduler,
+  errorMessageKey,
+  formatHarnessName,
+  formatTemplate,
+  type Key,
+  type Lang,
+  type Scheduler,
+  t,
+} from "../core";
 import type {
   AiSigninBegin,
   AiSigninBeginResponse,
@@ -9,8 +17,7 @@ import type {
   ErrorCode,
   HarnessKind,
   HarnessStatus,
-} from "./protocol.gen";
-import { errorMessageKey } from "./render-message";
+} from "../protocol.gen";
 
 export interface AiSigninTarget {
   harness: HarnessKind;
@@ -54,17 +61,6 @@ type FlowState = "idle" | "issuing" | "waiting" | "expired" | "completed" | "err
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const COPY_FEEDBACK_MS = 1_500;
 
-function defaultScheduler(): Scheduler {
-  return {
-    setTimeout(fn, ms) {
-      return globalThis.setTimeout(fn, ms);
-    },
-    clearTimeout(id) {
-      globalThis.clearTimeout(id as ReturnType<typeof setTimeout>);
-    },
-  };
-}
-
 function defaultCopyText(text: string): Promise<void> {
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     return navigator.clipboard.writeText(text);
@@ -107,12 +103,6 @@ export function isAiSigninBeginResponse(data: unknown): data is AiSigninBeginRes
   );
 }
 
-function formatHarnessName(harness: HarnessKind): string {
-  if (harness === "pi") return "Pi";
-  if (harness === "opencode") return "OpenCode";
-  return "Claude Code";
-}
-
 function formatTargetLabel(target: AiSigninTarget): string {
   const base = formatHarnessName(target.harness);
   return target.provider ? `${base} (${target.provider})` : base;
@@ -121,14 +111,6 @@ function formatTargetLabel(target: AiSigninTarget): string {
 function sameTarget(a: AiSigninTarget | null, b: AiSigninTarget | null): boolean {
   if (!a || !b) return false;
   return a.harness === b.harness && (a.provider ?? null) === (b.provider ?? null);
-}
-
-function formatTemplate(template: string, vars: Record<string, string>): string {
-  let out = template;
-  for (const [k, v] of Object.entries(vars)) {
-    out = out.replace(`{${k}}`, v);
-  }
-  return out;
 }
 
 function extractErrorCode(err: unknown): ErrorCode | null {
