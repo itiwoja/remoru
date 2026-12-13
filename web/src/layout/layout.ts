@@ -1,7 +1,5 @@
 import {
   buildMessageElement,
-  errorMessageKey,
-  extractErrorBody,
   formatTemplate,
   iconBranch,
   iconChev,
@@ -11,232 +9,29 @@ import {
   iconRepo,
   iconTrash,
   type Key,
-  type Lang,
-  setErrorText,
   t,
-  TOKEN_STORAGE_KEY,
-  UI_STORAGE_KEY,
 } from "../core";
 import type {
-  CloneFailedDetails,
-  ErrorBody,
   FileEntry,
   FileReadResponse,
-  HarnessKind,
   HistMessage,
-  RepoAdd,
-  RepoAddResponse,
   RepoCloneProgress,
-  RepoDelete,
   RepoInfo,
-  SessionExistsDetails,
-  TreeCreate,
-  TreeDelete,
   WorktreeInfo,
 } from "../protocol.gen";
+import { mountDeleteConfirmModal } from "./delete-confirm-modal";
+import { getEl, glide, setText, setTitle } from "./dom";
+import { createModalHost } from "./modal";
+import { mountRepoAddModal } from "./repo-add-modal";
+import { CLOSE_GAP, DEFAULT_FILES_W, DEFAULT_SIDEBAR_W, loadSettings, MAIN_MIN, saveSettings } from "./settings";
+import { mountSettingsModal } from "./settings-modal";
+import { mountTreeCreateModal } from "./tree-create-modal";
+import type { DeleteTarget, UiClient, UiController, UiOptions, UiSettings } from "./types";
 
-export type FontSize = "small" | "medium" | "large";
-export type ThemeMode = "light" | "dark" | "system";
-export type SendKey = "enter" | "ctrl-enter" | "shift-enter";
-
-export interface UiSettings {
-  lang: Lang;
-  fontSize: FontSize;
-  theme: ThemeMode;
-  sendKey: SendKey;
-  sidebarWidth: number;
-  filePaneWidth: number;
-  sidebarCollapsed: boolean;
-  filesOpen: boolean;
-}
-
-export type DeleteTarget =
-  | { kind: "repo"; repoId: string; name: string }
-  | { kind: "worktree"; sessionId: string; name: string };
-
-export interface UiClient {
-  listRepos?: () => Promise<RepoInfo[]>;
-  addRepo?: (req: RepoAdd) => Promise<RepoAddResponse>;
-  deleteRepo?: (req: RepoDelete) => Promise<void>;
-  listWorktrees?: (repoId: string) => Promise<WorktreeInfo[]>;
-  createWorktree?: (req: TreeCreate) => Promise<{ sessionId?: string | null } | WorktreeInfo | void>;
-  deleteWorktree?: (req: TreeDelete) => Promise<void>;
-  loadThread?: (sessionId: string) => Promise<HistMessage[]>;
-  listFiles?: (sessionId: string, path: string) => Promise<FileEntry[]>;
-  readFile?: (sessionId: string, path: string) => Promise<FileReadResponse>;
-}
-
-export interface UiOptions {
-  client?: UiClient;
-  manageThread?: boolean;
-  manageFiles?: boolean;
-  onOpenFile?: (path: string) => void;
-  onForgetToken?: () => void;
-  onSelectSession?: (sessionId: string | null, repoId: string, branch: string) => void;
-  onSend?: (text: string) => void;
-  onLangChange?: (lang: Lang) => void;
-  onAiSigninOpen?: () => void;
-  onAiSigninClose?: () => void;
-}
-
-export interface UiController {
-  getSettings: () => UiSettings;
-  setSettings: (patch: Partial<UiSettings>) => void;
-  getActiveSelection: () => { repoId: string; branch: string; sessionId: string | null } | null;
-  getRepos: () => ReadonlyArray<RepoInfo>;
-  getActiveRepoHarness: () => HarnessKind | null;
-  getActiveThreadLabel: () => string | null;
-  setConnected: (connected: boolean, hostLabel?: string) => void;
-  setRepos: (repos: RepoInfo[], worktreesByRepo?: Record<string, WorktreeInfo[]>) => void;
-  handleCloneProgress: (progress: RepoCloneProgress) => void;
-  handleRepoChanged: (repos: RepoInfo[]) => void;
-  selectWorktree: (repoId: string, branch: string, sessionId: string | null) => Promise<void>;
-  openSession: (sessionId: string) => Promise<void>;
-  renderThreadMessages: (messages: HistMessage[]) => void;
-  renderFileList: (entries: FileEntry[], dirPath?: string) => void;
-  renderFileContent: (file: FileReadResponse) => void;
-  openRepoAddModal: (opener?: HTMLElement | null) => void;
-  openTreeCreateModal: (repoId: string, opener?: HTMLElement | null) => void;
-  openDeleteConfirmModal: (target: DeleteTarget, opener?: HTMLElement | null) => void;
-  openSettingsModal: (opener?: HTMLElement | null) => void;
-  openAiSigninModal: (opener?: HTMLElement | null) => void;
-  closeModal: () => void;
-  setSidebarCollapsed: (collapsed: boolean) => void;
-  setFilesOpen: (open: boolean) => void;
-  shouldSend: (e: KeyboardEvent) => boolean;
-  destroy: () => void;
-}
-
-const CLOSE_GAP = 60;
-const MAIN_MIN = 360;
-const DEFAULT_SIDEBAR_W = 264;
-const DEFAULT_FILES_W = 400;
-
-const DEFAULT_SETTINGS: UiSettings = {
-  lang: "ja",
-  fontSize: "medium",
-  theme: "system",
-  sendKey: "enter",
-  sidebarWidth: DEFAULT_SIDEBAR_W,
-  filePaneWidth: DEFAULT_FILES_W,
-  sidebarCollapsed: false,
-  filesOpen: false,
-};
-
-function loadSettings(): UiSettings {
-  try {
-    const raw = localStorage.getItem(UI_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<UiSettings> & { language?: unknown };
-    const savedLang: Lang =
-      parsed.lang === "en" || parsed.lang === "ja"
-        ? parsed.lang
-        : parsed.language === "en" || parsed.language === "ja"
-          ? parsed.language
-          : "ja";
-    return {
-      lang: savedLang,
-      fontSize:
-        parsed.fontSize === "small" || parsed.fontSize === "large" || parsed.fontSize === "medium"
-          ? parsed.fontSize
-          : "medium",
-      theme:
-        parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "system"
-          ? parsed.theme
-          : "system",
-      sendKey:
-        parsed.sendKey === "ctrl-enter" || parsed.sendKey === "shift-enter" || parsed.sendKey === "enter"
-          ? parsed.sendKey
-          : "enter",
-      sidebarWidth:
-        typeof parsed.sidebarWidth === "number" && Number.isFinite(parsed.sidebarWidth)
-          ? parsed.sidebarWidth
-          : DEFAULT_SIDEBAR_W,
-      filePaneWidth:
-        typeof parsed.filePaneWidth === "number" && Number.isFinite(parsed.filePaneWidth)
-          ? parsed.filePaneWidth
-          : DEFAULT_FILES_W,
-      sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
-      filesOpen: Boolean(parsed.filesOpen),
-    };
-  } catch {
-    return { ...DEFAULT_SETTINGS };
-  }
-}
-
-function saveSettings(settings: UiSettings): void {
-  try {
-    localStorage.setItem(UI_STORAGE_KEY, JSON.stringify(settings));
-  } catch {
-    // ストレージ制限時は無視
-  }
-}
-
-export function deriveRepoName(url: string): string {
-  const trimmed = url.trim().replace(/\/+$/, "").replace(/\.git$/i, "");
-  if (!trimmed) return "";
-  const slashIdx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf(":"));
-  return slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed;
-}
-
-export function isValidRepoUrl(url: string): boolean {
-  const trimmed = url.trim();
-  if (!trimmed || /\s/.test(trimmed)) return false;
-  const hasScheme = /^(https?|ssh|git|file):\/\/[^\s/]+.*$/i.test(trimmed);
-  const isScp = /^[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+:[^\s]+$/.test(trimmed);
-  if (!hasScheme && !isScp) return false;
-  return deriveRepoName(trimmed).length > 0;
-}
-
-function isSessionExistsDetails(d: ErrorBody["details"]): d is SessionExistsDetails {
-  return Boolean(d && typeof d === "object" && "sessionId" in d && typeof d.sessionId === "string");
-}
-
-function isCloneFailedDetails(d: ErrorBody["details"]): d is CloneFailedDetails {
-  return Boolean(d && typeof d === "object" && "reason" in d && typeof d.reason === "string");
-}
-
-function getEl<T extends HTMLElement = HTMLElement>(id: string): T {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`Missing required element #${id}`);
-  return el as T;
-}
-
-function setText(id: string, value: string): void {
-  const el = document.getElementById(id);
-  if (el) el.textContent = value;
-}
-
-function setTitle(id: string, value: string): void {
-  const el = document.getElementById(id);
-  if (el) el.title = value;
-}
-
-function glide(hl: HTMLElement | null, target: HTMLElement | null, animate = true): void {
-  if (!hl) return;
-  const box = hl.parentElement;
-  if (!target || !target.offsetParent || !box) {
-    hl.style.display = "none";
-    hl.dataset.vis = "";
-    return;
-  }
-  let x = 0;
-  let y = 0;
-  let el: HTMLElement | null = target;
-  while (el && el !== box) {
-    x += el.offsetLeft;
-    y += el.offsetTop;
-    el = el.offsetParent as HTMLElement | null;
-  }
-  const wasVisible = hl.dataset.vis === "1";
-  hl.style.display = "block";
-  void hl.offsetWidth;
-  hl.classList.toggle("anim", animate && wasVisible);
-  hl.style.transform = `translate(${x}px, ${y}px)`;
-  hl.style.width = `${target.offsetWidth}px`;
-  hl.style.height = `${target.offsetHeight}px`;
-  hl.dataset.vis = "1";
-}
+/**
+ * 3 ペインの画面（SCR-003 サイドバー・スレッド・ファイル）の骨組み。
+ * モーダルは各 `*-modal.ts`、設定の保存は `settings.ts` が持つ。
+ */
 
 export function initUi(options: UiOptions = {}): UiController {
   const client: UiClient = options.client ?? {};
@@ -264,29 +59,6 @@ export function initUi(options: UiOptions = {}): UiController {
   let currentOpenFile: FileReadResponse | null = null;
   let loadingThread = false;
 
-  // モーダル状態
-  interface OpenerDescriptor {
-    id?: string;
-    addTreeRepoId?: string;
-    deleteRepoId?: string;
-    deleteWorktreeSessionId?: string;
-    toggleRepoId?: string;
-    worktreeRepoId?: string;
-    worktreeBranch?: string;
-    fallbackRepoId?: string;
-  }
-
-  let activeModal: HTMLElement | null = null;
-  let modalOpener: HTMLElement | null = null;
-  let modalOpenerDesc: OpenerDescriptor | null = null;
-  let activeSettingsTab: "general" | "extensions" = "general";
-  let aiSigninVisible = false;
-  let pendingCloneRepoId: string | null = null;
-  let treeCreateRepoId: string | null = null;
-  let treeCreateModalGen = 0;
-  let existingSessionId: string | null = null;
-  let deleteTarget: DeleteTarget | null = null;
-
   // DOM 参照
   const railChat = getEl<HTMLButtonElement>("railChat");
   const railFiles = getEl<HTMLButtonElement>("railFiles");
@@ -310,50 +82,6 @@ export function initUi(options: UiOptions = {}): UiController {
   const filesCloseBtn = getEl<HTMLButtonElement>("filesClose");
   const filesBodyEl = getEl<HTMLElement>("filesBody");
   const filesResizer = getEl<HTMLElement>("filesResizer");
-
-  const settingsOverlay = getEl<HTMLElement>("settings");
-  const closeSettingsBtn = getEl<HTMLButtonElement>("closeSettings");
-  const settingsNav = getEl<HTMLElement>("settingsNav");
-  const paneGeneral = getEl<HTMLElement>("pane-general");
-  const paneExtensions = getEl<HTMLElement>("pane-extensions");
-  const langSwitch = getEl<HTMLElement>("langSwitch");
-  const langThumb = document.getElementById("langThumb");
-  const fontSizeSwitch = getEl<HTMLElement>("fontSizeSwitch");
-  const themeSwitch = getEl<HTMLElement>("themeSwitch");
-  const sendSwitch = getEl<HTMLElement>("sendSwitch");
-  const openAiSigninBtn = document.getElementById("openAiSigninBtn") as HTMLButtonElement | null;
-  const forgetTokenBtn = getEl<HTMLButtonElement>("forgetTokenBtn");
-
-  const repoAddOverlay = getEl<HTMLElement>("repoAddModal");
-  const closeRepoAddBtn = getEl<HTMLButtonElement>("closeRepoAdd");
-  const repoAddForm = getEl<HTMLFormElement>("repoAddForm");
-  const repoUrlInput = getEl<HTMLInputElement>("repoUrlInput");
-  const repoDerivedName = getEl<HTMLElement>("repoDerivedName");
-  const repoHarnessSelect = getEl<HTMLSelectElement>("repoHarnessSelect");
-  const repoAddProgress = getEl<HTMLElement>("repoAddProgress");
-  const repoAddError = getEl<HTMLElement>("repoAddError");
-  const repoAddRetryBtn = getEl<HTMLButtonElement>("repoAddRetryBtn");
-  const repoAddCancelBtn = getEl<HTMLButtonElement>("repoAddCancelBtn");
-  const repoAddSubmitBtn = getEl<HTMLButtonElement>("repoAddSubmitBtn");
-
-  const treeCreateOverlay = getEl<HTMLElement>("treeCreateModal");
-  const closeTreeCreateBtn = getEl<HTMLButtonElement>("closeTreeCreate");
-  const treeCreateForm = getEl<HTMLFormElement>("treeCreateForm");
-  const treeBranchInput = getEl<HTMLInputElement>("treeBranchInput");
-  const treeBaseBranchInput = getEl<HTMLInputElement>("treeBaseBranchInput");
-  const treeCreateError = getEl<HTMLElement>("treeCreateError");
-  const treeOpenExistingBtn = getEl<HTMLButtonElement>("treeOpenExistingBtn");
-  const treeCreateCancelBtn = getEl<HTMLButtonElement>("treeCreateCancelBtn");
-  const treeCreateSubmitBtn = getEl<HTMLButtonElement>("treeCreateSubmitBtn");
-
-  const deleteConfirmOverlay = getEl<HTMLElement>("deleteConfirmModal");
-  const closeDeleteConfirmBtn = getEl<HTMLButtonElement>("closeDeleteConfirm");
-  const deleteConfirmTitle = getEl<HTMLElement>("deleteConfirmTitle");
-  const deleteConfirmTarget = getEl<HTMLElement>("deleteConfirmTarget");
-  const deleteConfirmWarning = getEl<HTMLElement>("deleteConfirmWarning");
-  const deleteConfirmError = getEl<HTMLElement>("deleteConfirmError");
-  const deleteConfirmCancel = getEl<HTMLButtonElement>("deleteConfirmCancel");
-  const deleteConfirmSubmit = getEl<HTMLButtonElement>("deleteConfirmSubmit");
 
   const worktreeHl = document.createElement("span");
   worktreeHl.className = "glide-hl wt-hl";
@@ -562,26 +290,6 @@ export function initUi(options: UiOptions = {}): UiController {
   );
 
   // ---------- 設定の適用 ----------
-  function applyFontSize(): void {
-    document.documentElement.dataset.fs = settings.fontSize;
-    fontSizeSwitch.querySelectorAll<HTMLButtonElement>("button[data-fs]").forEach((b) => {
-      b.setAttribute("aria-pressed", String(b.dataset.fs === settings.fontSize));
-    });
-  }
-
-  function applyTheme(): void {
-    document.documentElement.dataset.theme = settings.theme;
-    themeSwitch.querySelectorAll<HTMLButtonElement>("button[data-theme]").forEach((b) => {
-      b.setAttribute("aria-pressed", String(b.dataset.theme === settings.theme));
-    });
-  }
-
-  function applySendKey(): void {
-    sendSwitch.querySelectorAll<HTMLButtonElement>("button[data-send]").forEach((b) => {
-      b.setAttribute("aria-checked", String(b.dataset.send === settings.sendKey));
-    });
-  }
-
   function shouldSend(e: KeyboardEvent): boolean {
     if (e.key !== "Enter" || e.isComposing) return false;
     if (settings.sendKey === "ctrl-enter") return e.ctrlKey || e.metaKey;
@@ -619,71 +327,15 @@ export function initUi(options: UiOptions = {}): UiController {
     setTitle("filesClose", msg("pane.closeFiles"));
     filesCloseBtn.setAttribute("aria-label", msg("pane.closeFiles"));
 
-    // SCR-014 設定
-    setText("settingsTitle", msg("settings.title"));
-    closeSettingsBtn.setAttribute("aria-label", msg("common.close"));
-    setText("tabGeneralLabel", msg("settings.tabGeneral"));
-    setText("tabExtensionsLabel", msg("settings.tabExtensions"));
-    setText("langLabel", msg("settings.language"));
-    setText("langDesc", msg("settings.languageDesc"));
-    setText("fontSizeLabel", msg("settings.fontSize"));
-    setText("fontSizeDesc", msg("settings.fontSizeDesc"));
-    setText("fsSmallBtn", msg("settings.fontSizeSmall"));
-    setText("fsMediumBtn", msg("settings.fontSizeMedium"));
-    setText("fsLargeBtn", msg("settings.fontSizeLarge"));
-    setText("themeLabel", msg("settings.theme"));
-    setText("themeDesc", msg("settings.themeDesc"));
-    setText("themeLightBtn", msg("settings.themeLight"));
-    setText("themeDarkBtn", msg("settings.themeDark"));
-    setText("themeSystemBtn", msg("settings.themeSystem"));
-    setText("sendKeyLabel", msg("settings.sendKey"));
-    setText("sendKeyDesc", msg("settings.sendKeyDesc"));
-    setText("sendEnterLabel", msg("settings.sendEnter"));
-    setText("sendCtrlEnterLabel", msg("settings.sendCtrlEnter"));
-    setText("sendShiftEnterLabel", msg("settings.sendShiftEnter"));
-    setText("aiSigninSettingLabel", msg("settings.aiSignin"));
-    setText("aiSigninSettingDesc", msg("settings.aiSigninDesc"));
-    if (openAiSigninBtn) openAiSigninBtn.textContent = msg("settings.openAiSignin");
-    forgetTokenBtn.textContent = msg("settings.forgetToken");
-
-    langSwitch.querySelectorAll<HTMLButtonElement>("button[data-lang]").forEach((b) => {
-      if (b.dataset.lang === "ja") {
-        b.textContent = msg("settings.languageJa");
-      } else if (b.dataset.lang === "en") {
-        b.textContent = msg("settings.languageEn");
-      }
-      b.setAttribute("aria-pressed", String(b.dataset.lang === settings.lang));
-    });
-    glide(langThumb, langSwitch.querySelector<HTMLElement>('[aria-pressed="true"]'));
-
-    // SCR-008 リポジトリ登録
-    setText("repoAddTitle", msg("repo.addTitle"));
-    closeRepoAddBtn.setAttribute("aria-label", msg("common.close"));
-    setText("repoUrlLabel", msg("repo.url"));
-    setText("repoHarnessLabel", msg("repo.harness"));
-    repoAddRetryBtn.textContent = msg("repo.retry");
-    repoAddCancelBtn.textContent = msg("common.cancel");
-    repoAddSubmitBtn.textContent = msg("repo.add");
-
-    // SCR-009 ワークツリー作成
-    setText("treeCreateTitle", msg("tree.createTitle"));
-    closeTreeCreateBtn.setAttribute("aria-label", msg("common.close"));
-    setText("treeBranchLabel", msg("tree.branch"));
-    setText("treeBaseBranchLabel", msg("tree.baseBranch"));
-    treeOpenExistingBtn.textContent = msg("tree.openExisting");
-    treeCreateCancelBtn.textContent = msg("common.cancel");
-    treeCreateSubmitBtn.textContent = msg("tree.create");
-
-    // SCR-010 削除確認
-    closeDeleteConfirmBtn.setAttribute("aria-label", msg("common.close"));
-    deleteConfirmCancel.textContent = msg("common.stop");
-    deleteConfirmSubmit.textContent = msg("common.delete");
-    if (deleteTarget) renderDeleteConfirmCopy();
+    settingsModal.applyI18n();
+    repoAddModal.applyI18n();
+    treeCreateModal.applyI18n();
+    deleteConfirmModal.applyI18n();
 
     syncRail();
-    applyFontSize();
-    applyTheme();
-    applySendKey();
+    settingsModal.applyFontSize();
+    settingsModal.applyTheme();
+    settingsModal.applySendKey();
     renderConn();
     renderProjects();
     if (manageThread) {
@@ -706,629 +358,70 @@ export function initUi(options: UiOptions = {}): UiController {
     }
   }
 
-  // ---------- モーダル共通管理 ----------
-  function isVisibleInModal(el: HTMLElement): boolean {
-    return !el.closest("[hidden]");
-  }
+  // ---------- モーダル（SCR-008・009・010・014） ----------
+  const modals = createModalHost({
+    signal,
+    projectsEl,
+    addProjectBtn,
+    railChat,
+    onDismiss: (overlay) => {
+      if (overlay === treeCreateModal.overlay) treeCreateModal.invalidate();
+    },
+    onChange: () => settingsModal.syncAiSigninVisibility(),
+  });
+  const closeModal = (): void => modals.close();
 
-  function focusFirstInModal(overlay: HTMLElement): void {
-    const firstInput = Array.from(
-      overlay.querySelectorAll<HTMLElement>(
-        'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])',
-      ),
-    ).find(isVisibleInModal);
-    if (firstInput) {
-      firstInput.focus();
-      return;
-    }
-    const firstBtn = Array.from(
-      overlay.querySelectorAll<HTMLElement>(
-        '.modal-body button:not([disabled]):not([hidden]), .settings-nav button[aria-selected="true"], .modal button:not([disabled])',
-      ),
-    ).find(isVisibleInModal);
-    firstBtn?.focus();
-  }
-
-  function captureOpenerDescriptor(el: HTMLElement | null): OpenerDescriptor | null {
-    if (!el) return null;
-    const fallbackRepoId = el
-      .closest(".tree-group")
-      ?.querySelector<HTMLButtonElement>("[data-toggle]")
-      ?.dataset.toggle;
-    if (el.id) return { id: el.id };
-    if (el.dataset.addTree) return { addTreeRepoId: el.dataset.addTree, fallbackRepoId: el.dataset.addTree };
-    if (el.dataset.deleteRepo) return { deleteRepoId: el.dataset.deleteRepo, fallbackRepoId: el.dataset.deleteRepo };
-    if (el.dataset.deleteWorktree) {
-      return { deleteWorktreeSessionId: el.dataset.deleteWorktree, fallbackRepoId };
-    }
-    if (el.dataset.toggle) return { toggleRepoId: el.dataset.toggle, fallbackRepoId: el.dataset.toggle };
-    if (el.dataset.repo && el.dataset.branch) {
-      return {
-        worktreeRepoId: el.dataset.repo,
-        worktreeBranch: el.dataset.branch,
-        fallbackRepoId: el.dataset.repo,
-      };
-    }
-    return fallbackRepoId ? { fallbackRepoId } : null;
-  }
-
-  function isFocusableElement(el: HTMLElement | null): el is HTMLElement {
-    if (!el || !el.isConnected) return false;
-    if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
-    return true;
-  }
-
-  function resolveOpenerFocusTarget(
-    prev: HTMLElement | null,
-    desc: OpenerDescriptor | null,
-  ): HTMLElement | null {
-    if (isFocusableElement(prev)) return prev;
-
-    if (desc) {
-      let matched: HTMLElement | null = null;
-      if (desc.id) {
-        matched = document.getElementById(desc.id);
-      } else if (desc.addTreeRepoId) {
-        matched =
-          Array.from(projectsEl.querySelectorAll<HTMLButtonElement>("[data-add-tree]")).find(
-            (b) => b.dataset.addTree === desc.addTreeRepoId,
-          ) ?? null;
-      } else if (desc.deleteRepoId) {
-        matched =
-          Array.from(projectsEl.querySelectorAll<HTMLButtonElement>("[data-delete-repo]")).find(
-            (b) => b.dataset.deleteRepo === desc.deleteRepoId,
-          ) ?? null;
-      } else if (desc.deleteWorktreeSessionId) {
-        matched =
-          Array.from(projectsEl.querySelectorAll<HTMLButtonElement>("[data-delete-worktree]")).find(
-            (b) => b.dataset.deleteWorktree === desc.deleteWorktreeSessionId,
-          ) ?? null;
-      } else if (desc.toggleRepoId) {
-        matched =
-          Array.from(projectsEl.querySelectorAll<HTMLButtonElement>("[data-toggle]")).find(
-            (b) => b.dataset.toggle === desc.toggleRepoId,
-          ) ?? null;
-      } else if (desc.worktreeRepoId && desc.worktreeBranch) {
-        matched =
-          Array.from(projectsEl.querySelectorAll<HTMLButtonElement>(".worktree")).find(
-            (b) => b.dataset.repo === desc.worktreeRepoId && b.dataset.branch === desc.worktreeBranch,
-          ) ?? null;
+  const settingsModal = mountSettingsModal({
+    signal,
+    modals,
+    msg,
+    settings,
+    applyAllI18n: () => applyI18n(),
+    onLangChange: options.onLangChange,
+    onForgetToken: options.onForgetToken,
+    onAiSigninOpen: options.onAiSigninOpen,
+    onAiSigninClose: options.onAiSigninClose,
+  });
+  const repoAddModal = mountRepoAddModal({ signal, client, modals, msg, getRepos: () => repos });
+  const treeCreateModal = mountTreeCreateModal({
+    signal,
+    client,
+    modals,
+    msg,
+    getRepos: () => repos,
+    onCreated: async (repoId, branch, sessionId) => {
+      const selBefore = selectionSeq;
+      if (client.listWorktrees) {
+        const list = await client.listWorktrees(repoId);
+        worktreesByRepo.set(repoId, list);
+        renderProjects();
       }
-      if (isFocusableElement(matched)) return matched;
-
-      if (desc.fallbackRepoId) {
-        const repoToggle =
-          Array.from(projectsEl.querySelectorAll<HTMLButtonElement>("[data-toggle]")).find(
-            (b) => b.dataset.toggle === desc.fallbackRepoId,
-          ) ?? null;
-        if (isFocusableElement(repoToggle)) return repoToggle;
-      }
-    }
-
-    if (prev || desc) {
-      if (!document.body.classList.contains("nav-collapsed") && isFocusableElement(addProjectBtn)) {
-        return addProjectBtn;
-      }
-      if (isFocusableElement(railChat)) return railChat;
-    }
-
-    return null;
-  }
-
-  function invalidateTreeCreateModal(): void {
-    treeCreateModalGen++;
-    treeCreateRepoId = null;
-    existingSessionId = null;
-  }
-
-  function syncAiSigninVisibility(): void {
-    const nextVisible = activeModal === settingsOverlay && activeSettingsTab === "extensions";
-    if (nextVisible === aiSigninVisible) return;
-    aiSigninVisible = nextVisible;
-    if (nextVisible) {
-      options.onAiSigninOpen?.();
-    } else {
-      options.onAiSigninClose?.();
-    }
-  }
-
-  function openModal(overlay: HTMLElement, opener?: HTMLElement | null): void {
-    if (activeModal && activeModal !== overlay) {
-      if (activeModal === treeCreateOverlay) {
-        invalidateTreeCreateModal();
-      }
-      activeModal.classList.remove("open");
-    }
-    if (!activeModal) {
-      modalOpener =
-        opener !== undefined
-          ? opener
-          : document.activeElement instanceof HTMLElement
-            ? document.activeElement
-            : null;
-      modalOpenerDesc = captureOpenerDescriptor(modalOpener);
-    }
-    activeModal = overlay;
-    overlay.classList.add("open");
-    syncAiSigninVisibility();
-    focusFirstInModal(overlay);
-  }
-
-  function closeModal(): void {
-    if (!activeModal) return;
-    const closing = activeModal;
-    closing.classList.remove("open");
-    activeModal = null;
-    if (closing === treeCreateOverlay) {
-      invalidateTreeCreateModal();
-    }
-    syncAiSigninVisibility();
-    const prev = modalOpener;
-    const desc = modalOpenerDesc;
-    modalOpener = null;
-    modalOpenerDesc = null;
-    const target = resolveOpenerFocusTarget(prev, desc);
-    target?.focus();
-  }
-
-  for (const [overlay, closeBtn] of [
-    [settingsOverlay, closeSettingsBtn],
-    [repoAddOverlay, closeRepoAddBtn],
-    [treeCreateOverlay, closeTreeCreateBtn],
-    [deleteConfirmOverlay, closeDeleteConfirmBtn],
-  ] as const) {
-    closeBtn.addEventListener("click", () => closeModal(), { signal });
-    overlay.addEventListener(
-      "click",
-      (e: MouseEvent) => {
-        if (e.target === overlay) closeModal();
-      },
-      { signal },
-    );
-  }
-
-  // ---------- SCR-014 設定タブ ----------
-  function setSettingsTab(tab: "general" | "extensions", focus = false): void {
-    activeSettingsTab = tab;
-    settingsNav.querySelectorAll<HTMLButtonElement>("[role=tab]").forEach((b) => {
-      const on = b.dataset.tab === tab;
-      b.setAttribute("aria-selected", String(on));
-      b.tabIndex = on ? 0 : -1;
-      if (on && focus) b.focus();
-    });
-    paneGeneral.hidden = tab !== "general";
-    paneExtensions.hidden = tab !== "extensions";
-    if (tab === "general") {
-      glide(langThumb, langSwitch.querySelector<HTMLElement>('[aria-pressed="true"]'), false);
-    }
-    syncAiSigninVisibility();
-  }
-
-  function openSettingsModal(opener?: HTMLElement | null): void {
-    setSettingsTab(activeSettingsTab);
-    openModal(settingsOverlay, opener);
-  }
-
-  function openAiSigninModal(opener?: HTMLElement | null): void {
-    setSettingsTab("extensions");
-    openModal(settingsOverlay, opener);
-  }
-
-  settingsNav.addEventListener(
-    "click",
-    (e: MouseEvent) => {
-      const target = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[role=tab]");
-      if (target && (target.dataset.tab === "general" || target.dataset.tab === "extensions")) {
-        setSettingsTab(target.dataset.tab);
+      if (sessionId && selBefore === selectionSeq) {
+        await selectWorktree(repoId, branch, sessionId);
       }
     },
-    { signal },
-  );
+    onOpenExisting: (sessionId) => void openSession(sessionId),
+  });
+  const deleteConfirmModal = mountDeleteConfirmModal({ signal, client, modals, msg });
+  modals.bindOverlays([settingsModal, repoAddModal, treeCreateModal, deleteConfirmModal]);
 
-  settingsNav.addEventListener(
-    "keydown",
-    (e: KeyboardEvent) => {
-      const tabs = Array.from(settingsNav.querySelectorAll<HTMLButtonElement>("[role=tab]"));
-      const idx = tabs.findIndex((b) => b.dataset.tab === activeSettingsTab);
-      const step =
-        e.key === "ArrowDown" || e.key === "ArrowRight"
-          ? 1
-          : e.key === "ArrowUp" || e.key === "ArrowLeft"
-            ? -1
-            : 0;
-      if (!step || idx < 0) return;
-      e.preventDefault();
-      const next = tabs[(idx + step + tabs.length) % tabs.length];
-      if (next.dataset.tab === "general" || next.dataset.tab === "extensions") {
-        setSettingsTab(next.dataset.tab, true);
-      }
-    },
-    { signal },
-  );
-
-  langSwitch.addEventListener(
-    "click",
-    (e: MouseEvent) => {
-      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("button[data-lang]");
-      if (!btn) return;
-      const lang = btn.dataset.lang;
-      if (lang !== "ja" && lang !== "en") return;
-      const changed = settings.lang !== lang;
-      settings.lang = lang;
-      saveSettings(settings);
-      applyI18n();
-      if (changed) {
-        options.onLangChange?.(settings.lang);
-      }
-    },
-    { signal },
-  );
-
-  fontSizeSwitch.addEventListener(
-    "click",
-    (e: MouseEvent) => {
-      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("button[data-fs]");
-      if (!btn) return;
-      const fs = btn.dataset.fs;
-      if (fs !== "small" && fs !== "medium" && fs !== "large") return;
-      settings.fontSize = fs;
-      saveSettings(settings);
-      applyFontSize();
-    },
-    { signal },
-  );
-
-  themeSwitch.addEventListener(
-    "click",
-    (e: MouseEvent) => {
-      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("button[data-theme]");
-      if (!btn) return;
-      const theme = btn.dataset.theme;
-      if (theme !== "light" && theme !== "dark" && theme !== "system") return;
-      settings.theme = theme;
-      saveSettings(settings);
-      applyTheme();
-    },
-    { signal },
-  );
-
-  sendSwitch.addEventListener(
-    "click",
-    (e: MouseEvent) => {
-      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("button[data-send]");
-      if (!btn) return;
-      const sk = btn.dataset.send;
-      if (sk !== "enter" && sk !== "ctrl-enter" && sk !== "shift-enter") return;
-      settings.sendKey = sk;
-      saveSettings(settings);
-      applySendKey();
-    },
-    { signal },
-  );
-
-  openAiSigninBtn?.addEventListener(
-    "click",
-    () => {
-      setSettingsTab("extensions", true);
-    },
-    { signal },
-  );
-
-  forgetTokenBtn.addEventListener(
-    "click",
-    () => {
-      try {
-        localStorage.removeItem(TOKEN_STORAGE_KEY);
-        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-      } catch {
-        // ignore
-      }
-      options.onForgetToken?.();
-    },
-    { signal },
-  );
-
-  // ---------- SCR-008 リポジトリ登録 ----------
-  function resetRepoAddState(): void {
-    pendingCloneRepoId = null;
-    repoUrlInput.value = "";
-    repoHarnessSelect.value = "pi";
-    repoDerivedName.hidden = true;
-    repoDerivedName.textContent = "";
-    repoAddProgress.hidden = true;
-    repoAddProgress.textContent = "";
-    repoAddError.hidden = true;
-    repoAddError.textContent = "";
-    repoAddRetryBtn.hidden = true;
-    repoAddSubmitBtn.disabled = false;
-  }
-
-  function openRepoAddModal(opener?: HTMLElement | null): void {
-    resetRepoAddState();
-    openModal(repoAddOverlay, opener);
-  }
-
-  repoUrlInput.addEventListener(
-    "input",
-    () => {
-      const derived = deriveRepoName(repoUrlInput.value);
-      repoDerivedName.hidden = !derived;
-      repoDerivedName.textContent = derived;
-      repoAddError.hidden = true;
-      repoAddError.textContent = "";
-      repoAddRetryBtn.hidden = true;
-    },
-    { signal },
-  );
-
-  async function submitRepoAdd(): Promise<void> {
-    const url = repoUrlInput.value.trim();
-    const harness = repoHarnessSelect.value as HarnessKind;
-    repoAddError.hidden = true;
-    repoAddError.textContent = "";
-    repoAddRetryBtn.hidden = true;
-
-    if (!isValidRepoUrl(url)) {
-      repoAddError.textContent = msg("repo.invalidUrl");
-      repoAddError.hidden = false;
-      return;
-    }
-
-    const derived = deriveRepoName(url);
-    if (repos.some((r) => r.name.toLowerCase() === derived.toLowerCase())) {
-      repoAddError.textContent = msg("repo.duplicate");
-      repoAddError.hidden = false;
-      return;
-    }
-
-    if (!client.addRepo) return;
-
-    repoAddSubmitBtn.disabled = true;
-    repoAddProgress.textContent = msg("repo.progress");
-    repoAddProgress.hidden = false;
-
-    try {
-      const res = await client.addRepo({ url, harness });
-      pendingCloneRepoId = res.repoId;
-      if (res.status === "ready") {
-        pendingCloneRepoId = null;
-        if (activeModal === repoAddOverlay) closeModal();
-      } else if (res.status === "failed") {
-        pendingCloneRepoId = null;
-        repoAddProgress.hidden = true;
-        repoAddError.textContent = msg("repo.cloneFailed");
-        repoAddError.hidden = false;
-        repoAddRetryBtn.hidden = false;
-        repoAddSubmitBtn.disabled = false;
-      }
-    } catch (err) {
-      pendingCloneRepoId = null;
-      repoAddProgress.hidden = true;
-      const body = extractErrorBody(err);
-      if (body?.code === "CLONE_FAILED") {
-        // details.reason は git の失敗理由（ホストが整形した構造化情報）なので補足として本文に添える
-        const reason = isCloneFailedDetails(body.details) ? body.details.reason : "";
-        setErrorText(
-          repoAddError,
-          reason ? `${msg("repo.cloneFailed")}: ${reason}` : msg("repo.cloneFailed"),
-          body.message,
-        );
-        repoAddRetryBtn.hidden = false;
-      } else if (body?.code === "INVALID_PARAM") {
-        setErrorText(repoAddError, msg("repo.invalidUrl"), body.message);
-      } else {
-        setErrorText(
-          repoAddError,
-          body ? msg(errorMessageKey(body.code)) : msg("repo.cloneFailed"),
-          body?.message,
-        );
-        repoAddRetryBtn.hidden = false;
-      }
-      repoAddError.hidden = false;
-      repoAddSubmitBtn.disabled = false;
-    }
-  }
-
-  repoAddForm.addEventListener(
-    "submit",
-    (e: Event) => {
-      e.preventDefault();
-      void submitRepoAdd();
-    },
-    { signal },
-  );
-  repoAddRetryBtn.addEventListener("click", () => void submitRepoAdd(), { signal });
-  repoAddCancelBtn.addEventListener("click", () => closeModal(), { signal });
+  const openSettingsModal = (opener?: HTMLElement | null): void => settingsModal.open(opener);
+  const openAiSigninModal = (opener?: HTMLElement | null): void => settingsModal.openAiSignin(opener);
+  const openRepoAddModal = (opener?: HTMLElement | null): void => repoAddModal.open(opener);
+  const openTreeCreateModal = (repoId: string, opener?: HTMLElement | null): void =>
+    treeCreateModal.open(repoId, opener);
+  const openDeleteConfirmModal = (target: DeleteTarget, opener?: HTMLElement | null): void =>
+    deleteConfirmModal.open(target, opener);
 
   function handleCloneProgress(progress: RepoCloneProgress): void {
-    if (pendingCloneRepoId && progress.repoId !== pendingCloneRepoId) return;
-    const phaseKey: Record<RepoCloneProgress["phase"], Key> = {
-      connecting: "repo.progressConnecting",
-      receiving: "repo.progressReceiving",
-      checkout: "repo.progressCheckout",
-      done: "repo.progressDone",
-    };
-    const label = msg(phaseKey[progress.phase]);
-    repoAddProgress.textContent = progress.message ? `${label} (${progress.message})` : label;
-    repoAddProgress.hidden = false;
-    if (progress.phase === "done" && pendingCloneRepoId === progress.repoId) {
-      pendingCloneRepoId = null;
-      if (activeModal === repoAddOverlay) closeModal();
-    }
+    repoAddModal.handleCloneProgress(progress);
   }
 
   function handleRepoChanged(nextRepos: RepoInfo[]): void {
     repos = nextRepos.slice();
-    if (pendingCloneRepoId) {
-      const target = repos.find((r) => r.repoId === pendingCloneRepoId);
-      if (target?.status === "ready") {
-        pendingCloneRepoId = null;
-        if (activeModal === repoAddOverlay) closeModal();
-      } else if (target?.status === "failed") {
-        pendingCloneRepoId = null;
-        repoAddProgress.hidden = true;
-        repoAddError.textContent = msg("repo.cloneFailed");
-        repoAddError.hidden = false;
-        repoAddRetryBtn.hidden = false;
-        repoAddSubmitBtn.disabled = false;
-      }
-    }
+    repoAddModal.handleReposChanged(repos);
     renderProjects();
   }
-
-  // ---------- SCR-009 ワークツリー作成 ----------
-  function openTreeCreateModal(repoId: string, opener?: HTMLElement | null): void {
-    treeCreateModalGen++;
-    treeCreateRepoId = repoId;
-    existingSessionId = null;
-    const repo = repos.find((r) => r.repoId === repoId);
-    treeBranchInput.value = "";
-    treeBaseBranchInput.value = repo?.defaultBranch ?? "main";
-    treeCreateError.hidden = true;
-    treeCreateError.textContent = "";
-    treeOpenExistingBtn.hidden = true;
-    treeCreateSubmitBtn.disabled = false;
-    openModal(treeCreateOverlay, opener);
-  }
-
-  treeBranchInput.addEventListener(
-    "input",
-    () => {
-      existingSessionId = null;
-      treeCreateError.hidden = true;
-      treeCreateError.textContent = "";
-      treeOpenExistingBtn.hidden = true;
-    },
-    { signal },
-  );
-
-  treeCreateForm.addEventListener(
-    "submit",
-    async (e: Event) => {
-      e.preventDefault();
-      if (!treeCreateRepoId) return;
-      const reqRepoId = treeCreateRepoId;
-      const reqGen = treeCreateModalGen;
-      const branch = treeBranchInput.value.trim();
-      const baseBranch = treeBaseBranchInput.value.trim();
-      if (!branch) return;
-
-      treeCreateError.hidden = true;
-      treeCreateError.textContent = "";
-      treeOpenExistingBtn.hidden = true;
-      existingSessionId = null;
-
-      if (!client.createWorktree) return;
-      treeCreateSubmitBtn.disabled = true;
-
-      try {
-        const res = await client.createWorktree({
-          repoId: reqRepoId,
-          branch,
-          baseBranch,
-        });
-        if (reqGen !== treeCreateModalGen || activeModal !== treeCreateOverlay) {
-          return;
-        }
-        closeModal();
-        const selBefore = selectionSeq;
-        if (client.listWorktrees) {
-          const list = await client.listWorktrees(reqRepoId);
-          worktreesByRepo.set(reqRepoId, list);
-          renderProjects();
-        }
-        const createdSessionId =
-          res && typeof res === "object" && "sessionId" in res && typeof res.sessionId === "string"
-            ? res.sessionId
-            : null;
-        if (createdSessionId && selBefore === selectionSeq) {
-          await selectWorktree(reqRepoId, branch, createdSessionId);
-        }
-      } catch (err) {
-        if (reqGen !== treeCreateModalGen || activeModal !== treeCreateOverlay) {
-          return;
-        }
-        const body = extractErrorBody(err);
-        if (body?.code === "SESSION_EXISTS" && isSessionExistsDetails(body.details)) {
-          existingSessionId = body.details.sessionId;
-          setErrorText(treeCreateError, msg("tree.exists"), body.message);
-          treeCreateError.hidden = false;
-          treeOpenExistingBtn.textContent = msg("tree.openExisting");
-          treeOpenExistingBtn.hidden = false;
-        } else {
-          setErrorText(treeCreateError, msg(errorMessageKey(body?.code)), body?.message);
-          treeCreateError.hidden = false;
-        }
-      } finally {
-        if (reqGen === treeCreateModalGen && activeModal === treeCreateOverlay) {
-          treeCreateSubmitBtn.disabled = false;
-        }
-      }
-    },
-    { signal },
-  );
-
-  treeOpenExistingBtn.addEventListener(
-    "click",
-    () => {
-      const sid = existingSessionId;
-      closeModal();
-      if (sid) {
-        void openSession(sid);
-      }
-    },
-    { signal },
-  );
-
-  treeCreateCancelBtn.addEventListener("click", () => closeModal(), { signal });
-
-  // ---------- SCR-010 削除確認 ----------
-  function renderDeleteConfirmCopy(): void {
-    if (!deleteTarget) return;
-    deleteConfirmTitle.textContent = msg(
-      deleteTarget.kind === "repo" ? "repo.deleteTitle" : "tree.deleteTitle",
-    );
-    deleteConfirmTarget.textContent = deleteTarget.name;
-    const warningKey: Key = deleteTarget.kind === "repo" ? "repo.deleteWarning" : "tree.deleteWarning";
-    deleteConfirmWarning.textContent = formatTemplate(msg(warningKey), { name: deleteTarget.name });
-  }
-
-  function openDeleteConfirmModal(target: DeleteTarget, opener?: HTMLElement | null): void {
-    deleteTarget = target;
-    deleteConfirmError.hidden = true;
-    deleteConfirmError.textContent = "";
-    deleteConfirmSubmit.disabled = false;
-    renderDeleteConfirmCopy();
-    openModal(deleteConfirmOverlay, opener);
-  }
-
-  deleteConfirmCancel.addEventListener("click", () => closeModal(), { signal });
-
-  deleteConfirmSubmit.addEventListener(
-    "click",
-    async () => {
-      if (!deleteTarget) return;
-      deleteConfirmError.hidden = true;
-      deleteConfirmError.textContent = "";
-      deleteConfirmSubmit.disabled = true;
-
-      try {
-        if (deleteTarget.kind === "repo") {
-          await client.deleteRepo?.({ repoId: deleteTarget.repoId });
-        } else {
-          await client.deleteWorktree?.({ sessionId: deleteTarget.sessionId });
-        }
-        closeModal();
-      } catch (err) {
-        const body = extractErrorBody(err);
-        setErrorText(deleteConfirmError, msg(errorMessageKey(body?.code)), body?.message);
-        deleteConfirmError.hidden = false;
-      } finally {
-        deleteConfirmSubmit.disabled = false;
-      }
-    },
-    { signal },
-  );
 
   // ---------- SCR-003 サイドバー描画 ----------
   function renderProjects(): void {
@@ -1906,7 +999,7 @@ export function initUi(options: UiOptions = {}): UiController {
   document.addEventListener(
     "keydown",
     (e: KeyboardEvent) => {
-      if (e.key === "Escape" && activeModal) {
+      if (e.key === "Escape" && modals.active) {
         e.preventDefault();
         closeModal();
         return;
@@ -1990,10 +1083,7 @@ export function initUi(options: UiOptions = {}): UiController {
     setFilesOpen,
     shouldSend,
     destroy: () => {
-      if (aiSigninVisible) {
-        aiSigninVisible = false;
-        options.onAiSigninClose?.();
-      }
+      settingsModal.destroy();
       ac.abort();
     },
   };

@@ -1,0 +1,87 @@
+import type { Lang } from "../core";
+import type {
+  FileEntry,
+  FileReadResponse,
+  HarnessKind,
+  HistMessage,
+  RepoAdd,
+  RepoAddResponse,
+  RepoCloneProgress,
+  RepoDelete,
+  RepoInfo,
+  TreeCreate,
+  TreeDelete,
+  WorktreeInfo,
+} from "../protocol.gen";
+
+export type FontSize = "small" | "medium" | "large";
+export type ThemeMode = "light" | "dark" | "system";
+export type SendKey = "enter" | "ctrl-enter" | "shift-enter";
+
+export interface UiSettings {
+  lang: Lang;
+  fontSize: FontSize;
+  theme: ThemeMode;
+  sendKey: SendKey;
+  sidebarWidth: number;
+  filePaneWidth: number;
+  sidebarCollapsed: boolean;
+  filesOpen: boolean;
+}
+
+export type DeleteTarget =
+  | { kind: "repo"; repoId: string; name: string }
+  | { kind: "worktree"; sessionId: string; name: string };
+
+export interface UiClient {
+  listRepos?: () => Promise<RepoInfo[]>;
+  addRepo?: (req: RepoAdd) => Promise<RepoAddResponse>;
+  deleteRepo?: (req: RepoDelete) => Promise<void>;
+  listWorktrees?: (repoId: string) => Promise<WorktreeInfo[]>;
+  createWorktree?: (req: TreeCreate) => Promise<{ sessionId?: string | null } | WorktreeInfo | void>;
+  deleteWorktree?: (req: TreeDelete) => Promise<void>;
+  loadThread?: (sessionId: string) => Promise<HistMessage[]>;
+  listFiles?: (sessionId: string, path: string) => Promise<FileEntry[]>;
+  readFile?: (sessionId: string, path: string) => Promise<FileReadResponse>;
+}
+
+export interface UiOptions {
+  client?: UiClient;
+  manageThread?: boolean;
+  manageFiles?: boolean;
+  onOpenFile?: (path: string) => void;
+  onForgetToken?: () => void;
+  onSelectSession?: (sessionId: string | null, repoId: string, branch: string) => void;
+  onSend?: (text: string) => void;
+  onLangChange?: (lang: Lang) => void;
+  onAiSigninOpen?: () => void;
+  onAiSigninClose?: () => void;
+}
+
+export interface UiController {
+  getSettings: () => UiSettings;
+  setSettings: (patch: Partial<UiSettings>) => void;
+  getActiveSelection: () => { repoId: string; branch: string; sessionId: string | null } | null;
+  getRepos: () => ReadonlyArray<RepoInfo>;
+  getActiveRepoHarness: () => HarnessKind | null;
+  getActiveThreadLabel: () => string | null;
+  setConnected: (connected: boolean, hostLabel?: string) => void;
+  setRepos: (repos: RepoInfo[], worktreesByRepo?: Record<string, WorktreeInfo[]>) => void;
+  handleCloneProgress: (progress: RepoCloneProgress) => void;
+  handleRepoChanged: (repos: RepoInfo[]) => void;
+  selectWorktree: (repoId: string, branch: string, sessionId: string | null) => Promise<void>;
+  openSession: (sessionId: string) => Promise<void>;
+  renderThreadMessages: (messages: HistMessage[]) => void;
+  renderFileList: (entries: FileEntry[], dirPath?: string) => void;
+  renderFileContent: (file: FileReadResponse) => void;
+  openRepoAddModal: (opener?: HTMLElement | null) => void;
+  openTreeCreateModal: (repoId: string, opener?: HTMLElement | null) => void;
+  openDeleteConfirmModal: (target: DeleteTarget, opener?: HTMLElement | null) => void;
+  openSettingsModal: (opener?: HTMLElement | null) => void;
+  openAiSigninModal: (opener?: HTMLElement | null) => void;
+  closeModal: () => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  setFilesOpen: (open: boolean) => void;
+  shouldSend: (e: KeyboardEvent) => boolean;
+  destroy: () => void;
+}
