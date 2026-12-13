@@ -312,6 +312,7 @@
   /* ---------- 入力欄 ---------- */
   .composer-wrap { flex: none; padding: 0 24px 20px; }
   .composer {
+    position: relative;
     max-width: 760px; margin: 0 auto;
     background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
     padding: 12px 12px 8px;
@@ -330,6 +331,20 @@
   }
   .tool-btn:hover { background: var(--panel-2); color: var(--text); }
   .composer-bar .spacer { flex: 1; }
+
+  /* スラッシュコマンドの候補（`/` 入力中に入力欄の上に出る） */
+  .slash-menu {
+    position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 20;
+    max-height: min(300px, 50vh); overflow-y: auto; padding: 5px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(60, 30, 15, .14);
+  }
+  .slash-menu[hidden] { display: none; }
+  .slash-item { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 7px 10px; border-radius: 8px; text-align: left; }
+  .slash-item-name { font: 13px var(--mono); color: var(--text-2); flex: none; }
+  .slash-item:hover .slash-item-name, .slash-item[aria-selected="true"] .slash-item-name { color: var(--text); font-weight: 600; }
+  .slash-item[aria-selected="true"] { background: var(--panel-2); }
+  .slash-item-detail { font-size: 12px; color: var(--text-3); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* ---------- シェルモード（! で始めたとき） ---------- */
   .shell-badge {
@@ -865,6 +880,10 @@
 
   <div class="composer-wrap">
     <div class="composer" id="composer">
+      <div class="slash-menu" id="slashMenu" role="listbox" hidden>
+        <button type="button" class="slash-item" role="option" aria-selected="true"><span class="slash-item-name">/lang ja|en</span><span class="slash-item-detail">言語を切り替える</span></button>
+        <button type="button" class="slash-item" role="option" aria-selected="false"><span class="slash-item-name">/theme light|dark|system</span><span class="slash-item-detail">外観を変える</span></button>
+      </div>
       <textarea id="input" rows="1" data-i18n-placeholder="placeholder"></textarea>
       <div class="composer-bar">
         <span class="shell-badge">$ shell <small id="shellWhere"></small></span>

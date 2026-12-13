@@ -514,6 +514,36 @@ describe("Web UI (#9)", () => {
       expect(ui.handleSlashCommand("ふつうの文")).toBeNull();
     });
 
+    it("`/` 入力中の候補がコマンドと引数を返し、現在の値も分かる", () => {
+      ui = initUi({});
+
+      const all = ui.getSlashSuggestions("/");
+      expect(all.map((s) => s.label)).toEqual([
+        "/help",
+        "/settings",
+        "/lang ja|en",
+        "/font small|medium|large",
+        "/theme light|dark|system",
+        "/send enter|ctrl-enter|shift-enter",
+        "/forget-token",
+      ]);
+      // 引数が要るコマンドは末尾の空白まで補完して引数候補に進む
+      expect(all.find((s) => s.label.startsWith("/lang"))?.insertText).toBe("/lang ");
+      expect(all.find((s) => s.label === "/help")?.detail).toContain("使い方");
+
+      expect(ui.getSlashSuggestions("/l").map((s) => s.label)).toEqual(["/lang ja|en"]);
+      expect(ui.getSlashSuggestions("/lang ").map((s) => s.insertText)).toEqual(["/lang ja", "/lang en"]);
+      expect(ui.getSlashSuggestions("/lang j").map((s) => s.insertText)).toEqual(["/lang ja"]);
+      expect(ui.getSlashSuggestions("/theme d").map((s) => s.insertText)).toEqual(["/theme dark"]);
+      // 現在の値には印が付く
+      expect(ui.getSlashSuggestions("/lang ja")[0].detail).toBe(t("ja", "slash.current"));
+
+      expect(ui.getSlashSuggestions("/nope")).toEqual([]);
+      expect(ui.getSlashSuggestions("/help x")).toEqual([]);
+      expect(ui.getSlashSuggestions("ふつうの文")).toEqual([]);
+      expect(ui.getSlashSuggestions("")).toEqual([]);
+    });
+
     it("設定ボタンも設定モーダルも無い", () => {
       ui = initUi({});
       expect(document.getElementById("railSettings")).toBeNull();

@@ -161,6 +161,7 @@ interface HarnessSetupOptions {
   useNativeNotification?: boolean;
   now?: () => number;
   onSlashCommand?: (text: string) => string | null;
+  getSlashSuggestions?: (text: string) => { insertText: string; label: string; detail?: string }[];
 }
 
 function setupChat(opts: HarnessSetupOptions = {}) {
@@ -220,6 +221,7 @@ function setupChat(opts: HarnessSetupOptions = {}) {
     now: opts.now,
     isInactive: () => inactive,
     onSlashCommand: opts.onSlashCommand,
+    getSlashSuggestions: opts.getSlashSuggestions,
   };
 
   const controller = mountChatUi(chatOptions);
@@ -429,6 +431,77 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       expect(ctx.dom.inputEl.value).toBe("");
       expect(ctx.dom.composerEl.querySelector('[data-role="chat-slash-notice"]')?.textContent).toContain("theme: dark");
       expect(ctx.transport.request.mock.calls.filter(([type]) => type === "chat.send")).toHaveLength(0);
+    });
+
+    it("`/` を入力すると候補が出て、↑↓と Enter で選べる（途中なら送信ではなく補完）", async () => {
+      const suggestions = [
+        { insertText: "/lang ", label: "/lang ja|en", detail: "言語" },
+        { insertText: "/theme ", label: "/theme light|dark|system", detail: "外観" },
+      ];
+      const ctx = setupChat({ getSlashSuggestions: (text) => (text.startsWith("/") ? suggestions : []) });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      const menu = () => ctx.dom.composerEl.querySelector('[data-role="chat-slash-menu"]') as HTMLElement;
+      ctx.dom.inputEl.value = "/";
+      ctx.dom.inputEl.dispatchEvent(new Event("input"));
+      expect(menu().hidden).toBe(false);
+      expect(menu().querySelectorAll('[data-role="chat-slash-item"]')).toHaveLength(2);
+      expect(ctx.dom.inputEl.getAttribute("aria-expanded")).toBe("true");
+      expect(menu().textContent).toContain("/lang ja|en");
+
+      // ↓で2つ目へ、Enter で補完（送信ではない）
+      ctx.dom.inputEl.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      expect(menu().children[1].getAttribute("aria-selected")).toBe("true");
+      ctx.dom.inputEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      expect(ctx.dom.inputEl.value).toBe("/theme ");
+      expect(ctx.transport.request.mock.calls.filter(([type]) => type === "chat.send")).toHaveLength(0);
+    });
+
+    it("候補はクリックでも選べて、Esc で閉じ、入力し直すと再び出る", async () => {
+      const suggestions = [
+        { insertText: "/help", label: "/help", detail: "使い方" },
+        { insertText: "/settings", label: "/settings", detail: "現在の設定" },
+      ];
+      const ctx = setupChat({ getSlashSuggestions: (text) => (text.startsWith("/") ? suggestions : []) });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+      const menu = () => ctx.dom.composerEl.querySelector('[data-role="chat-slash-menu"]') as HTMLElement;
+
+      ctx.dom.inputEl.value = "/";
+      ctx.dom.inputEl.dispatchEvent(new Event("input"));
+      expect(menu().hidden).toBe(false);
+
+      ctx.dom.inputEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      expect(menu().hidden).toBe(true);
+
+      // 入力し直すと再び出る
+      ctx.dom.inputEl.value = "/h";
+      ctx.dom.inputEl.dispatchEvent(new Event("input"));
+      expect(menu().hidden).toBe(false);
+
+      // クリック（mousedown）で2つ目を選ぶ
+      const second = menu().children[1] as HTMLElement;
+      second.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      expect(ctx.dom.inputEl.value).toBe("/settings");
+    });
+
+    it("入力が候補と完全一致したら Enter は送信（スラッシュコマンド実行）になる", async () => {
+      const onSlashCommand = vi.fn((text: string) => (text === "/help" ? "help text" : null));
+      const ctx = setupChat({
+        connected: false,
+        onSlashCommand,
+        getSlashSuggestions: (text) => (text === "/help" ? [{ insertText: "/help", label: "/help" }] : []),
+      });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.dom.inputEl.value = "/help";
+      ctx.dom.inputEl.dispatchEvent(new Event("input"));
+      ctx.dom.inputEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      expect(onSlashCommand).toHaveBeenCalledWith("/help");
+      expect(ctx.dom.inputEl.value).toBe("");
+      expect(ctx.dom.composerEl.querySelector('[data-role="chat-slash-notice"]')?.textContent).toContain("help text");
     });
 
     it("スラッシュハンドラが null を返す入力は通常どおり AI へ送る", async () => {

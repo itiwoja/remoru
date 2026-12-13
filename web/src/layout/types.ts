@@ -56,6 +56,13 @@ export interface UiOptions {
   onLangChange?: (lang: Lang) => void;
 }
 
+/** 入力中のスラッシュコマンドの補完候補 */
+export interface SlashSuggestion {
+  insertText: string;
+  label: string;
+  detail: string;
+}
+
 export interface UiController {
   getSettings: () => UiSettings;
   setSettings: (patch: Partial<UiSettings>) => void;
@@ -77,6 +84,8 @@ export interface UiController {
   openDeleteConfirmModal: (target: DeleteTarget, opener?: HTMLElement | null) => void;
   /** `/` 始まりの入力を設定として処理し、案内文を返す。対象外なら null */
   handleSlashCommand: (text: string) => string | null;
+  /** 入力中のスラッシュコマンドの補完候補（コマンド名と、その引数） */
+  getSlashSuggestions: (text: string) => SlashSuggestion[];
   closeModal: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setFilesOpen: (open: boolean) => void;
