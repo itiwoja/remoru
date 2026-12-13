@@ -124,6 +124,17 @@ func TestModelsAndUnknownHarness(t *testing.T) {
 	if got := dispatchtest.Decode[protocol.AiCommandsResponse](t, r); len(got.Commands) != 1 || got.Commands[0].Name != "skill:foo" || got.Commands[0].Source != "skill" {
 		t.Fatal(got)
 	}
+	// ハーネスを指定すると、そのハーネスのコマンドを取る（無いハーネスは断る）
+	pi := protocol.HarnessKindPi
+	r = call(t, s, rec, "ai.commands", protocol.AiCommands{SessionID: "s1", Harness: &pi})
+	if got := dispatchtest.Decode[protocol.AiCommandsResponse](t, r); len(got.Commands) != 1 {
+		t.Fatal(got)
+	}
+	cc := protocol.HarnessKindClaudeCode
+	r = call(t, s, rec, "ai.commands", protocol.AiCommands{SessionID: "s1", Harness: &cc})
+	if errCode(r) != protocol.ErrorCodeHarnessUnavailable {
+		t.Fatal(r)
+	}
 	r = call(t, s, rec, "ai.commands", protocol.AiCommands{SessionID: "missing"})
 	if errCode(r) != protocol.ErrorCodeNotFound {
 		t.Fatal(r)

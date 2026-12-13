@@ -7,18 +7,11 @@ packages:
     exclude_files:
       - part.go
       - details.go
-      - harness.go
       - login.go
     type_mappings:
       jsontext.Value: unknown
     frontmatter: |
       // internal/protocol の Go の型から tygo で生成する。手で直さない（go generate ./internal/protocol）。
-
-      /**
-       * HarnessKind はハーネスの種類。Pi だけ（OpenCode・Claude Code は載せない）。
-       */
-      export type HarnessKind = "pi";
-      export const HarnessKindPi: HarnessKind = "pi";
 
       /**
        * tool パートの状態。`state` が変わったら同じ `toolId` のパートを上書きする。

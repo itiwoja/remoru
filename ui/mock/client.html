@@ -427,6 +427,9 @@
   .effort-menu[hidden] { display: none; }
   @keyframes effort-pop { from { opacity: 0; transform: translateY(4px) scale(.98); } }
   .effort-title { padding: 6px 10px 4px; font-size: 11px; letter-spacing: .04em; color: var(--text-3); }
+  /* ハーネス（Pi / Claude Code）ごとの見出し。モデルの段を送っても見出しは上に残す */
+  .effort-group > .effort-title { position: sticky; top: 0; z-index: 2; background: var(--panel); }
+  .effort-group + .effort-group { margin-top: 4px; border-top: 1px solid var(--border); padding-top: 2px; }
   .effort-item {
     display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border-radius: 8px; text-align: left;
   }
@@ -1060,6 +1063,15 @@
       </div>
       <!-- SCR-016 プロバイダー：組み込みは API キーを登録、カスタムは接続先とモデルを登録 -->
       <div class="settings-pane modal-body" role="tabpanel" id="pane-providers" aria-labelledby="tab-providers" hidden>
+        <!-- ホストに複数のハーネスがあるときだけ出す。Claude Code・Antigravity はログインだけで、カスタムの欄は隠す -->
+        <div class="setting-group">
+          <div class="field-label" id="providerHarnessLabel" data-i18n="providerHarness"></div>
+          <div class="segmented cols3" role="group" aria-labelledby="providerHarnessLabel">
+            <button type="button" aria-pressed="true">Pi</button>
+            <button type="button" aria-pressed="false">Claude Code</button>
+            <button type="button" aria-pressed="false">Antigravity</button>
+          </div>
+        </div>
         <div class="provider-notice" id="providerNotice" role="status" hidden></div>
         <div class="setting-group">
           <div class="field-label" data-i18n="providerBuiltin"></div>
@@ -1164,6 +1176,7 @@ const I18N = {
     tabExtensions: "拡張機能",
     tabProviders: "プロバイダー",
     forgetToken: "このブラウザからトークンを消す",
+    providerHarness: "ハーネス",
     providerBuiltin: "組み込みのプロバイダー",
     providerBuiltinDesc: "API キーを登録すると、そのプロバイダーのモデルを選べるようになります。キーはホストの Pi の設定に保存し、この画面には戻しません",
     providerCustom: "カスタムのプロバイダー",
@@ -1295,6 +1308,7 @@ const I18N = {
     tabExtensions: "Extensions",
     tabProviders: "Providers",
     forgetToken: "Remove token from this browser",
+    providerHarness: "Harness",
     providerBuiltin: "Built-in providers",
     providerBuiltinDesc: "Register an API key to use that provider's models. The key is saved in Pi's settings on the host and is never sent back to this screen",
     providerCustom: "Custom providers",
@@ -1411,7 +1425,7 @@ const state = {
   theme: load("theme") || "system",
   harness: "pi",
   effort: load("effort") || "medium",
-  model: load("model") || "opus",
+  model: load("model") || "pi:anthropic/claude-opus-5-5",
   current: { p: "web", w: "login" },
   open: new Set(["web", "api"]), // 開いているプロジェクト
   threads: {}, // "projectId:worktreeId" -> messages
@@ -3172,13 +3186,27 @@ $("themeSwitch").addEventListener("click", (e) => {
 });
 $("forgetTokenBtn").addEventListener("click", () => {}); // モック：実際はこのブラウザのトークンを消して切断する
 
-/* ---- モデル・エフォート（送信ボタンの左の 2 段メニューで選ぶ。ハーネスは設定から決まる） ---- */
+/* ---- モデル・エフォート（送信ボタンの左の 2 段メニューで選ぶ。モデルの段はハーネスの見出しごとに分け、モデルを選ぶとハーネスも決まる） ---- */
 // efforts は Pi がモデルごとに返す使える段（thinkingLevelMap から決まる getSupportedThinkingLevels 相当）。
-// 実機の opus-5-5 / sonnet-5-5 は off・minimal が無く、haiku-5-5 は minimal が無い
+// 実機の opus-5-5 / sonnet-5-5 は off・minimal が無く、haiku-5-5 は minimal が無い。
+// Claude Code はモデルの一覧を返さないので、最新のモデルを指す別名を並べる（haiku は effort なし）
+const HARNESSES = [
+  { id: "pi", name: "Pi" },
+  { id: "claude-code", name: "Claude Code" },
+  { id: "antigravity", name: "Antigravity" },
+];
 const MODELS = [
-  { id: "opus", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "sonnet", name: "Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "haiku", name: "Haiku 5.5", efforts: ["off", "low", "medium", "high", "xhigh", "max"] },
+  { id: "pi:anthropic/claude-opus-5-5", harness: "pi", name: "anthropic/claude-opus-5-5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "pi:anthropic/claude-sonnet-5-5", harness: "pi", name: "anthropic/claude-sonnet-5-5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "pi:anthropic/claude-haiku-5-5", harness: "pi", name: "anthropic/claude-haiku-5-5", efforts: ["off", "low", "medium", "high", "xhigh", "max"] },
+  { id: "claude-code:fable", harness: "claude-code", name: "fable", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "claude-code:opus", harness: "claude-code", name: "opus", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "claude-code:sonnet", harness: "claude-code", name: "sonnet", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "claude-code:haiku", harness: "claude-code", name: "haiku", efforts: [] },
+  // Antigravity は agy models の effort 付きの ID（gemini-4-neon-high など）を 1 つのモデルにまとめる
+  { id: "antigravity:gemini-4-neon", harness: "antigravity", name: "gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"] },
+  { id: "antigravity:gemini-4-carbon", harness: "antigravity", name: "gemini-4-carbon", efforts: ["low", "medium", "high"] },
+  { id: "antigravity:gemini-pro-orchestrator-neon", harness: "antigravity", name: "gemini-pro-orchestrator-neon", efforts: [] },
 ];
 const EFFORTS = [
   { id: "off", key: "effortOff" },
@@ -3242,13 +3270,17 @@ function renderEffort() {
   const m = currentModel();
   state.effort = clampEffort(m.efforts || [], state.effort);
   $("modelText").textContent = m.name;
-  const item = (id, sel, name) => `
-      <button class="effort-item" role="menuitemradio" aria-checked="${sel}" data-model="${id}">
-        <span class="grow name">${esc(name)}</span>
+  const item = (x) => `
+      <button class="effort-item" role="menuitemradio" aria-checked="${x.id === m.id}" data-harness="${x.harness}" data-model="${x.id}">
+        <span class="grow name">${esc(x.name)}</span>
       </button>`;
+  // ハーネスの見出しの下に、そのハーネスのモデルを並べる
   $("effortMenu").innerHTML = `
-    <div class="effort-title">${esc(t("model"))}</div>
-    ${MODELS.map((x) => item(x.id, x.id === state.model, x.name)).join("")}
+    ${HARNESSES.map((h) => `
+    <div class="effort-group" role="group" aria-label="${esc(h.name)}" data-harness="${h.id}">
+      <div class="effort-title">${esc(h.name)}</div>
+      ${MODELS.filter((x) => x.harness === h.id).map(item).join("")}
+    </div>`).join("")}
     <div class="effort-section" id="effortSection" data-section="effort"></div>`;
   buildEffortSection(m);
   $("effortMenu").prepend(modelHl);

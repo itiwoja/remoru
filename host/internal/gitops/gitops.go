@@ -231,7 +231,7 @@ func (g *GitOps) repoSetHarness(ctx context.Context, req protocol.Envelope) {
 
 func validHarness(h protocol.HarnessKind) bool {
 	switch h {
-	case protocol.HarnessKindPi:
+	case protocol.HarnessKindPi, protocol.HarnessKindClaudeCode, protocol.HarnessKindAntigravity:
 		return true
 	}
 	return false

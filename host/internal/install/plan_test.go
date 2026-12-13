@@ -128,11 +128,16 @@ func TestToolNotices(t *testing.T) {
 		t.Fatal(n)
 	}
 	n := toolNotices("/y", func(string) bool { return false })
-	if len(n) != 1 || !strings.Contains(n[0], "重要") || !strings.Contains(n[0], "npm install") {
+	if len(n) != 3 || !strings.Contains(n[0], "重要") || strings.Contains(n[1], "重要") || strings.Contains(n[2], "重要") {
 		t.Fatal(n)
 	}
-	// 案内するのは pi だけ（opencode・claude が無くても何も出さない）
-	if n := toolNotices("/y:", func(p string) bool { return p == "/y/pi" }); len(n) != 0 {
+	for _, s := range n[:2] {
+		if !strings.Contains(s, "npm install") {
+			t.Fatal(s)
+		}
+	}
+	// 案内するのは pi・claude・agy だけ（opencode が無くても何も出さない）
+	if n := toolNotices("/y:", func(p string) bool { return p == "/y/pi" || p == "/y/claude" || p == "/y/agy" }); len(n) != 0 {
 		t.Fatal(n)
 	}
 }

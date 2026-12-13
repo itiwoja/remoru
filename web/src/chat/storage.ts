@@ -13,7 +13,7 @@ export interface SavedChatSelection {
 const STORAGE_KEY = "remoru.chat";
 
 export function isHarnessKind(value: unknown): value is HarnessKind {
-  return value === "pi";
+  return value === "pi" || value === "claude-code" || value === "antigravity";
 }
 
 export function readSavedSelections(): Record<string, SavedChatSelection> {

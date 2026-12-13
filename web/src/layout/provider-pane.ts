@@ -1,4 +1,4 @@
-import { errorMessageKey, extractErrorBody, formatTemplate, type Key, setErrorText } from "../core";
+import { errorMessageKey, extractErrorBody, formatHarnessName, formatTemplate, type Key, setErrorText } from "../core";
 import type {
   AiKeyStatus,
   AiLoginLink,
@@ -15,6 +15,7 @@ import type { UiClient } from "./types";
  * SCR-016 プロバイダー（設定のタブ）：組み込みのプロバイダーの API キーと、カスタムのプロバイダーを
  * ホストのハーネスに登録する。キーはホストへ送るだけで、一覧には状態しか返ってこない。
  * アカウントでログインできるものは、ホストのハーネスのログインの進み具合（`ai.login.step`）を行の中に描く。
+ * ホストに複数のハーネスがあれば、上の切り替えで対象のハーネスを選ぶ。
  */
 
 export interface ProviderPane {
@@ -37,6 +38,18 @@ export interface ProviderPaneOptions {
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const CONFIRM_MS = 4000;
+
+// ハーネスごとの組み込みのプロバイダーの説明と、ログインの案内
+const BUILTIN_DESC_KEYS: Record<HarnessKind, Key> = {
+  pi: "provider.builtinDesc",
+  "claude-code": "provider.builtinDescClaudeCode",
+  antigravity: "provider.builtinDescAntigravity",
+};
+const LOGIN_HINT_KEYS: Record<HarnessKind, Key> = {
+  pi: "provider.loginHint",
+  "claude-code": "provider.loginHintCli",
+  antigravity: "provider.loginHintCli",
+};
 
 const STATUS_KEYS: Record<AiKeyStatus, Key> = {
   api_key: "provider.statusApiKey",
@@ -78,6 +91,9 @@ export function mountProviderPane(options: ProviderPaneOptions): ProviderPane {
   const statusTextEl = getEl<HTMLElement>("providerStatusText");
   const retryBtn = getEl<HTMLButtonElement>("providerRetryBtn");
   const noticeEl = getEl<HTMLElement>("providerNotice");
+  const harnessGroup = getEl<HTMLElement>("providerHarnessGroup");
+  const harnessSwitch = getEl<HTMLElement>("providerHarnessSwitch");
+  const customGroup = getEl<HTMLElement>("providerCustomGroup");
   const builtinList = getEl<HTMLElement>("providerBuiltinList");
   const customList = getEl<HTMLElement>("providerCustomList");
   const addBtn = getEl<HTMLButtonElement>("providerAddBtn");
@@ -112,9 +128,36 @@ export function mountProviderPane(options: ProviderPaneOptions): ProviderPane {
   let confirmTimer: ReturnType<typeof setTimeout> | null = null;
   let login: LoginState | null = null;
   let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+  // 切り替えで選んだハーネス。ホストに無ければ先頭を使う
+  let selected: HarnessKind | null = null;
+
+  function harnesses(): ReadonlyArray<HarnessKind> {
+    return options.getHarnesses?.() ?? [];
+  }
 
   function harness(): HarnessKind | null {
-    return options.getHarnesses?.()[0] ?? null;
+    const list = harnesses();
+    if (selected !== null && list.includes(selected)) return selected;
+    return list[0] ?? null;
+  }
+
+  function selectHarness(next: HarnessKind): void {
+    if (next === harness() || busy) return;
+    // 一覧・入力欄・ログインはハーネスごとなので、切り替えたら閉じて読み直す
+    clearConfirm();
+    closeKeyForm();
+    closeCustomForm();
+    cancelLogin();
+    selected = next;
+    providers = null;
+    customApis = [];
+    loadFailed = false;
+    notice = null;
+    actionError = null;
+    loadSeq++;
+    loading = false;
+    applyHarnessText();
+    void load();
   }
 
   function canUse(): boolean {
@@ -335,7 +378,8 @@ export function mountProviderPane(options: ProviderPaneOptions): ProviderPane {
     panel.dataset.login = l.providerId;
     const hint = document.createElement("p");
     hint.className = "provider-login-hint";
-    hint.textContent = msg("provider.loginHint");
+    const h = harness();
+    hint.textContent = msg(h ? LOGIN_HINT_KEYS[h] : "provider.loginHint");
     panel.append(hint);
 
     if (l.device) {
@@ -529,7 +573,34 @@ export function mountProviderPane(options: ProviderPaneOptions): ProviderPane {
     customList.replaceChildren(...rows);
   }
 
+  function renderHarnessSwitch(): void {
+    const list = harnesses();
+    harnessGroup.hidden = list.length < 2;
+    if (list.length < 2) {
+      harnessSwitch.replaceChildren();
+      return;
+    }
+    const current = harness();
+    harnessSwitch.classList.toggle("cols3", list.length === 3);
+    harnessSwitch.replaceChildren(
+      ...list.map((h) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = formatHarnessName(h);
+        b.dataset.providerHarness = h;
+        b.setAttribute("aria-pressed", String(h === current));
+        b.disabled = busy;
+        b.addEventListener("click", () => {
+          selectHarness(h);
+          harnessSwitch.querySelector<HTMLButtonElement>(`[data-provider-harness="${CSS.escape(h)}"]`)?.focus();
+        });
+        return b;
+      }),
+    );
+  }
+
   function render(): void {
+    renderHarnessSwitch();
     const usable = canUse();
     let status: Key | null = null;
     if (!usable) status = "provider.offline";
@@ -550,8 +621,11 @@ export function mountProviderPane(options: ProviderPaneOptions): ProviderPane {
     const focusRole = active instanceof HTMLElement && builtinList.contains(active) ? active.dataset.role : undefined;
     renderBuiltin(list.filter((p) => !p.custom));
     if (focusRole) builtinList.querySelector<HTMLElement>(`[data-role="${CSS.escape(focusRole)}"]`)?.focus();
+    // カスタムのプロバイダーを登録できないハーネス（Claude Code・Antigravity）では欄ごと隠す
+    const customs = list.filter((p) => p.custom);
+    customGroup.hidden = !(usable && providers) || (customApis.length === 0 && customs.length === 0);
     if (usable && providers) {
-      renderCustom(list.filter((p) => p.custom));
+      renderCustom(customs);
     } else {
       customList.replaceChildren();
     }
@@ -904,9 +978,15 @@ export function mountProviderPane(options: ProviderPaneOptions): ProviderPane {
     if (copiedTimer !== null) clearTimeout(copiedTimer);
   });
 
+  function applyHarnessText(): void {
+    const h = harness();
+    setText("providerBuiltinDesc", msg(h ? BUILTIN_DESC_KEYS[h] : "provider.builtinDesc"));
+  }
+
   function applyI18n(): void {
+    setText("providerHarnessLabel", msg("provider.harness"));
     setText("providerBuiltinLabel", msg("provider.builtin"));
-    setText("providerBuiltinDesc", msg("provider.builtinDesc"));
+    applyHarnessText();
     setText("providerCustomLabel", msg("provider.custom"));
     setText("providerCustomDesc", msg("provider.customDesc"));
     retryBtn.textContent = msg("provider.retry");
@@ -928,6 +1008,7 @@ export function mountProviderPane(options: ProviderPaneOptions): ProviderPane {
       if (visible) return;
       visible = true;
       notice = null;
+      applyHarnessText();
       if (providers === null || loadFailed) void load();
       else render();
     },
@@ -952,6 +1033,7 @@ export function mountProviderPane(options: ProviderPaneOptions): ProviderPane {
         // ホストのログインは期限まで続くが、再接続しても途中の欄は出さない
         login = null;
       }
+      applyHarnessText();
       if (visible && next && !was) void load();
       else render();
     },

@@ -5,7 +5,7 @@
 DB に置かないもの：
 
 - ペアリングトークン：0600 のファイル（[03](03_architecture.md#ホスト)）
-- AI のクレデンシャル：Pi の保存先（remoru は持たない）
+- AI のクレデンシャル：各ハーネスの保存先（remoru は持たない）
 - UI 設定：クライアント側
 - ワークツリーのファイル：ファイルシステムが正本
 
@@ -31,7 +31,7 @@ DB に置かないもの：
 | `name` | TEXT | 表示名 |
 | `remote_url` | TEXT | |
 | `path` | TEXT | メインワークツリーのパス |
-| `default_harness` | TEXT | `pi`（ほかの値は持たない） |
+| `default_harness` | TEXT | `pi` / `claude-code` / `antigravity`。既定は `pi` |
 | `clone_state` | TEXT | `cloning` / `ready` / `failed` |
 | `created_at` | INTEGER | |
 
@@ -46,7 +46,7 @@ DB に置かないもの：
 | `branch` | TEXT | |
 | `worktree_path` | TEXT | |
 | `last_seq` | INTEGER | このセッションで最後に振った `seq`。セッションを作ったときは 0 |
-| `harness_sessions` | TEXT | ハーネスごとの会話 ID の JSON。`{ "pi": "…" }`。続きから再開するのに使う |
+| `harness_sessions` | TEXT | ハーネスごとの会話 ID の JSON。`{ "pi": "…", "claude-code": "…", "antigravity": "…" }`。続きから再開するのに使う |
 | `rewind_generation` | INTEGER | 巻き戻し回数。旧実行が後から `harness_sessions` を書き戻すのを防ぐ世代番号 |
 | `created_at` | INTEGER | |
 | `last_activity_at` | INTEGER | スレッド一覧の並び順 |
@@ -90,7 +90,7 @@ AI の応答を、届いた順に追記で持つ。大きな JSON を書き直�
 | `text` | `text` | 本文。続けて届いた分は 500ms ごとに1パートへまとめて書く |
 | `tool` | `toolId`・`name`・`summary`・`state`（`running` / `done` / `failed`。欠けていたら `done` として読む） | 作業の行。`state` が変わったら同じパートを書き換える |
 | `file_edit` | `path`・`added`・`removed` | 編集したファイルのカード |
-| `compaction` | `reason`（`manual` / `threshold` / `overflow`）・`summary`（要約の本文）・`tokensBefore`・`tokensAfter`（見積もり。取れなければ null） | 要約の区切りのカード。手動の要約（`kind: compact`）と、実行の途中の Pi の自動の要約の両方 |
+| `compaction` | `reason`（`manual` / `threshold` / `overflow`）・`summary`（要約の本文）・`tokensBefore`・`tokensAfter`（見積もり。取れなければ null） | 要約の区切りのカード。手動の要約（`kind: compact`）と、実行の途中のハーネスの自動の要約の両方 |
 
 ### `shell_chunks`
 
