@@ -21,7 +21,7 @@ flowchart LR
   web -->|"GET /"| webui
   gw --> sess --> har & sh & git & st
   fs -.変更通知.-> sess
-  har --> pi[Pi CLI]
+  har --> pi[Pi CLI] & cc[Claude Code CLI] & ag[Antigravity CLI]
   git --> remote[(Git リモート)]
 ```
 
@@ -42,6 +42,8 @@ flowchart LR
 | git | git CLI を子プロセスで呼ぶ（clone・worktree） |
 | ハーネス共通 | interface `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、その作業ディレクトリで使えるスラッシュコマンドの一覧、最新会話の再開、プロバイダーの一覧・登録・削除・ログイン。ハーネスを足すときはこれを1つ実装する |
 | Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`、effort は `--thinking`（モデルの `thinkingLevelMap`）。要約は同じ起動で RPC の `compact`（応答の `summary`・`tokensBefore`・`estimatedTokensAfter`）を送り、実行の途中の自動の要約は `compaction_end` イベントから `compaction` パートにする。ツールと MCP は Pi の設定（`~/.pi/agent`）に任せ、remoru からは引数で変えない（端末の `pi` と同じに動く）。MCP のサインインは今は端末の `pi` の `/mcp` で行う。設定ディレクトリはホストのユーザーの pi-config（`~/.pi/agent`）を、モデル・コマンドの一覧、会話の再開・実行のすべてで `--agent-dir` により明示する。ログインは Pi の CLI に機械向けの口が無いため、ホストに埋め込んだ小さな ESM のスクリプトを `node` で起動し、Pi のパッケージ（`pi` の実体から上へたどって `package.json` の名前で見つける）の SDK `ModelRuntime` の `login` を呼ぶ。スクリプトとホストは標準入出力の 1 行 1 JSON で話す（進み具合・入力の求めを出し、答えを受け取る）。ログインできるプロバイダーの一覧も同じスクリプトで取る |
+| Claude Code | `claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode bypassPermissions` を実行ごとに起動し、入力を標準入力で渡して 1 行 1 JSON を読む。続きは `--resume <会話 ID>`、effort は `--effort`。要約は `/compact` を送る。最新の会話は `~/.claude/projects/<cwd>/` の一番新しい `.jsonl` |
+| Antigravity | `agy --print= --input-format stream-json --output-format stream-json --dangerously-skip-permissions` を実行ごとに起動し、入力を標準入力の 1 行（`{"event":"user","message":{"content":…}}`）で渡して 1 行 1 JSON（`init`・`step_update`・`result`）を読む。続きは `--conversation <会話 ID>`、モデルは `agy models`、effort は `--effort`。要約は `/compact`（`checkpoint` の段）。最新の会話は `~/.gemini/antigravity-cli/cache/last_conversations.json` |
 | ハーネスの中断 | SIGTERM のあと、5 秒待って SIGKILL |
 | シェル | `os/exec`。`Setpgid` でプロセスグループを作って起動する |
 | ファイルの変化 | AI・シェルの実行の前と後にワークツリーを走査し（`.git` を除く。シンボリックリンクはたどらない）、大きさ・更新時刻・inode が変わったファイルの SHA-256 を比べる。同じセッションで実行が重なったら前の状態を共有する。fsnotify は Linux でサブディレクトリまで監視できず、ディレクトリごとに監視を足す仕組みが要るので使わない |
@@ -64,7 +66,7 @@ flowchart LR
 | `host/internal/token` | ペアリングトークンの生成・保存・照合（`serve` と `token` が使う） |
 | `host/internal/dispatch` | 処理が共有する口：応答とイベントの送り先、実行の中断、セッションごとの開始と排他（巻き戻し・削除の最中に実行を始めさせない）、ファイルの変化の収集 |
 | `host/internal/session` | リクエストの振り分け（ディスパッチャ）、セッションごとの AI の取りまとめ、中断、履歴保存の指示 |
-| `host/internal/harness` | interface `Harness` と実装（下位パッケージ `pi`）、子プロセスの停止、`ai.models` / `ai.commands` / `ai.providers` / `ai.provider.*` / `ai.login.*` の処理 |
+| `host/internal/harness` | interface `Harness` と実装（下位パッケージ `pi`・`claudecode`・`antigravity`）、子プロセスの停止、`ai.models` / `ai.commands` / `ai.providers` / `ai.provider.*` / `ai.login.*` の処理 |
 | `host/internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
 | `host/internal/gitops` | clone・worktree・削除、失敗理由の整形 |
 | `host/internal/filesvc` | ファイルの読み書き、変更の監視、保存時の衝突判定 |
@@ -93,7 +95,7 @@ flowchart LR
 
 ## 動き方
 
-- ホストは1プロセス。子プロセスはハーネス（Pi）・git・シェルだけで、ほかは goroutine
+- ホストは1プロセス。子プロセスはハーネス（Pi・Claude Code・Antigravity）・git・シェルだけで、ほかは goroutine
 - DB への書き込みは1つの接続に集めて順に行う（[04 の決まり](04_data.md#決まり)）
 - ディスパッチャは `repo.*`・`tree.*` と `chat.send`・`chat.compact` を専用キューで順に処理し（git を待つ間もほかを止めない）、`chat.abort` を含むほかはその場で処理する。`chat.send` を削除と直列化するのは、`tree.delete`・`repo.delete` が走る前に実行を始めさせないため
 - 履歴はチャンクを受け取ってから 500ms 以内に保存する（続けて来た本文はまとめて1回で書く）。クラッシュで失うのは最後の 500ms 分まで
@@ -104,7 +106,7 @@ flowchart LR
 
 ### ホスト
 
-ホストは `sudo remoru host install` を実行した本人（`SUDO_USER`）として動く。シェル・git・ハーネスもこのユーザーの権限・ホーム・設定（`~/.ssh`、`gh`、`~/.pi`）で動く。下の `~` はこのユーザーのホーム。
+ホストは `sudo remoru host install` を実行した本人（`SUDO_USER`）として動く。シェル・git・ハーネスもこのユーザーの権限・ホーム・設定（`~/.ssh`、`gh`、`~/.pi`、`~/.claude`、`~/.gemini`・`~/.agents`）で動く。下の `~` はこのユーザーのホーム。
 
 | パス | 中身 | 権限 |
 |---|---|---|
@@ -114,8 +116,8 @@ flowchart LR
 | `~/remoru/repos/` | リポジトリの既定保存先 | 0755 |
 | `/etc/systemd/system/remoru.service` | unit。`User=<実行者>`、`ExecStart=remoru host serve`、`Restart=on-failure` | — |
 
-- AI のクレデンシャルは remoru のデータに置かない。設定のプロバイダー登録とログイン（[01](01_requirements.md#ai-のプロバイダー登録)）はハーネスの保存先（Pi は `~/.pi/agent/auth.json`・`models.json`）に書く。ログインのトークンは Pi が書き、remoru は読まない
-- `install` は実行者のログインシェルの `PATH` を unit の `Environment=PATH=` に書く。nvm や `~/.local/bin` に入れた CLI（pi）を systemd からも見つけるため
+- AI のクレデンシャルは remoru のデータに置かない。設定のプロバイダー登録とログイン（[01](01_requirements.md#ai-のプロバイダー登録)）はハーネスの保存先（Pi は `~/.pi/agent/auth.json`・`models.json`）に書く。ログインのトークンは Pi が書き、remoru は読まない。Claude Code のログインはホストの `claude auth login` に任せ、remoru は `claude auth status` で状態を見るだけ。Antigravity のログインもホストの `agy` に任せる
+- `install` は実行者のログインシェルの `PATH` を unit の `Environment=PATH=` に書く。nvm や `~/.local/bin` に入れた CLI（pi・claude・agy）を systemd からも見つけるため
 - 待ち受けは `127.0.0.1:4649` と Tailscale の IPv4（`tailscale ip -4`）だけ。`0.0.0.0` では開かない。WebSocket は `/remoru`、それ以外のパスは Web の配信
 - 環境変数は次の3つと `PATH` だけ。`install` で `--port` / `--data-dir` を指定したら、unit の環境変数に書く
 
@@ -209,7 +211,7 @@ effort = "medium"    # 無ければ省く
    | `SUDO_USER` がない（root で直接実行した） | 普段使うユーザーから `sudo` で実行し直す |
    | `--data-dir` / `--repos-root` が `/mnt/*` | WSL2 の ext4 上を指定する |
 
-   - 次の場合は中断せず、入れ方を表示して続ける：`pi` が `PATH` にない
+   - 次の場合は中断せず、入れ方を表示して続ける：`pi`・`claude`・`agy` が `PATH` にない（既定の `pi` が無いときは強めに出す）
 
 2. データディレクトリ・リポジトリ置き場（所有者は実行者）・unit を作り、`systemctl enable --now` する
 3. トークンを発行して表示する

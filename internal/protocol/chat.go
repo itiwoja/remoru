@@ -23,6 +23,8 @@ type AiModelsResponse struct {
 // AiCommands は `ai.commands` の data。
 type AiCommands struct {
 	SessionID string `json:"sessionId"`
+	// コマンドを取るハーネス。省略ならリポジトリの既定のハーネス
+	Harness *HarnessKind `json:"harness,omitzero" tstype:"HarnessKind | null"`
 }
 
 // AiCommand は `ai.commands` の応答に入るハーネス側のコマンド1件。

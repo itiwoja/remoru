@@ -407,3 +407,29 @@ func WriteLine(w io.Writer, line []byte) error {
 	}
 	return nil
 }
+
+// LineResult は ReadLines が送る 1 行。Err は最後に 1 回だけ（EOF を含む）。
+type LineResult struct {
+	Line string
+	Err  error
+}
+
+// ReadLines は r を 1 行ずつ送る。エラー（EOF を含む）を送ったら終わる。quit が閉じたら送らずに終わる。
+func ReadLines(r io.Reader, limit int, label string, quit <-chan struct{}) <-chan LineResult {
+	ch := make(chan LineResult)
+	go func() {
+		br := bufio.NewReaderSize(r, 64*1024)
+		for {
+			line, err := ReadLine(br, limit, label)
+			select {
+			case ch <- LineResult{line, err}:
+			case <-quit:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return ch
+}

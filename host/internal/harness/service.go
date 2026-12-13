@@ -109,7 +109,7 @@ func (s *Service) commands(ctx context.Context, req protocol.Envelope) {
 		return
 	}
 	// コマンドはワークツリーごとに違う（プロジェクトの拡張・テンプレート・スキル）ため
-	// セッションから作業ディレクトリとハーネスを引く
+	// セッションから作業ディレクトリを引く（ハーネスの指定が無ければリポジトリの既定）
 	sess, err := s.dc.Store.GetSession(ctx, p.SessionID)
 	if errors.Is(err, store.ErrNotFound) {
 		s.dc.ReplyError(req, protocol.ErrorCodeNotFound, "指定されたセッションが見つかりません", nil)
@@ -126,7 +126,11 @@ func (s *Service) commands(ctx context.Context, req protocol.Envelope) {
 		s.dc.ReplyError(req, protocol.ErrorCodeInternal, err.Error(), nil)
 		return
 	}
-	h := s.harness(req, repo.DefaultHarness)
+	kind := repo.DefaultHarness
+	if p.Harness != nil && *p.Harness != "" {
+		kind = *p.Harness
+	}
+	h := s.harness(req, kind)
 	if h == nil {
 		return
 	}

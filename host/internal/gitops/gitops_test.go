@@ -189,8 +189,14 @@ func TestSetHarnessPersists(t *testing.T) {
 	if list.Repos[0].Harness != protocol.HarnessKindPi {
 		t.Fatal(list.Repos[0].Harness)
 	}
-	// ハーネスは Pi だけ。OpenCode・Claude Code は断る
-	for _, h := range []protocol.HarnessKind{"opencode", "claude-code"} {
+	expectOK(t, f.do("repo.setHarness", protocol.RepoSetHarness{RepoID: repoID, Harness: protocol.HarnessKindClaudeCode}))
+	list = dispatchtest.Decode[protocol.RepoListResponse](t, f.do("repo.list", nil))
+	if list.Repos[0].Harness != protocol.HarnessKindClaudeCode {
+		t.Fatal(list.Repos[0].Harness)
+	}
+	expectOK(t, f.do("repo.setHarness", protocol.RepoSetHarness{RepoID: repoID, Harness: protocol.HarnessKindAntigravity}))
+	// ハーネスは Pi・Claude Code・Antigravity だけ。OpenCode は断る
+	for _, h := range []protocol.HarnessKind{"opencode"} {
 		expectErr(t, f.do("repo.setHarness", protocol.RepoSetHarness{RepoID: repoID, Harness: h}), protocol.ErrorCodeInvalidParam)
 	}
 	expectErr(t, f.do("repo.setHarness", protocol.RepoSetHarness{RepoID: "01NOPE", Harness: protocol.HarnessKindPi}), protocol.ErrorCodeNotFound)

@@ -1,10 +1,10 @@
 package protocol
 
-// HarnessKind はハーネスの種類。Pi だけ（OpenCode・Claude Code は載せない）。
-//
-// 値が 1 つだけの列挙は tygo が string にしてしまうので、TS の定義は tygo.yaml の frontmatter に手で書く。
+// HarnessKind はハーネスの種類。Pi・Claude Code・Antigravity。
 type HarnessKind string
 
 const (
-	HarnessKindPi HarnessKind = "pi"
+	HarnessKindPi          HarnessKind = "pi"
+	HarnessKindClaudeCode  HarnessKind = "claude-code"
+	HarnessKindAntigravity HarnessKind = "antigravity"
 )

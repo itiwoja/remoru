@@ -33,6 +33,7 @@
   "chat.shellWhere": "Run in {path}",
   "chat.truncated": "Earlier output was discarded because it was too long",
   "chat.noModels": "No models available",
+  "chat.modelsLoading": "Loading…",
   "chat.notificationTitle": "AI response finished",
   "chat.notificationBody": "AI response finished in {thread}",
   "chat.statusAborted": "Stopped",

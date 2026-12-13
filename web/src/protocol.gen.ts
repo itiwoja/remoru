@@ -2,12 +2,6 @@
 // internal/protocol の Go の型から tygo で生成する。手で直さない（go generate ./internal/protocol）。
 
 /**
- * HarnessKind はハーネスの種類。Pi だけ（OpenCode・Claude Code は載せない）。
- */
-export type HarnessKind = "pi";
-export const HarnessKindPi: HarnessKind = "pi";
-
-/**
  * tool パートの状態。`state` が変わったら同じ `toolId` のパートを上書きする。
  */
 export type ToolState = "running" | "done" | "failed";
@@ -58,6 +52,10 @@ export interface AiModelsResponse {
  */
 export interface AiCommands {
   sessionId: string;
+  /**
+   * コマンドを取るハーネス。省略ならリポジトリの既定のハーネス
+   */
+  harness?: HarnessKind | null;
 }
 /**
  * AiCommand は `ai.commands` の応答に入るハーネス側のコマンド1件。
@@ -608,6 +606,17 @@ export interface FileChanged {
   sessionId: string;
   changes: FileChange[];
 }
+
+//////////
+// source: harness.go
+
+/**
+ * HarnessKind はハーネスの種類。Pi・Claude Code・Antigravity。
+ */
+export const HarnessKindPi = "pi";
+export const HarnessKindClaudeCode = "claude-code";
+export const HarnessKindAntigravity = "antigravity";
+export type HarnessKind = typeof HarnessKindPi | typeof HarnessKindClaudeCode | typeof HarnessKindAntigravity;
 
 //////////
 // source: hist.go

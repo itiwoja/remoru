@@ -152,6 +152,14 @@ const DEFAULT_MODELS: Record<HarnessKind, AiModel[]> = {
     { id: "anthropic/claude-sonnet-4", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
     { id: "openai/gpt-4.1-mini", efforts: [], defaultEffort: null },
   ],
+  "claude-code": [
+    { id: "opus", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high" },
+    { id: "haiku", efforts: [], defaultEffort: null },
+  ],
+  antigravity: [
+    { id: "gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
+    { id: "gemini-pro-orchestrator-neon", efforts: [], defaultEffort: null },
+  ],
 };
 
 interface HarnessSetupOptions {
@@ -478,7 +486,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
 
       const calls = ctx.transport.request.mock.calls.filter(([type]) => type === "ai.commands");
       expect(calls.length).toBeGreaterThan(0);
-      expect(calls[calls.length - 1][1]).toEqual({ sessionId: "sess-1" });
+      expect(calls[calls.length - 1][1]).toEqual({ sessionId: "sess-1", harness: "pi" });
       expect(onHarnessSlashCommands).toHaveBeenLastCalledWith(commands);
     });
 
@@ -838,33 +846,52 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       expect(ctx.dom.effortTextEl.textContent).toBe("");
     });
 
-    it("ハーネスの段はメニューに出ず、モデルと effort をスレッドごとに localStorage['remoru.chat'] へ保存・復元する", async () => {
-      const ctx = setupChat({ sessionId: "sess-1", repoHarness: "pi" });
+    it("モデルの欄にハーネスごとの見出しとモデルを並べ、選んだハーネス・モデル・effort をスレッドごとに localStorage['remoru.chat'] へ保存・復元する", async () => {
+      const ctx = setupChat({
+        sessionId: "sess-1",
+        repoHarness: "pi",
+        capabilities: ["pi", "claude-code", "antigravity"],
+      });
       activeController = ctx.controller;
       await flushMicrotasks();
 
       ctx.dom.effortBtn.click();
-      // ハーネスの選択は設定（リポジトリの harness）から決まるので、メニューには出ない
-      expect(ctx.dom.effortMenu.querySelector("[data-harness]")).toBeNull();
+      // Pi・Claude Code・Antigravity の見出しの下に、それぞれのモデルが並ぶ
+      const groups = Array.from(ctx.dom.effortMenu.querySelectorAll<HTMLElement>(".effort-group"));
+      expect(groups.map((g) => g.querySelector(".effort-title")?.textContent)).toEqual([
+        "Pi",
+        "Claude Code",
+        "Antigravity",
+      ]);
+      expect(
+        Array.from(groups[1].querySelectorAll<HTMLButtonElement>("[data-model]")).map((b) => b.dataset.model),
+      ).toEqual(["opus", "haiku"]);
+      expect(
+        Array.from(groups[2].querySelectorAll<HTMLButtonElement>("[data-model]")).map((b) => b.dataset.model),
+      ).toEqual(["gemini-4-neon", "gemini-pro-orchestrator-neon"]);
       expect(ctx.controller.getSelection()?.harness).toBe("pi");
+
+      // Claude Code の opus を選ぶとハーネスも Claude Code になり、effort はいまの段を引き継ぐ（medium）
+      groups[1].querySelector<HTMLButtonElement>('[data-model="opus"]')!.click();
+      expect(ctx.controller.getSelection()).toEqual({ harness: "claude-code", model: "opus", effort: "medium" });
+      expect(
+        ctx.dom.effortMenu.querySelector('[data-harness="claude-code"][data-model="opus"]')?.getAttribute("aria-checked"),
+      ).toBe("true");
+      expect(
+        ctx.dom.effortMenu
+          .querySelector('[data-harness="pi"][data-model="anthropic/claude-sonnet-4"]')
+          ?.getAttribute("aria-checked"),
+      ).toBe("false");
+      // スラッシュコマンドは Claude Code のものを取り直す
+      const cmdCalls = ctx.transport.request.mock.calls.filter(([type]) => type === "ai.commands");
+      expect(cmdCalls[cmdCalls.length - 1][1]).toEqual({ sessionId: "sess-1", harness: "claude-code" });
 
       // effort を high に変更
       ctx.dom.effortMenu.querySelector<HTMLButtonElement>('[data-effort="high"]')!.click();
-      expect(ctx.controller.getSelection()).toEqual({
-        harness: "pi",
-        model: "anthropic/claude-sonnet-4",
-        effort: "high",
-      });
-
-      // localStorage["remoru.chat"] に保存されている
       const saved = JSON.parse(localStorage.getItem("remoru.chat") || "{}");
-      expect(saved["sess-1"]).toEqual({
-        harness: "pi",
-        model: "anthropic/claude-sonnet-4",
-        effort: "high",
-      });
+      expect(saved["sess-1"]).toEqual({ harness: "claude-code", model: "opus", effort: "high" });
 
-      // 別スレッドに切り替えると初期値（モデルの既定の effort）になり、戻すと sess-1 の選択が復元される
+      // 別スレッドはリポジトリの既定（Pi）から始まり、戻すと sess-1 の選択が復元される
       ctx.setSessionFlag("sess-2", "pi");
       await flushMicrotasks();
       expect(ctx.controller.getSelection()).toEqual({
@@ -875,11 +902,26 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
 
       ctx.setSessionFlag("sess-1", "pi");
       await flushMicrotasks();
-      expect(ctx.controller.getSelection()).toEqual({
-        harness: "pi",
-        model: "anthropic/claude-sonnet-4",
-        effort: "high",
+      expect(ctx.controller.getSelection()).toEqual({ harness: "claude-code", model: "opus", effort: "high" });
+    });
+
+    it("選んでいたハーネスのモデルが無いときは、モデルのあるハーネスへ移る", async () => {
+      localStorage.setItem(
+        "remoru.chat",
+        JSON.stringify({ "sess-1": { harness: "claude-code", model: "opus", effort: "high" } }),
+      );
+      const ctx = setupChat({
+        sessionId: "sess-1",
+        repoHarness: "pi",
+        capabilities: ["pi", "claude-code"],
+        modelsByHarness: { "claude-code": [] },
       });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+      expect(ctx.controller.getSelection()?.harness).toBe("pi");
+      ctx.dom.effortBtn.click();
+      const cc = ctx.dom.effortMenu.querySelector<HTMLElement>('.effort-group[data-harness="claude-code"]');
+      expect(cc?.querySelector(".effort-empty")?.textContent).toBe("モデルがありません");
     });
 
     it("モデルごとに使える effort だけを出し、切り替え時は Pi と同じ規則で寄せる", async () => {

@@ -76,6 +76,12 @@ func TestNames(t *testing.T) {
 	if got := mustMarshal(t, HarnessKindPi); got != `"pi"` {
 		t.Fatalf("harness = %s", got)
 	}
+	if got := mustMarshal(t, HarnessKindClaudeCode); got != `"claude-code"` {
+		t.Fatalf("harness = %s", got)
+	}
+	if got := mustMarshal(t, HarnessKindAntigravity); got != `"antigravity"` {
+		t.Fatalf("harness = %s", got)
+	}
 	if got := mustMarshal(t, ErrorCodeSeqTooOld); got != `"SEQ_TOO_OLD"` {
 		t.Fatalf("error code = %s", got)
 	}

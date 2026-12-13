@@ -5,6 +5,7 @@ import {
   defaultShouldSend,
   errorMessageKey,
   extractErrorBody,
+  formatHarnessName,
   iconCheck,
   iconCopy,
   iconEdit,
@@ -46,6 +47,7 @@ import {
 } from "./guards";
 import { createRunNotifier } from "./notifier";
 import {
+  isHarnessKind,
   readSavedSelections,
   type SavedChatSelection,
   writeSavedSelection,
@@ -152,7 +154,7 @@ interface RunOutcome {
 }
 
 const COPY_FEEDBACK_MS = 1_500;
-const ALL_HARNESSES: ReadonlyArray<HarnessKind> = ["pi"];
+const ALL_HARNESSES: ReadonlyArray<HarnessKind> = ["pi", "claude-code", "antigravity"];
 
 // Pi の thinking level の並び（ホストが ai.models の efforts[] を作るときと同じ順序）
 const THINKING_LEVELS: ReadonlyArray<string> = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -242,10 +244,13 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   // スライダーをドラッグした直後の click を二重に処理しないための印
   let suppressEffortClick = false;
   const modelsByHarness = new Map<HarnessKind, AiModel[]>();
-  let modelsReqSeq = 0;
+  // ハーネスごとの ai.models の要求の番号（古い応答を捨てる）
+  const modelsReqSeq = new Map<HarnessKind, number>();
   let commandsReqSeq = 0;
-  // セッションごとに最後に取れたハーネス側コマンド（取り直すあいだも候補を出しておく）
+  // セッションとハーネスごとに最後に取れたハーネス側コマンド（取り直すあいだも候補を出しておく）
   const commandsBySession = new Map<string, ReadonlyArray<AiCommand>>();
+  const commandsKey = (sessionId: string, harness: HarnessKind | null): string =>
+    `${sessionId}\u0000${harness ?? ""}`;
 
   let runOutcome: RunOutcome | null = null;
   let truncatedNotice = false;
@@ -358,57 +363,68 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     const lang = currentLang();
     const sepEl = effortBtn.querySelector<HTMLElement>(".sep");
     modelTextEl.textContent = selectedModel || msg("chat.noModels");
+    const modelLabel =
+      selectedHarness && selectedModel
+        ? `${formatHarnessName(selectedHarness)} · ${selectedModel}`
+        : modelTextEl.textContent;
 
     if (selectedEffort !== null && selectedModel) {
       effortTextEl.textContent = formatEffortLabel(lang, selectedEffort);
       if (sepEl) sepEl.hidden = false;
-      effortBtn.title = `${msg("chat.model")}: ${modelTextEl.textContent} / ${msg("chat.effort")}: ${effortTextEl.textContent}`;
+      effortBtn.title = `${msg("chat.model")}: ${modelLabel} / ${msg("chat.effort")}: ${effortTextEl.textContent}`;
     } else {
       effortTextEl.textContent = "";
       if (sepEl) sepEl.hidden = true;
-      effortBtn.title = `${msg("chat.model")}: ${modelTextEl.textContent}`;
+      effortBtn.title = `${msg("chat.model")}: ${modelLabel}`;
     }
   }
 
   function renderEffortMenu(): void {
     const lang = currentLang();
-    const models = selectedHarness ? (modelsByHarness.get(selectedHarness) ?? []) : [];
     const modelObj = findSelectedModelObj();
     const efforts = modelObj?.efforts ?? [];
 
     effortMenu.replaceChildren();
 
-    // ハーネスはここでは選ばない（リポジトリの設定から決まる）。メニューはモデル → エフォートの 2 段
-    // 1 段目：モデル（Pi の provider/モデル名 もそのまま並べる）
-    const modelTitle = document.createElement("div");
-    modelTitle.className = "effort-title";
-    modelTitle.textContent = msg("chat.model");
-    effortMenu.appendChild(modelTitle);
-
-    if (models.length === 0) {
-      const emptyEl = document.createElement("div");
-      emptyEl.className = "effort-empty";
-      emptyEl.textContent = msg("chat.noModels");
-      effortMenu.appendChild(emptyEl);
-    } else {
-      // モデルが多いハーネス（Pi は数十）でもメニューが画面からはみ出さないよう、この段だけ縦に送る
-      const list = document.createElement("div");
-      list.className = "effort-models";
-      for (const m of models) {
+    // 1 段目：ハーネスごとの見出し（Pi / Claude Code / Antigravity）の下にそのモデルを並べる。
+    // モデルを選ぶとハーネスも決まる。Pi のモデルは provider/モデル名 をそのまま並べる
+    // モデルが多いハーネス（Pi は数十）でもメニューが画面からはみ出さないよう、この段だけ縦に送る
+    const list = document.createElement("div");
+    list.className = "effort-models";
+    for (const h of availableHarnesses()) {
+      const group = document.createElement("div");
+      group.className = "effort-group";
+      group.dataset.harness = h;
+      group.setAttribute("role", "group");
+      const title = document.createElement("div");
+      title.className = "effort-title";
+      title.textContent = formatHarnessName(h);
+      group.setAttribute("aria-label", title.textContent);
+      group.appendChild(title);
+      const models = modelsByHarness.get(h);
+      if (!models || models.length === 0) {
+        const emptyEl = document.createElement("div");
+        emptyEl.className = "effort-empty";
+        emptyEl.textContent = msg(models ? "chat.noModels" : "chat.modelsLoading");
+        group.appendChild(emptyEl);
+      }
+      for (const m of models ?? []) {
         const item = document.createElement("button");
         item.type = "button";
         item.className = "effort-item";
         item.setAttribute("role", "menuitemradio");
-        item.setAttribute("aria-checked", String(m.id === selectedModel));
+        item.setAttribute("aria-checked", String(h === selectedHarness && m.id === selectedModel));
+        item.dataset.harness = h;
         item.dataset.model = m.id;
         const nameSpan = document.createElement("span");
         nameSpan.className = "grow name";
         nameSpan.textContent = m.id;
         item.appendChild(nameSpan);
-        list.appendChild(item);
+        group.appendChild(item);
       }
-      effortMenu.appendChild(list);
+      list.appendChild(group);
     }
+    effortMenu.appendChild(list);
 
     // 2 段目：effort（efforts[] が空なら隠す）
     const effortSection = document.createElement("div");
@@ -549,9 +565,29 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     persist = false,
   ): void {
     modelsByHarness.set(harness, models);
-    if (selectedHarness !== harness) return;
+    if (selectedHarness !== harness) {
+      // 選んでいたハーネスにモデルが無かった（CLI が無いなど）なら、届いたこちらへ移る
+      const current = selectedHarness ? modelsByHarness.get(selectedHarness) : undefined;
+      if (!(current && current.length === 0 && models.length > 0)) {
+        renderEffortMenu();
+        return;
+      }
+      selectedHarness = harness;
+      savedForSession = null;
+      fetchHarnessCommands();
+    }
 
     if (models.length === 0) {
+      // 選んでいたハーネスが使えない（CLI が無いなど）ときは、モデルのあるハーネスへ移る
+      const other = availableHarnesses().find(
+        (h) => h !== harness && (modelsByHarness.get(h)?.length ?? 0) > 0,
+      );
+      if (other) {
+        selectedHarness = other;
+        applyModelsForHarness(other, modelsByHarness.get(other) ?? [], null);
+        fetchHarnessCommands();
+        return;
+      }
       selectedModel = "";
       selectedEffort = null;
       renderEffortMenu();
@@ -588,16 +624,18 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   /** このセッションのワークツリーで使えるハーネス側コマンドを取る（候補表示用） */
   function fetchHarnessCommands(): void {
     const sessionId = currentSessionId;
+    const harness = selectedHarness;
+    const key = sessionId ? commandsKey(sessionId, harness) : null;
     const reqSeq = ++commandsReqSeq;
-    setHarnessCommands((sessionId && commandsBySession.get(sessionId)) || []);
-    if (!sessionId || !options.isConnected()) return;
-    const payload: AiCommands = { sessionId };
+    setHarnessCommands((key && commandsBySession.get(key)) || []);
+    if (!sessionId || !key || !options.isConnected()) return;
+    const payload: AiCommands = harness ? { sessionId, harness } : { sessionId };
     void transport
       .request<AiCommandsResponse>("ai.commands", payload)
       .then((res) => {
         if (disposed || reqSeq !== commandsReqSeq || sessionId !== currentSessionId) return;
         const list = res && Array.isArray(res.commands) ? res.commands : [];
-        commandsBySession.set(sessionId, list);
+        commandsBySession.set(key, list);
         setHarnessCommands(list);
       })
       .catch(() => {
@@ -611,26 +649,26 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     if (!isShellMode() && inputEl.value.trimStart().startsWith("/")) refreshSlashMenu();
   }
 
-  function fetchModelsForHarness(
-    harness: HarnessKind,
-    savedForSession: SavedChatSelection | null,
-    persist = false,
-  ): void {
+  /** 使えるハーネスすべてのモデルを取り直す（メニューにハーネスごとに並べる） */
+  function fetchModels(savedForSession: SavedChatSelection | null, persist = false): void {
     fetchHarnessCommands();
     if (!options.isConnected()) return;
-    const reqSeq = ++modelsReqSeq;
-    const payload: AiModels = { harness };
-    void transport
-      .request<AiModelsResponse>("ai.models", payload)
-      .then((res) => {
-        if (disposed || reqSeq !== modelsReqSeq) return;
-        const list = res && Array.isArray(res.models) ? res.models : [];
-        applyModelsForHarness(harness, list, savedForSession, persist);
-      })
-      .catch(() => {
-        if (disposed || reqSeq !== modelsReqSeq) return;
-        applyModelsForHarness(harness, [], savedForSession, false);
-      });
+    for (const harness of availableHarnesses()) {
+      const reqSeq = (modelsReqSeq.get(harness) ?? 0) + 1;
+      modelsReqSeq.set(harness, reqSeq);
+      const payload: AiModels = { harness };
+      void transport
+        .request<AiModelsResponse>("ai.models", payload)
+        .then((res) => {
+          if (disposed || reqSeq !== modelsReqSeq.get(harness)) return;
+          const list = res && Array.isArray(res.models) ? res.models : [];
+          applyModelsForHarness(harness, list, savedForSession, persist);
+        })
+        .catch(() => {
+          if (disposed || reqSeq !== modelsReqSeq.get(harness)) return;
+          applyModelsForHarness(harness, [], savedForSession, false);
+        });
+    }
   }
 
   function resolveInitialHarness(
@@ -639,13 +677,13 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   ): { harness: HarnessKind | null; saved: SavedChatSelection | null } {
     const harnesses = availableHarnesses();
     const saved = sessionId ? (readSavedSelections()[sessionId] ?? null) : null;
-    // ハーネスは設定（リポジトリの harness）から決める。保存済みの選択はハーネスが一致したときだけ
-    // モデルと effort の復元に使うので、設定を変えたらそちらが勝つ
-    if (repoHarness && (harnesses.length === 0 || harnesses.includes(repoHarness))) {
-      return { harness: repoHarness, saved };
-    }
+    // ハーネスはメニューでモデルと一緒に選ぶ。スレッドで選んだもの（ブラウザに保存）が先で、
+    // 無ければリポジトリの既定のハーネス
     if (saved && (harnesses.length === 0 || harnesses.includes(saved.harness))) {
       return { harness: saved.harness, saved };
+    }
+    if (repoHarness && (harnesses.length === 0 || harnesses.includes(repoHarness))) {
+      return { harness: repoHarness, saved };
     }
     if (harnesses.length > 0) {
       return { harness: harnesses[0], saved };
@@ -828,10 +866,11 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     if (!options.isConnected()) return "chat.compactOffline";
     if (activeRun !== null || isShellAbortActive()) return "chat.compactBusy";
     if (!currentSessionId || !getSelection()) return "chat.compactTitle";
-    // Pi との会話があるか。Web はハーネス側の会話 ID を持たないので、AI の返答が履歴にあるかで見る
+    // 選んでいるハーネスとの会話があるか。Web はハーネス側の会話 ID を持たないので、
+    // そのハーネスの AI の返答が履歴にあるかで見る
     const hasConversation = options
       .getHistoryMessages()
-      .some((m) => m.role === "assistant" && m.kind === "chat");
+      .some((m) => m.role === "assistant" && m.kind === "chat" && m.harness === selectedHarness);
     if (!hasConversation) return "chat.compactNoConversation";
     return null;
   }
@@ -1432,12 +1471,10 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       if (!selectedHarness || (capabilities.length > 0 && !capabilities.includes(selectedHarness))) {
         const resolved = resolveInitialHarness(currentSessionId, currentRepoHarness);
         selectedHarness = resolved.harness;
-        if (selectedHarness) {
-          fetchModelsForHarness(selectedHarness, resolved.saved);
-        }
-      } else if (!modelsByHarness.has(selectedHarness)) {
+        fetchModels(resolved.saved);
+      } else if (availableHarnesses().some((h) => !modelsByHarness.has(h))) {
         const saved = currentSessionId ? (readSavedSelections()[currentSessionId] ?? null) : null;
-        fetchModelsForHarness(selectedHarness, saved);
+        fetchModels(saved);
       }
 
       renderEffortMenu();
@@ -2086,7 +2123,12 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       const modelBtn = target.closest<HTMLButtonElement>("[data-model]");
       if (modelBtn?.dataset.model) {
         const nextModelId = modelBtn.dataset.model;
-        if (nextModelId !== selectedModel) {
+        const nextHarness = isHarnessKind(modelBtn.dataset.harness)
+          ? modelBtn.dataset.harness
+          : selectedHarness;
+        if (nextModelId !== selectedModel || nextHarness !== selectedHarness) {
+          const harnessChanged = nextHarness !== selectedHarness;
+          selectedHarness = nextHarness;
           selectedModel = nextModelId;
           const mObj = findSelectedModelObj();
           if (!mObj || mObj.efforts.length === 0) {
@@ -2098,6 +2140,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
           persistCurrentSelection();
           renderEffortMenu();
           syncComposerState();
+          // スラッシュコマンドの候補はハーネスごとに違う
+          if (harnessChanged) fetchHarnessCommands();
         }
         return;
       }
@@ -2193,10 +2237,12 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     selectedModel = "";
     selectedEffort = null;
 
-    renderEffortMenu();
-    if (selectedHarness) {
-      fetchModelsForHarness(selectedHarness, resolved.saved);
+    // 前のスレッドで選んでいたモデルを引き継がないよう、届いている一覧で選び直す
+    for (const [h, models] of modelsByHarness) {
+      if (h === selectedHarness) applyModelsForHarness(h, models, resolved.saved);
     }
+    renderEffortMenu();
+    fetchModels(resolved.saved);
     restoreActiveRunForCurrentSession();
     renderNotices();
     syncComposerState();
@@ -2244,9 +2290,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     reloadModels() {
       if (disposed) return;
       modelsByHarness.clear();
-      if (!selectedHarness) return;
       const saved = currentSessionId ? (readSavedSelections()[currentSessionId] ?? null) : null;
-      fetchModelsForHarness(selectedHarness, saved);
+      fetchModels(saved);
     },
     destroy() {
       if (disposed) return;

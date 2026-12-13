@@ -33,6 +33,7 @@
   "chat.shellWhere": "{path} で実行",
   "chat.truncated": "出力が長いため、冒頭は切り捨てられました",
   "chat.noModels": "モデルがありません",
+  "chat.modelsLoading": "読み込み中…",
   "chat.notificationTitle": "AI の応答が終わりました",
   "chat.notificationBody": "{thread} で AI の応答が終わりました",
   "chat.statusAborted": "中断",

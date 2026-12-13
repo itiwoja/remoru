@@ -48,7 +48,7 @@ type fakeSystem struct {
 	userStepErr string
 }
 
-// newLinux は素の Linux（systemd 稼働、root、sudo 経由の alice）。pi は alice の PATH にある。
+// newLinux は素の Linux（systemd 稼働、root、sudo 経由の alice）。pi・claude・agy は alice の PATH にある。
 func newLinux() *fakeSystem {
 	f := &fakeSystem{
 		env:      map[string]string{"SUDO_USER": "alice", "PATH": "/usr/sbin:/usr/bin"},
@@ -61,7 +61,7 @@ func newLinux() *fakeSystem {
 	f.files["/proc/version"] = "Linux version 6.1.0 (gcc)"
 	f.files["/proc/1/comm"] = "systemd\n"
 	f.files["/etc/passwd"] = "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000:Alice:/home/alice:/bin/bash\n"
-	for _, t := range []string{"pi"} {
+	for _, t := range []string{"pi", "claude", "agy"} {
 		f.existing["/home/alice/.local/bin/"+t] = true
 	}
 	f.rules = []rule{

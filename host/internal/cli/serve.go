@@ -21,6 +21,8 @@ import (
 	"github.com/itiwoja/remoru/host/internal/gateway"
 	"github.com/itiwoja/remoru/host/internal/gitops"
 	"github.com/itiwoja/remoru/host/internal/harness"
+	"github.com/itiwoja/remoru/host/internal/harness/antigravity"
+	"github.com/itiwoja/remoru/host/internal/harness/claudecode"
 	"github.com/itiwoja/remoru/host/internal/harness/pi"
 	"github.com/itiwoja/remoru/host/internal/session"
 	"github.com/itiwoja/remoru/host/internal/shell"
@@ -78,8 +80,8 @@ func serve(ctx context.Context, env Env, version string) error {
 
 	dc := dispatch.New(st, nil)
 	shells := shell.New(dc)
-	// ハーネスは Pi だけ
-	ai := harness.NewService(dc, pi.New())
+	// ハーネスは Pi・Claude Code・Antigravity。並びはモデルのメニューの並び
+	ai := harness.NewService(dc, pi.New(), claudecode.New(), antigravity.New())
 	chat := session.NewChat(dc, ai)
 	gw, inbound := gateway.New(st, token.FileSource{DataDir: dir}, gateway.DefaultConfig(version), hostInfo{shells, chat, ai})
 	dc.Out = gw
