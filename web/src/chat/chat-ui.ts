@@ -106,6 +106,8 @@ export interface ChatUiController {
   setPlainHttp(v: boolean): void;
   getActiveRunId(): string | null;
   getSelection(): { harness: HarnessKind; model: string; effort: string | null } | null;
+  /** モデルの一覧を取り直す（プロバイダーを登録・削除したあと） */
+  reloadModels(): void;
   destroy(): void;
 }
 
@@ -230,6 +232,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   const modelsByHarness = new Map<HarnessKind, AiModel[]>();
   let modelsReqSeq = 0;
   let commandsReqSeq = 0;
+  // セッションごとに最後に取れたハーネス側コマンド（取り直すあいだも候補を出しておく）
+  const commandsBySession = new Map<string, ReadonlyArray<AiCommand>>();
 
   let runOutcome: RunOutcome | null = null;
   let truncatedNotice = false;
@@ -572,7 +576,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   function fetchHarnessCommands(): void {
     const sessionId = currentSessionId;
     const reqSeq = ++commandsReqSeq;
-    options.onHarnessSlashCommands?.([]);
+    setHarnessCommands((sessionId && commandsBySession.get(sessionId)) || []);
     if (!sessionId || !options.isConnected()) return;
     const payload: AiCommands = { sessionId };
     void transport
@@ -580,12 +584,18 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       .then((res) => {
         if (disposed || reqSeq !== commandsReqSeq || sessionId !== currentSessionId) return;
         const list = res && Array.isArray(res.commands) ? res.commands : [];
-        options.onHarnessSlashCommands?.(list);
+        commandsBySession.set(sessionId, list);
+        setHarnessCommands(list);
       })
       .catch(() => {
-        if (disposed || reqSeq !== commandsReqSeq || sessionId !== currentSessionId) return;
-        options.onHarnessSlashCommands?.([]);
+        // 取れなければ前に取れた一覧のまま（無ければ空）
       });
+  }
+
+  /** ハーネス側コマンドを渡し、`/` を入力中なら候補を作り直す（届く前に打っていても出るように） */
+  function setHarnessCommands(list: ReadonlyArray<AiCommand>): void {
+    options.onHarnessSlashCommands?.(list);
+    if (!isShellMode() && inputEl.value.trimStart().startsWith("/")) refreshSlashMenu();
   }
 
   function fetchModelsForHarness(
@@ -2001,6 +2011,13 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       return activeRun?.runId ?? null;
     },
     getSelection,
+    reloadModels() {
+      if (disposed) return;
+      modelsByHarness.clear();
+      if (!selectedHarness) return;
+      const saved = currentSessionId ? (readSavedSelections()[currentSessionId] ?? null) : null;
+      fetchModelsForHarness(selectedHarness, saved);
+    },
     destroy() {
       if (disposed) return;
       disposed = true;

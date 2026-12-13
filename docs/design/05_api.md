@@ -74,6 +74,13 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | type | 向き | data |
 |---|---|---|
 | `ai.models` | C→H | `harness`（`pi`）。応答：`models[]`（`id`・`efforts[]`・`defaultEffort`）。`efforts[]` はハーネスの段階名そのまま（対応しなければ空） |
+| `ai.providers` | C→H | `harness`。応答：`providers[]`（`id`・`name`・`custom`・`keyStatus`（`api_key` / `oauth` / `env` / `none`）・`baseUrl`・`api`（カスタムのときだけ。ほかは null）・`models[]`（カスタムのモデル ID。ほかは空）・`apiKey`（組み込みで API キーを登録できるなら true）・`loginLabel`（アカウントでログインできるときのハーネスの表記。できなければ null））、`customApis[]`（カスタムで選べる API の形式）。キーそのものは返さない |
+| `ai.provider.save` | C→H | `harness`、`id`、`apiKey`（組み込みでは必須。カスタムで null なら登録済みのキーを残し、空文字なら消す）、`custom`（null なら組み込みのキーの登録。カスタムは `name`・`baseUrl`・`api`・`models[]`）。応答は `ai.providers` と同じ形。ID・URL・API の形式・モデルが不正、組み込みと同じ ID のカスタム、`!` で始まるキーは `INVALID_PARAM` |
+| `ai.provider.delete` | C→H | `harness`、`id`。組み込みは登録したキー（ログインを含む）を、カスタムは項目ごと消す。登録が無ければ `NOT_FOUND`。応答は `ai.providers` と同じ形 |
+| `ai.login.start` | C→H | `harness`、`providerId`。アカウントでのログインを始める。応答：`loginId`。進み具合は `ai.login.step` で届く。ログインできないプロバイダーは `INVALID_PARAM`。進行中のログインがあれば取り消す（その `loginId` に `done`・`cancelled` が届く） |
+| `ai.login.step` | H→C | `loginId`、`step`。`step` は `{ kind: "url", url, instructions }`（開くページ）/ `{ kind: "device_code", url, code }` / `{ kind: "prompt", promptId, input（`text` / `secret` / `select`）, message, placeholder, options[]（`id`・`label`・`description`。select のときだけ） }`（入力の求め）/ `{ kind: "prompt_closed", promptId }`（ほかの方法で済んで入力が要らなくなった）/ `{ kind: "info", message, links[]（`url`・`label`） }` / `{ kind: "progress", message }` / `{ kind: "done", status（`completed` / `cancelled` / `failed`）, error }`（最後に 1 回）。ジャーナルに入れない（再同期で送り直さない）。`url` は `http:`・`https:` だけを通し、Web はリンクとして開くだけにする。文はハーネスの文言をそのまま（英語のことがある）文字列として描く |
+| `ai.login.answer` | C→H | `loginId`、`promptId`、`value`（select は選んだ `id`）。応答は空。そのログイン・入力の求めが無ければ `NOT_FOUND` |
+| `ai.login.cancel` | C→H | `loginId`。応答は空。終わっていたら何もしない |
 | `ai.commands` | C→H | `sessionId`。応答：`commands[]`（`name`（`/` なし。スキルは `skill:` 付き）・`description`・`source`（`extension` / `prompt` / `skill` など））。そのワークツリーで `/name` と打ってハーネスへ prompt として送れるものだけ（ハーネス組み込みの対話専用コマンドは含まない） |
 | `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`、`rewindFromSeq`（任意・null 可。指定するとその `seq` 以降の履歴を消して送り直す）。応答：`runId`、`harnessContextFresh`（このハーネスがこのスレッドで初めて使われるか、巻き戻しにより会話 ID を作り直したためそれまでの会話を知らないとき true） |
 | `chat.chunk` | H→C | `sessionId`、`runId`、`chunkIndex`、`part`。`part` は `{ kind: "text", text }`（本文の追加分）/ `{ kind: "tool", toolId, name, summary, state }`（作業の行。同じ `toolId` は上書き）/ `{ kind: "file_edit", path, added, removed }`。形は [04 のパート](04_data.md) と同じ |

@@ -4,16 +4,35 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
+	"time"
 
 	"github.com/itiwoja/remoru/host/internal/dispatch"
+	"github.com/itiwoja/remoru/host/internal/id"
 	"github.com/itiwoja/remoru/host/internal/store"
 	"github.com/itiwoja/remoru/internal/protocol"
 )
 
-// Service は `ai.models` / `ai.commands` を処理する。
+// LoginTimeout はアカウントでのログインの期限（01「AI のプロバイダー登録」）。テストで短くする。
+var LoginTimeout = 10 * time.Minute
+
+// Service は `ai.models` / `ai.commands` / `ai.providers` / `ai.provider.*` / `ai.login.*` を処理する。
 type Service struct {
 	dc        *dispatch.Context
 	harnesses []Harness
+
+	loginMu sync.Mutex
+	login   *loginRun
+}
+
+// loginRun は進行中のログイン（同時に 1 つだけ）。
+type loginRun struct {
+	id      string
+	cancel  context.CancelFunc
+	answers chan protocol.AiLoginAnswer
+	// 答えを待っている入力の求め
+	prompts map[string]bool
+	done    chan struct{}
 }
 
 // NewService は Service を作る。
@@ -47,6 +66,30 @@ func (s *Service) Handle(ctx context.Context, req protocol.Envelope) {
 		s.models(ctx, req)
 	case "ai.commands":
 		s.commands(ctx, req)
+	case "ai.providers":
+		var p protocol.AiProviders
+		if !s.dc.Decode(req, &p) {
+			return
+		}
+		s.replyProviders(ctx, req, p.Harness, nil)
+	case "ai.provider.save":
+		var p protocol.AiProviderSave
+		if !s.dc.Decode(req, &p) {
+			return
+		}
+		s.replyProviders(ctx, req, p.Harness, func(h Harness) error { return h.SaveProvider(ctx, p) })
+	case "ai.provider.delete":
+		var p protocol.AiProviderDelete
+		if !s.dc.Decode(req, &p) {
+			return
+		}
+		s.replyProviders(ctx, req, p.Harness, func(h Harness) error { return h.DeleteProvider(ctx, p.ID) })
+	case "ai.login.start":
+		s.loginStart(req)
+	case "ai.login.answer":
+		s.loginAnswer(req)
+	case "ai.login.cancel":
+		s.loginCancel(req)
 	default:
 		s.dc.ReplyError(req, protocol.ErrorCodeInvalidParam, "未対応のメッセージ種別です: "+req.Type, nil)
 	}
@@ -119,4 +162,151 @@ func (s *Service) models(ctx context.Context, req protocol.Envelope) {
 		return
 	}
 	s.dc.ReplyOK(req, protocol.AiModelsResponse{Models: models})
+}
+
+// replyProviders は change（nil なら何もしない）を行ってから、プロバイダの一覧を応答する。
+// エラーの文言は SafeMessage にとどめ、API キーが混ざらないようにする。
+func (s *Service) replyProviders(ctx context.Context, req protocol.Envelope, kind protocol.HarnessKind, change func(Harness) error) {
+	h := s.harness(req, kind)
+	if h == nil {
+		return
+	}
+	if change != nil {
+		if err := change(h); err != nil {
+			he := AsError(err)
+			msg := he.SafeMessage()
+			if he.Kind == KindInvalidParam || he.Kind == KindNotFound {
+				msg = he.Error()
+			}
+			s.dc.ReplyError(req, he.Code(), msg, nil)
+			return
+		}
+	}
+	res, err := h.Providers(ctx)
+	if err != nil {
+		he := AsError(err)
+		s.dc.ReplyError(req, he.Code(), he.SafeMessage(), nil)
+		return
+	}
+	if res.Providers == nil {
+		res.Providers = []protocol.AiProvider{}
+	}
+	if res.CustomAPIs == nil {
+		res.CustomAPIs = []string{}
+	}
+	s.dc.ReplyOK(req, res)
+}
+
+func (s *Service) loginStart(req protocol.Envelope) {
+	var p protocol.AiLoginStart
+	if !s.dc.Decode(req, &p) {
+		return
+	}
+	h := s.harness(req, p.Harness)
+	if h == nil {
+		return
+	}
+	if p.ProviderID == "" {
+		s.dc.ReplyError(req, protocol.ErrorCodeInvalidParam, "providerId がありません", nil)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), LoginTimeout)
+	run := &loginRun{
+		id:      id.New(),
+		cancel:  cancel,
+		answers: make(chan protocol.AiLoginAnswer, 4),
+		prompts: map[string]bool{},
+		done:    make(chan struct{}),
+	}
+	s.loginMu.Lock()
+	prev := s.login
+	s.login = run
+	s.loginMu.Unlock()
+	if prev != nil {
+		// 前のログインは取り消し、その done を送り終えてから始める
+		prev.cancel()
+		<-prev.done
+	}
+	s.dc.ReplyOK(req, protocol.AiLoginStartResponse{LoginID: run.id})
+	go s.runLogin(ctx, h, p.ProviderID, run)
+}
+
+func (s *Service) runLogin(ctx context.Context, h Harness, providerID string, run *loginRun) {
+	defer close(run.done)
+	defer run.cancel()
+	send := func(step protocol.AiLoginStep) {
+		s.dc.SendEvent("ai.login.step", protocol.AiLoginStepEvent{LoginID: run.id, Step: step})
+	}
+	err := h.Login(ctx, providerID, LoginIO{
+		Step: func(step protocol.AiLoginStep) {
+			s.loginMu.Lock()
+			switch step.Kind {
+			case protocol.AiLoginStepPrompt:
+				run.prompts[step.PromptID] = true
+			case protocol.AiLoginStepPromptClosed:
+				delete(run.prompts, step.PromptID)
+			}
+			s.loginMu.Unlock()
+			send(step)
+		},
+		Answers: run.answers,
+	})
+	s.loginMu.Lock()
+	if s.login == run {
+		s.login = nil
+	}
+	s.loginMu.Unlock()
+	done := protocol.AiLoginStep{Kind: protocol.AiLoginStepDone, Status: protocol.AiLoginCompleted}
+	switch {
+	case err == nil:
+	case errors.Is(err, context.Canceled):
+		done.Status = protocol.AiLoginCancelled
+	case errors.Is(err, context.DeadlineExceeded):
+		done.Status, done.Error = protocol.AiLoginFailed, "ログインの期限が切れました"
+	default:
+		he := AsError(err)
+		done.Status, done.Error = protocol.AiLoginFailed, he.SafeMessage()
+		// ハーネスが返したログインの失敗の理由（期限切れ・拒否など）は見せる
+		if he.Kind == KindCommandFailed || he.Kind == KindInvalidParam {
+			done.Error = he.Error()
+		}
+	}
+	send(done)
+}
+
+func (s *Service) loginAnswer(req protocol.Envelope) {
+	var p protocol.AiLoginAnswer
+	if !s.dc.Decode(req, &p) {
+		return
+	}
+	s.loginMu.Lock()
+	run := s.login
+	ok := run != nil && run.id == p.LoginID && run.prompts[p.PromptID]
+	if ok {
+		delete(run.prompts, p.PromptID)
+	}
+	s.loginMu.Unlock()
+	if !ok {
+		s.dc.ReplyError(req, protocol.ErrorCodeNotFound, "答える入力の求めがありません", nil)
+		return
+	}
+	select {
+	case run.answers <- p:
+	case <-run.done:
+	}
+	s.dc.ReplyEmpty(req)
+}
+
+func (s *Service) loginCancel(req protocol.Envelope) {
+	var p protocol.AiLoginCancel
+	if !s.dc.Decode(req, &p) {
+		return
+	}
+	s.loginMu.Lock()
+	run := s.login
+	s.loginMu.Unlock()
+	if run != nil && run.id == p.LoginID {
+		run.cancel()
+	}
+	s.dc.ReplyEmpty(req)
 }

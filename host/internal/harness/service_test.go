@@ -2,7 +2,9 @@ package harness_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +15,10 @@ import (
 	"github.com/itiwoja/remoru/internal/protocol"
 )
 
-type fake struct{}
+type fake struct {
+	saved   []protocol.AiProviderSave
+	deleted []string
+}
 
 func (f *fake) Kind() protocol.HarnessKind { return protocol.HarnessKindPi }
 func (f *fake) Models(context.Context) ([]protocol.AiModel, error) {
@@ -23,7 +28,48 @@ func (f *fake) Models(context.Context) ([]protocol.AiModel, error) {
 func (f *fake) Commands(context.Context, string) ([]protocol.AiCommand, error) {
 	return []protocol.AiCommand{{Name: "skill:foo", Description: "foo のスキル", Source: "skill"}}, nil
 }
+func (f *fake) Providers(context.Context) (protocol.AiProvidersResponse, error) {
+	return protocol.AiProvidersResponse{
+		Providers:  []protocol.AiProvider{{ID: "anthropic", Name: "Anthropic", KeyStatus: protocol.AiKeyStatusNone}},
+		CustomAPIs: []string{"openai-completions"},
+	}, nil
+}
+func (f *fake) SaveProvider(_ context.Context, req protocol.AiProviderSave) error {
+	if req.APIKey != nil && *req.APIKey == "bad" {
+		return harness.Errorf(harness.KindInvalidParam, "API キーが不正です")
+	}
+	if req.APIKey != nil && *req.APIKey == "io" {
+		return &harness.Error{Kind: harness.KindConfig, Err: errors.New("secret-io-detail")}
+	}
+	f.saved = append(f.saved, req)
+	return nil
+}
+func (f *fake) DeleteProvider(_ context.Context, id string) error {
+	if id == "missing" {
+		return harness.Errorf(harness.KindNotFound, "%s は登録されていません", id)
+	}
+	f.deleted = append(f.deleted, id)
+	return nil
+}
 func (f *fake) Start(harness.RunRequest) (*harness.Run, error) { return nil, errors.New("unused") }
+
+// Login は入力を 1 つ求め、答えが "ok" なら成功、"fail" なら失敗、取り消されたら ctx.Err() を返す。
+func (f *fake) Login(ctx context.Context, providerID string, io harness.LoginIO) error {
+	if providerID != "openai-codex" {
+		return harness.Errorf(harness.KindInvalidParam, "ログインできません: %s", providerID)
+	}
+	io.Step(protocol.AiLoginStep{Kind: protocol.AiLoginStepDeviceCode, URL: "https://example.com/device", Code: "ABCD"})
+	io.Step(protocol.AiLoginStep{Kind: protocol.AiLoginStepPrompt, PromptID: "p1", Input: protocol.AiLoginInputText, Message: "paste"})
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case a := <-io.Answers:
+		if a.Value == "fail" {
+			return harness.Errorf(harness.KindCommandFailed, "denied")
+		}
+		return nil
+	}
+}
 
 func setup(t *testing.T) (*harness.Service, *dispatchtest.Recorder, *dispatch.Context) {
 	dc, rec := dispatchtest.Setup(t)
@@ -83,5 +129,180 @@ func TestModelsAndUnknownHarness(t *testing.T) {
 	r = call(t, s, rec, "ai.signin.status", nil)
 	if errCode(r) != protocol.ErrorCodeInvalidParam {
 		t.Fatal(r)
+	}
+}
+
+func TestProviders(t *testing.T) {
+	dc, rec := dispatchtest.Setup(t)
+	f := &fake{}
+	s := harness.NewService(dc, f)
+
+	r := call(t, s, rec, "ai.providers", protocol.AiProviders{Harness: protocol.HarnessKindPi})
+	got := dispatchtest.Decode[protocol.AiProvidersResponse](t, r)
+	if len(got.Providers) != 1 || got.Providers[0].ID != "anthropic" || len(got.CustomAPIs) != 1 {
+		t.Fatal(got)
+	}
+
+	key := "sk-test"
+	r = call(t, s, rec, "ai.provider.save", protocol.AiProviderSave{Harness: protocol.HarnessKindPi, ID: "anthropic", APIKey: &key})
+	if r.Error != nil || len(f.saved) != 1 || *f.saved[0].APIKey != "sk-test" {
+		t.Fatal(r, f.saved)
+	}
+	// 応答は一覧と同じ形
+	if got := dispatchtest.Decode[protocol.AiProvidersResponse](t, r); len(got.Providers) != 1 {
+		t.Fatal(got)
+	}
+
+	bad := "bad"
+	r = call(t, s, rec, "ai.provider.save", protocol.AiProviderSave{Harness: protocol.HarnessKindPi, ID: "anthropic", APIKey: &bad})
+	if errCode(r) != protocol.ErrorCodeInvalidParam {
+		t.Fatal(r)
+	}
+	// 設定の読み書きの失敗は中身を出さない
+	io := "io"
+	r = call(t, s, rec, "ai.provider.save", protocol.AiProviderSave{Harness: protocol.HarnessKindPi, ID: "anthropic", APIKey: &io})
+	if errCode(r) != protocol.ErrorCodeInternal || strings.Contains(r.Error.Message, "secret-io-detail") {
+		t.Fatal(r)
+	}
+
+	r = call(t, s, rec, "ai.provider.delete", protocol.AiProviderDelete{Harness: protocol.HarnessKindPi, ID: "anthropic"})
+	if r.Error != nil || len(f.deleted) != 1 {
+		t.Fatal(r)
+	}
+	r = call(t, s, rec, "ai.provider.delete", protocol.AiProviderDelete{Harness: protocol.HarnessKindPi, ID: "missing"})
+	if errCode(r) != protocol.ErrorCodeNotFound {
+		t.Fatal(r)
+	}
+	r = call(t, s, rec, "ai.providers", protocol.AiProviders{Harness: protocol.HarnessKind("opencode")})
+	if errCode(r) != protocol.ErrorCodeHarnessUnavailable {
+		t.Fatal(r)
+	}
+}
+
+// loginSteps は loginId の ai.login.step を返す。
+func loginSteps(rec *dispatchtest.Recorder, loginID string) []map[string]any {
+	var out []map[string]any
+	for _, e := range rec.OfType("ai.login.step") {
+		var ev struct {
+			LoginID string         `json:"loginId"`
+			Step    map[string]any `json:"step"`
+		}
+		if json.Unmarshal(e.Data, &ev) == nil && ev.LoginID == loginID {
+			out = append(out, ev.Step)
+		}
+	}
+	return out
+}
+
+func waitDone(t *testing.T, rec *dispatchtest.Recorder, loginID string) map[string]any {
+	t.Helper()
+	var done map[string]any
+	rec.WaitFor(t, 5*time.Second, func([]protocol.Envelope) bool {
+		for _, s := range loginSteps(rec, loginID) {
+			if s["kind"] == "done" {
+				done = s
+				return true
+			}
+		}
+		return false
+	})
+	return done
+}
+
+func waitPrompt(t *testing.T, rec *dispatchtest.Recorder, loginID string) {
+	t.Helper()
+	rec.WaitFor(t, 5*time.Second, func([]protocol.Envelope) bool {
+		for _, s := range loginSteps(rec, loginID) {
+			if s["kind"] == "prompt" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestLogin(t *testing.T) {
+	s, rec, _ := setup(t)
+	start := func() string {
+		r := call(t, s, rec, "ai.login.start", protocol.AiLoginStart{Harness: protocol.HarnessKindPi, ProviderID: "openai-codex"})
+		if r.Error != nil {
+			t.Fatal(r)
+		}
+		return dispatchtest.Decode[protocol.AiLoginStartResponse](t, r).LoginID
+	}
+
+	// 入力に答えると完了する
+	id1 := start()
+	waitPrompt(t, rec, id1)
+	steps := loginSteps(rec, id1)
+	if steps[0]["kind"] != "device_code" || steps[0]["code"] != "ABCD" {
+		t.Fatal(steps)
+	}
+	// 求めていない入力は NOT_FOUND
+	r := call(t, s, rec, "ai.login.answer", protocol.AiLoginAnswer{LoginID: id1, PromptID: "p9", Value: "x"})
+	if errCode(r) != protocol.ErrorCodeNotFound {
+		t.Fatal(r)
+	}
+	r = call(t, s, rec, "ai.login.answer", protocol.AiLoginAnswer{LoginID: id1, PromptID: "p1", Value: "ok"})
+	if r.Error != nil {
+		t.Fatal(r)
+	}
+	if d := waitDone(t, rec, id1); d["status"] != "completed" || d["error"] != nil {
+		t.Fatal(d)
+	}
+	// 同じ入力に 2 回は答えられない
+	r = call(t, s, rec, "ai.login.answer", protocol.AiLoginAnswer{LoginID: id1, PromptID: "p1", Value: "ok"})
+	if errCode(r) != protocol.ErrorCodeNotFound {
+		t.Fatal(r)
+	}
+
+	// ハーネスの失敗の理由を出す
+	id2 := start()
+	waitPrompt(t, rec, id2)
+	call(t, s, rec, "ai.login.answer", protocol.AiLoginAnswer{LoginID: id2, PromptID: "p1", Value: "fail"})
+	if d := waitDone(t, rec, id2); d["status"] != "failed" || !strings.Contains(d["error"].(string), "denied") {
+		t.Fatal(d)
+	}
+
+	// キャンセル
+	id3 := start()
+	waitPrompt(t, rec, id3)
+	if r := call(t, s, rec, "ai.login.cancel", protocol.AiLoginCancel{LoginID: id3}); r.Error != nil {
+		t.Fatal(r)
+	}
+	if d := waitDone(t, rec, id3); d["status"] != "cancelled" {
+		t.Fatal(d)
+	}
+
+	// 新しく始めると前のものは取り消す
+	id4 := start()
+	waitPrompt(t, rec, id4)
+	id5 := start()
+	if d := waitDone(t, rec, id4); d["status"] != "cancelled" {
+		t.Fatal(d)
+	}
+	waitPrompt(t, rec, id5)
+	call(t, s, rec, "ai.login.cancel", protocol.AiLoginCancel{LoginID: id5})
+	waitDone(t, rec, id5)
+
+	// ログインできないプロバイダーは失敗で終わる
+	id6 := func() string {
+		r := call(t, s, rec, "ai.login.start", protocol.AiLoginStart{Harness: protocol.HarnessKindPi, ProviderID: "anthropic"})
+		return dispatchtest.Decode[protocol.AiLoginStartResponse](t, r).LoginID
+	}()
+	if d := waitDone(t, rec, id6); d["status"] != "failed" {
+		t.Fatal(d)
+	}
+}
+
+func TestLoginTimeout(t *testing.T) {
+	old := harness.LoginTimeout
+	harness.LoginTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { harness.LoginTimeout = old })
+	s, rec, _ := setup(t)
+	r := call(t, s, rec, "ai.login.start", protocol.AiLoginStart{Harness: protocol.HarnessKindPi, ProviderID: "openai-codex"})
+	id := dispatchtest.Decode[protocol.AiLoginStartResponse](t, r).LoginID
+	if d := waitDone(t, rec, id); d["status"] != "failed" || d["error"] == nil {
+		t.Fatal(d)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -42,6 +43,13 @@ type Pi struct {
 	ExtraArgs []string
 	// 1 回きりの RPC の期限
 	RPCTimeout time.Duration
+	// ログインの補助スクリプトを動かす node。既定は "node"
+	Node string
+	// Pi のパッケージのディレクトリ。空なら pi の実体から探す
+	PackageDir string
+
+	cacheOnce sync.Once
+	logins    *loginCache
 }
 
 // New は PATH の pi を使う Pi を作る。

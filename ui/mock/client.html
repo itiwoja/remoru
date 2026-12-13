@@ -528,6 +528,66 @@
   .settings-nav button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-hover); box-shadow: inset 2px 0 0 var(--accent); }
   .settings-nav svg { width: 15px; height: 15px; }
   .tab-count { margin-left: auto; font-size: 11px; color: var(--text-3); }
+  /* ---------- 設定：プロバイダー ---------- */
+  .provider-status, .provider-notice {
+    display: flex; align-items: center; gap: 10px; margin-bottom: 14px;
+    padding: 8px 10px; border-radius: 8px; font-size: 12.5px;
+    background: var(--panel-2); color: var(--text-2);
+  }
+  .provider-status[hidden], .provider-notice[hidden] { display: none; }
+  .provider-status span { flex: 1; min-width: 0; }
+  .provider-notice { color: var(--add); }
+  .provider-list { display: flex; flex-direction: column; gap: 6px; }
+  .provider-empty {
+    padding: 12px; border-radius: 10px; border: 1px dashed var(--border);
+    color: var(--text-3); font-size: 12.5px; text-align: center;
+  }
+  .provider-row { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+  .provider-row[data-open="true"] { border-color: var(--accent-line); }
+  .provider-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 12px; min-height: 44px; }
+  .provider-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .provider-name { font-size: 13px; font-weight: 600; color: var(--text); }
+  .provider-meta { font: 11.5px var(--mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .provider-badge {
+    flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11px;
+    border: 1px solid var(--border); color: var(--text-3); white-space: nowrap;
+  }
+  .provider-badge[data-status="api_key"], .provider-badge[data-status="oauth"] { color: var(--add); border-color: currentColor; }
+  .provider-badge[data-status="env"] { color: var(--text-2); }
+  .provider-actions { display: flex; gap: 6px; flex: none; }
+  .provider-actions .btn { padding: 4px 10px; font-size: 12px; }
+  .provider-actions .btn[data-confirm="true"] { background: var(--del); border-color: var(--del); color: var(--accent-text); }
+  .provider-keyform { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+  .provider-keyform-row { display: flex; gap: 6px; }
+  .provider-login { display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px; }
+  .provider-login-hint { margin: 0; font-size: 12px; color: var(--text-3); line-height: 1.5; }
+  .provider-login-block { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 8px; background: var(--code-bg); }
+  .provider-login-text { font-size: 12.5px; color: var(--text-2); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .provider-login-line { display: flex; align-items: center; gap: 6px; }
+  .provider-login-url { flex: 1; min-width: 0; font: 11.5px var(--mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .provider-login-code { flex: 1; font: 600 20px var(--mono); letter-spacing: 0.08em; color: var(--text); user-select: all; }
+  .provider-login-line .btn { padding: 4px 10px; font-size: 12px; text-decoration: none; }
+  .provider-login-options { display: flex; flex-direction: column; gap: 6px; }
+  .provider-login-options .btn { justify-content: flex-start; text-align: left; flex-direction: column; align-items: flex-start; gap: 2px; }
+  .provider-login-options small { font-size: 11.5px; color: var(--text-3); }
+  .provider-login-progress { font-size: 12px; color: var(--text-3); }
+  .provider-login-actions { display: flex; justify-content: flex-end; }
+  .provider-login-actions .btn { padding: 4px 10px; font-size: 12px; }
+  .provider-keyform-row .field-input { flex: 1; min-width: 0; }
+  .provider-add { margin-top: 8px; }
+  .provider-form { margin-top: 10px; padding: 14px; border: 1px solid var(--accent-line); border-radius: 10px; background: var(--bg); }
+  .provider-form[hidden] { display: none; }
+  .provider-input.mono { font-family: var(--mono); font-size: 12.5px; }
+  textarea.provider-input { resize: vertical; min-height: 64px; line-height: 1.5; }
+
+  .provider-keyform .provider-input, .provider-form .provider-input { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; outline: none; }
+  .provider-input:focus { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .provider-form { display: flex; flex-direction: column; gap: 12px; }
+  .provider-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .provider-field small { font: 12px var(--mono); color: var(--text-3); }
+  .provider-error { padding: 8px 10px; border-radius: 8px; font-size: 12.5px; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--del); }
+  .provider-error[hidden], .provider-add[hidden] { display: none; }
+  .provider-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
   .settings-pane { min-width: 0; overflow-y: auto; }
   #pane-extensions { display: flex; flex-direction: column; }
   #pane-extensions[hidden] { display: none; }
@@ -598,11 +658,6 @@
   .segmented.cols3 { grid-template-columns: 1fr 1fr 1fr; }
   .segmented button { font-size: 12.5px; }
   /* 送信の仕方：縦並びのラジオ。選んだ行だけ薄く敷く */
-  .radio-list { display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; }
-  .radio-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border-radius: 7px; color: var(--text-2); font-size: 12.5px; text-align: left; }
-  .radio-list button:hover { color: var(--text); }
-  .radio-list button[aria-checked="true"] { color: var(--text); background: var(--panel); box-shadow: 0 1px 3px rgba(60,30,15,.12); }
-  .radio-list .kbd { margin-left: auto; font: 11px var(--mono); color: var(--text-3); white-space: nowrap; }
 
   /* ---------- 右：ファイル（モック） ---------- */
   .files {
@@ -832,15 +887,18 @@
 </head>
 <body>
 
-<!-- 左端：縦のタブ。プロジェクト（サイドバー）の開閉。ファイルは右端のレールで開閉する。設定は入力欄のスラッシュコマンドで行う（画面・ボタンなし） -->
+<!-- 左端：縦のタブ。プロジェクト（サイドバー）の開閉と設定。ファイルは右端のレールで開閉する -->
 <nav class="rail" aria-label="panels">
   <button class="rail-tab" id="railChat" aria-pressed="true" data-i18n-title="closeSidebar">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
   </button>
   <span class="rail-space" aria-hidden="true"></span>
+  <button class="rail-tab" id="railSettings" data-i18n-title="settings">
+    <svg viewBox="0 0 24 24" fill="currentColor"><path transform="translate(1.5 1.5) scale(0.875)" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94L14.4 2.81c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+  </button>
 </nav>
 
-<!-- 左：プロジェクト一覧 -->
+<!-- 左：プロジェクト一覧 + 設定 -->
 <aside class="sidebar" id="sidebar">
   <div class="brand"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
     <g filter="url(#paperGrain)"><rect width="64" height="64" rx="14" fill="#f3e9d8"/></g>
@@ -864,6 +922,10 @@
 
   <div class="sidebar-footer">
     <div class="conn" id="conn" role="status"><span class="conn-dot" aria-hidden="true"></span><span id="connText"></span></div>
+    <button class="nav-btn" id="openSettings">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path transform="translate(1.5 1.5) scale(0.875)" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94L14.4 2.81c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+    <span data-i18n="settings"></span>
+    </button>
   </div>
   <div class="resizer" id="sidebarResizer" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-title="resizeHint"></div>
 </aside>
@@ -924,7 +986,103 @@
   </button>
 </nav>
 
-<!-- 設定モーダルは無い（スラッシュコマンドで変える） -->
+<!-- 設定 -->
+<div class="overlay" id="settings">
+  <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-head">
+      <h2 id="settingsTitle" data-i18n="settings"></h2>
+      <button class="icon-btn" id="closeSettings" aria-label="close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="settings-wrap">
+      <!-- 左：設定のタブ -->
+      <div class="settings-nav" role="tablist" aria-orientation="vertical" id="settingsNav">
+        <button role="tab" id="tab-general" data-tab="general" aria-controls="pane-general">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+          <span data-i18n="tabGeneral"></span>
+        </button>
+        <button role="tab" id="tab-providers" data-tab="providers" aria-controls="pane-providers">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m10.85 12.15 8.65-8.65M18 5l2 2M15 8l2 2"/></svg>
+          <span data-i18n="tabProviders"></span>
+        </button>
+        <button role="tab" id="tab-extensions" data-tab="extensions" aria-controls="pane-extensions">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4a2 2 0 1 1 4 0v2h4a1 1 0 0 1 1 1v4h-2a2 2 0 1 0 0 4h2v4a1 1 0 0 1-1 1h-4v-2a2 2 0 1 0-4 0v2H6a1 1 0 0 1-1-1v-4h2a2 2 0 1 0 0-4H5V7a1 1 0 0 1 1-1h4Z"/></svg>
+          <span data-i18n="tabExtensions"></span>
+          <span class="tab-count" id="extCount"></span>
+        </button>
+      </div>
+      <!-- 右：タブの中身 -->
+      <div class="settings-pane modal-body" role="tabpanel" id="pane-general" aria-labelledby="tab-general">
+        <div class="setting-group">
+          <div class="field-label" data-i18n="language"></div>
+          <div class="field-desc" data-i18n="languageDesc"></div>
+          <div class="segmented" id="langSwitch">
+            <span class="glide-hl lang-thumb" id="langThumb" aria-hidden="true"></span>
+            <button data-lang="ja">日本語</button>
+            <button data-lang="en">English</button>
+          </div>
+        </div>
+        <div class="setting-group">
+          <div class="field-label" data-i18n="fontSize"></div>
+          <div class="field-desc" data-i18n="fontSizeDesc"></div>
+          <div class="segmented cols3" id="fontSizeSwitch">
+            <button data-fs="small" data-i18n="fontSizeSmall"></button>
+            <button data-fs="medium" data-i18n="fontSizeMedium"></button>
+            <button data-fs="large" data-i18n="fontSizeLarge"></button>
+          </div>
+        </div>
+        <div class="setting-group">
+          <div class="field-label" data-i18n="theme"></div>
+          <div class="field-desc" data-i18n="themeDesc"></div>
+          <div class="segmented cols3" id="themeSwitch">
+            <button data-theme="light" data-i18n="themeLight"></button>
+            <button data-theme="dark" data-i18n="themeDark"></button>
+            <button data-theme="system" data-i18n="themeSystem"></button>
+          </div>
+        </div>
+        <div class="setting-group">
+          <button class="btn btn-ghost" id="forgetTokenBtn" data-i18n="forgetToken"></button>
+        </div>
+      </div>
+      <!-- SCR-016 プロバイダー：組み込みは API キーを登録、カスタムは接続先とモデルを登録 -->
+      <div class="settings-pane modal-body" role="tabpanel" id="pane-providers" aria-labelledby="tab-providers" hidden>
+        <div class="provider-notice" id="providerNotice" role="status" hidden></div>
+        <div class="setting-group">
+          <div class="field-label" data-i18n="providerBuiltin"></div>
+          <div class="field-desc" data-i18n="providerBuiltinDesc"></div>
+          <div class="provider-list" id="providerBuiltinList" role="list"></div>
+        </div>
+        <div class="setting-group">
+          <div class="field-label" data-i18n="providerCustom"></div>
+          <div class="field-desc" data-i18n="providerCustomDesc"></div>
+          <div class="provider-list" id="providerCustomList" role="list"></div>
+          <button class="btn btn-ghost provider-add" id="providerAddBtn" data-i18n="providerAddCustom"></button>
+          <form class="provider-form" id="providerCustomForm" novalidate hidden>
+            <label class="provider-field"><span data-i18n="providerId"></span><input class="provider-input mono" id="providerIdInput" autocomplete="off" spellcheck="false" maxlength="64"><small data-i18n="providerIdDesc"></small></label>
+            <label class="provider-field"><span data-i18n="providerName"></span><input class="provider-input" id="providerNameInput" autocomplete="off"></label>
+            <label class="provider-field"><span>Base URL</span><input class="provider-input mono" id="providerUrlInput" type="url" autocomplete="off" spellcheck="false" placeholder="http://localhost:11434/v1"></label>
+            <label class="provider-field"><span data-i18n="providerApi"></span><select class="provider-input" id="providerApiSelect"><option>openai-completions</option><option>openai-responses</option><option>anthropic-messages</option><option>google-generative-ai</option></select></label>
+            <label class="provider-field"><span data-i18n="providerKeyOptional"></span><input class="provider-input mono" id="providerCustomKeyInput" type="password" autocomplete="off"></label>
+            <label class="provider-field"><span data-i18n="providerModels"></span><textarea class="provider-input mono" id="providerModelsInput" rows="3" spellcheck="false" placeholder="qwen2.5-coder:7b"></textarea></label>
+            <div class="provider-error" id="providerFormError" role="alert" hidden></div>
+            <div class="provider-form-actions">
+              <button type="button" class="btn btn-ghost" id="providerFormCancel" data-i18n="cancel"></button>
+              <button type="submit" class="btn btn-primary" data-i18n="providerSave"></button>
+            </div>
+          </form>
+        </div>
+      </div>
+      <div class="settings-pane" role="tabpanel" id="pane-extensions" aria-labelledby="tab-extensions" hidden>
+        <div class="ext-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="extSearch" type="search" autocomplete="off" data-i18n-placeholder="extSearch">
+        </div>
+        <div class="ext-list" id="extList"></div>
+      </div>
+    </div>
+  </div>
+</div>
 
 <!-- アプリのアイコンの、紙の細かい粒 ／ ロード表示のクレヨンの質感 -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -994,13 +1152,59 @@ const I18N = {
     themeLight: "ライト",
     themeDark: "ダーク",
     themeSystem: "システム",
-    sendMode: "送信の仕方",
-    sendModeDesc: "メッセージを送るキーを選びます（もう一方は改行）",
-    sendEnter: "Enter で送信",
-    sendCtrlEnter: "Ctrl + Enter で送信",
-    sendShiftEnter: "Shift + Enter で送信",
     tabGeneral: "一般",
     tabExtensions: "拡張機能",
+    tabProviders: "プロバイダー",
+    forgetToken: "このブラウザからトークンを消す",
+    providerBuiltin: "組み込みのプロバイダー",
+    providerBuiltinDesc: "API キーを登録すると、そのプロバイダーのモデルを選べるようになります。キーはホストの Pi の設定に保存し、この画面には戻しません",
+    providerCustom: "カスタムのプロバイダー",
+    providerCustomDesc: "OpenAI 互換などの接続先（Ollama・LM Studio・自前のゲートウェイなど）を、接続先とモデルを指定して登録します",
+    providerLoading: "読み込み中…",
+    providerOffline: "ホストに接続すると、プロバイダーを登録できます",
+    providerLoadFailed: "プロバイダーの一覧を読み込めませんでした",
+    providerRetry: "再読み込み",
+    providerStatusApiKey: "API キー登録済み",
+    providerStatusOauth: "ログイン済み",
+    providerLogin: "ログイン",
+    providerRelogin: "ログインし直す",
+    providerLoginHint: "ホストとは別の端末でログインします。選べるときは「デバイスコード」の方法が確実です。ブラウザでのログインのあとに開けないページが出たら、その URL を貼ってください",
+    providerLoginStarting: "ログインを始めています…",
+    providerLoginOpen: "開く",
+    providerLoginCopy: "コピー",
+    providerLoginCopied: "コピーしました",
+    providerLoginCode: "次のページを開いて、このコードを入れてください",
+    providerLoginSend: "送信",
+    providerLoggedIn: "{name} にログインしました",
+    providerLoginFailed: "ログインできませんでした",
+    providerStatusEnv: "環境変数",
+    providerStatusNone: "未登録",
+    providerRegister: "登録",
+    providerChange: "変更",
+    providerEdit: "編集",
+    providerDelete: "削除",
+    providerConfirmDelete: "削除を確定",
+    providerSave: "保存",
+    providerSaving: "保存中…",
+    providerSaved: "{name} を保存しました",
+    providerDeleted: "{name} を削除しました",
+    providerApiKey: "API キー",
+    providerApiKeyKeep: "変更しないときは空欄",
+    providerApiKeyRequired: "API キーを入れてください",
+    providerAddCustom: "カスタムのプロバイダーを追加",
+    providerEmpty: "まだありません",
+    providerId: "ID",
+    providerIdDesc: "英小文字・数字・. _ -（モデル ID の頭に付きます）",
+    providerIdInvalid: "ID は英小文字・数字・. _ - で 64 文字までにしてください",
+    providerIdTaken: "その ID はすでに使われています",
+    providerName: "表示名",
+    providerBaseUrl: "Base URL",
+    providerBaseUrlInvalid: "http:// か https:// で始まる URL を入れてください",
+    providerApi: "API の形式",
+    providerApiKeyOptional: "API キー（キーが要らない接続先でも、ollama などの文字を入れてください）",
+    providerModels: "モデル ID（1 行に 1 つ）",
+    providerModelsRequired: "モデルを 1 つ以上入れてください",
+    providerModelCount: "モデル {count} 件",
     extSearch: "拡張機能を検索",
     extInstalled: "インストール済み",
     extRecommended: "おすすめ",
@@ -1074,13 +1278,59 @@ const I18N = {
     themeLight: "Light",
     themeDark: "Dark",
     themeSystem: "System",
-    sendMode: "Send shortcut",
-    sendModeDesc: "Pick the key to send (the other inserts a newline)",
-    sendEnter: "Send with Enter",
-    sendCtrlEnter: "Send with Ctrl + Enter",
-    sendShiftEnter: "Send with Shift + Enter",
     tabGeneral: "General",
     tabExtensions: "Extensions",
+    tabProviders: "Providers",
+    forgetToken: "Remove token from this browser",
+    providerBuiltin: "Built-in providers",
+    providerBuiltinDesc: "Register an API key to use that provider's models. The key is saved in Pi's settings on the host and is never sent back to this screen",
+    providerCustom: "Custom providers",
+    providerCustomDesc: "Register an OpenAI-compatible or similar endpoint (Ollama, LM Studio, your own gateway) with its URL and models",
+    providerLoading: "Loading…",
+    providerOffline: "Connect to the host to register providers",
+    providerLoadFailed: "Couldn't load the providers",
+    providerRetry: "Reload",
+    providerStatusApiKey: "API key set",
+    providerStatusOauth: "Signed in",
+    providerLogin: "Sign in",
+    providerRelogin: "Sign in again",
+    providerLoginHint: "You're signing in from a different device than the host. If offered, choose the device code method. If the browser ends on a page that fails to load, paste its URL here",
+    providerLoginStarting: "Starting sign-in…",
+    providerLoginOpen: "Open",
+    providerLoginCopy: "Copy",
+    providerLoginCopied: "Copied",
+    providerLoginCode: "Open the page below and enter this code",
+    providerLoginSend: "Submit",
+    providerLoggedIn: "Signed in to {name}",
+    providerLoginFailed: "Couldn't sign in",
+    providerStatusEnv: "Environment variable",
+    providerStatusNone: "Not set",
+    providerRegister: "Add key",
+    providerChange: "Change",
+    providerEdit: "Edit",
+    providerDelete: "Delete",
+    providerConfirmDelete: "Confirm delete",
+    providerSave: "Save",
+    providerSaving: "Saving…",
+    providerSaved: "Saved {name}",
+    providerDeleted: "Deleted {name}",
+    providerApiKey: "API key",
+    providerApiKeyKeep: "Leave empty to keep the current key",
+    providerApiKeyRequired: "Enter an API key",
+    providerAddCustom: "Add custom provider",
+    providerEmpty: "None yet",
+    providerId: "ID",
+    providerIdDesc: "Lowercase letters, digits, . _ - (prefixed to model IDs)",
+    providerIdInvalid: "Use up to 64 lowercase letters, digits, . _ - for the ID",
+    providerIdTaken: "That ID is already in use",
+    providerName: "Display name",
+    providerBaseUrl: "Base URL",
+    providerBaseUrlInvalid: "Enter a URL starting with http:// or https://",
+    providerApi: "API type",
+    providerApiKeyOptional: "API key (enter something like ollama even if the endpoint needs no key)",
+    providerModels: "Model IDs (one per line)",
+    providerModelsRequired: "Enter at least one model",
+    providerModelCount: "{count} models",
     extSearch: "Search extensions",
     extInstalled: "Installed",
     extRecommended: "Recommended",
@@ -1137,7 +1387,6 @@ const state = {
   lang: load("lang") || "ja",
   fontSize: load("fontSize") || "medium",
   theme: load("theme") || "system",
-  sendMode: load("sendMode") || "enter",
   harness: "pi",
   effort: load("effort") || "medium",
   model: load("model") || "opus",
@@ -1259,29 +1508,27 @@ function applyTheme() {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   document.querySelectorAll("#themeSwitch button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.theme === state.theme));
 }
-function applySendMode() {
-  document.querySelectorAll("#sendSwitch button").forEach((b) => b.setAttribute("aria-checked", b.dataset.send === state.sendMode));
-}
 // システムのダーク・ライトが変わったら追従する（システム選択時のみ）
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { if (state.theme === "system") applyTheme(); });
 function shouldSend(e) {
   if (e.key !== "Enter" || e.isComposing) return false;
-  if (state.sendMode === "ctrl-enter") return e.ctrlKey || e.metaKey;
-  if (state.sendMode === "shift-enter") return e.shiftKey;
-  return !e.shiftKey && !e.ctrlKey && !e.metaKey; // enter：Enterだけ（Shiftは改行）
+  return !e.shiftKey && !e.ctrlKey && !e.metaKey; // Enter だけで送る（Shift / Ctrl / Cmd を伴うと改行）
 }
 function applyI18n() {
   document.documentElement.lang = state.lang;
   document.querySelectorAll("[data-i18n]").forEach((el) => (el.textContent = t(el.dataset.i18n)));
   document.querySelectorAll("[data-i18n-title]").forEach((el) => (el.title = t(el.dataset.i18nTitle)));
   document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => (el.placeholder = t(el.dataset.i18nPlaceholder)));
+  document.querySelectorAll("#langSwitch button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.lang === state.lang));
+  glide($("langThumb"), $("langSwitch").querySelector('[aria-pressed="true"]'));
   applyFontSize();
   applyTheme();
-  applySendMode();
   renderProjects();
   renderEffort();
   renderThread();
+  if (state.providers) renderProviders();
   if (state.files) renderFiles();
+  if (state.ext) renderExtensions();
 }
 
 /* ---- サイドバー ---- */
@@ -1317,6 +1564,7 @@ function renderProjects() {
 // フォントが読み込まれて行の高さが変わったら、ハイライトを合わせ直す
 document.fonts && document.fonts.ready.then(() => {
   glide(worktreeHl, $("projects").querySelector(".worktree.active"), false);
+  glide($("langThumb"), $("langSwitch").querySelector('[aria-pressed="true"]'), false);
 });
 // サイドバーの幅が変わったら（ドラッグ・開け閉め）、ハイライトの幅も合わせ直す
 if (window.ResizeObserver) new ResizeObserver(() => {
@@ -1687,6 +1935,7 @@ $("collapseBtn").addEventListener("click", () => {
 // 左右端レールのタブ。左がプロジェクト（サイドバー）、右がファイルのパネルを切り替え、設定はモーダルで開く
 $("railChat").addEventListener("click", () => setCollapsed(!document.body.classList.contains("nav-collapsed")));
 $("railFiles").addEventListener("click", () => setFilesOpen(!document.body.classList.contains("files-open")));
+$("railSettings").addEventListener("click", () => $("openSettings").click());
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
     e.preventDefault();
@@ -2493,6 +2742,369 @@ addEventListener("resize", () => {
     if (pn.isOpen() && pn.width > maxWidth(name)) setWidth(name, pn.width, false);
   });
 });
+
+/* ---- 設定のタブ ---- */
+state.settingsTab = "general";
+function setSettingsTab(tab, focus = false) {
+  state.settingsTab = tab;
+  $("settingsNav").querySelectorAll("[role=tab]").forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.setAttribute("aria-selected", on);
+    b.tabIndex = on ? 0 : -1;
+    $("pane-" + b.dataset.tab).hidden = !on;
+    if (on && focus) b.focus();
+  });
+  if (tab === "general") glide($("langThumb"), $("langSwitch").querySelector('[aria-pressed="true"]'), false);
+}
+$("settingsNav").addEventListener("click", (e) => {
+  const b = e.target.closest("[role=tab]");
+  if (b) setSettingsTab(b.dataset.tab);
+});
+// ↑↓（狭い画面では ←→）でタブを移る
+$("settingsNav").addEventListener("keydown", (e) => {
+  const tabs = [...$("settingsNav").querySelectorAll("[role=tab]")];
+  const i = tabs.findIndex((b) => b.dataset.tab === state.settingsTab);
+  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  setSettingsTab(tabs[(i + step + tabs.length) % tabs.length].dataset.tab, true);
+});
+
+/* ---- 拡張機能（モック） ----
+   組み込みの 3 つ（Markdown・Mermaid・HTML のプレビュー）は、オフにすると右のパネルで本当にプレビューしなくなる。
+   ほかは見た目だけ。入れた・切った状態はブラウザに覚えておく */
+const EXTENSIONS = [
+  { id: "md-preview", icon: "M↓", color: "#5b6b7a", ver: "1.2.0", builtin: true,
+    name: { ja: "Markdown プレビュー", en: "Markdown Preview" },
+    desc: { ja: "Markdown を見出し・表・チェックリスト付きで表示します", en: "Render Markdown with headings, tables and task lists" } },
+  { id: "mermaid", icon: "◇", color: "#c9401a", ver: "10.9.1", builtin: true,
+    name: { ja: "Mermaid 図", en: "Mermaid Diagrams" },
+    desc: { ja: ".mmd ファイルと、Markdown の mermaid ブロックを図にします", en: "Draw .mmd files and mermaid blocks in Markdown" } },
+  { id: "html-preview", icon: "</>", color: "#d9822b", ver: "1.0.3", builtin: true,
+    name: { ja: "HTML プレビュー", en: "HTML Preview" },
+    desc: { ja: "HTML を、アプリと切り離した枠の中でページとして表示します", en: "Show HTML as a page in a sandboxed frame" } },
+  { id: "formatter", icon: "{ }", color: "#3f7d6e", ver: "3.3.2", installed: true,
+    name: { ja: "コード整形", en: "Code Formatter" },
+    desc: { ja: "保存するときに、字下げや改行をそろえます", en: "Tidy indentation and line breaks on save" } },
+  { id: "linter", icon: "✓", color: "#6a5acd", ver: "9.4.0",
+    name: { ja: "コードの検査", en: "Linter" },
+    desc: { ja: "書き間違いやよくない書き方に、波線で印を付けます", en: "Underline mistakes and risky patterns" } },
+  { id: "blame", icon: "Git", color: "#8a6d3b", ver: "2.1.0",
+    name: { ja: "行ごとの変更履歴", en: "Line History" },
+    desc: { ja: "その行を最後に変えたコミットと人を、行の横に出します", en: "Show the last commit and author beside each line" } },
+  { id: "ja-lint", icon: "あ", color: "#b0517a", ver: "0.8.1",
+    name: { ja: "日本語の文章チェック", en: "Japanese Writing Check" },
+    desc: { ja: "Markdown の日本語の表記ゆれや、長すぎる文を知らせます", en: "Flag inconsistent spelling and long sentences in Japanese Markdown" } },
+  { id: "python", icon: "Py", color: "#3b6ea5", ver: "2026.11",
+    name: { ja: "Python 実行", en: "Python Runner" },
+    desc: { ja: "開いている .py ファイルを、サーバーでそのまま実行します", en: "Run the open .py file on the server" } },
+];
+// id → { installed, enabled }
+state.ext = (() => {
+  let saved = {};
+  try { saved = JSON.parse(load("extensions") || "{}"); } catch {}
+  const out = {};
+  EXTENSIONS.forEach((x) => {
+    const def = { installed: !!(x.builtin || x.installed), enabled: !!(x.builtin || x.installed) };
+    out[x.id] = { ...def, ...(saved[x.id] || {}) };
+    if (x.builtin) out[x.id].installed = true; // 組み込みは削除できない
+  });
+  return out;
+})();
+const saveExt = () => save("extensions", JSON.stringify(state.ext));
+function extOn(id) { const e = state.ext && state.ext[id]; return !e || (e.installed && e.enabled); }
+const installing = new Set();
+
+function renderExtensions() {
+  const q = $("extSearch").value.trim().toLowerCase();
+  const L = state.lang;
+  const match = (x) => !q || [x.name.ja, x.name.en, x.desc.ja, x.desc.en, x.id].some((v) => v.toLowerCase().includes(q));
+  const row = (x) => {
+    const st = state.ext[x.id];
+    const name = x.name[L];
+    let actions;
+    if (!st.installed) {
+      const busy = installing.has(x.id);
+      actions = `<button class="ext-btn primary${busy ? " busy" : ""}" data-install="${x.id}" ${busy ? "disabled" : ""}>${esc(t(busy ? "extInstalling" : "extInstall"))}</button>`;
+    } else {
+      actions = `${x.builtin ? "" : `<button class="ext-btn" data-uninstall="${x.id}">${esc(t("extUninstall"))}</button>`}
+        <button class="switch" role="switch" aria-checked="${st.enabled}" data-toggle-ext="${x.id}" aria-label="${esc(t("extToggle").replace("{name}", name))}" title="${esc(t("extToggle").replace("{name}", name))}"></button>`;
+    }
+    return `<div class="ext${st.installed && !st.enabled ? " off" : ""}">
+      <div class="ext-main">
+        <div class="ext-name"><span>${esc(name)}</span><small>v${esc(x.ver)}</small>${x.builtin ? `<span class="ext-tag">${esc(t("extBuiltin"))}</span>` : ""}</div>
+        <div class="ext-desc">${esc(x.desc[L])}</div>
+      </div>
+      <div class="ext-actions">${actions}</div>
+    </div>`;
+  };
+  const inst = EXTENSIONS.filter((x) => state.ext[x.id].installed && match(x));
+  const rec = EXTENSIONS.filter((x) => !state.ext[x.id].installed && match(x));
+  $("extList").innerHTML =
+    (inst.length ? `<div class="ext-section">${esc(t("extInstalled"))} · ${inst.length}</div>${inst.map(row).join("")}` : "") +
+    (rec.length ? `<div class="ext-section">${esc(t("extRecommended"))}</div>${rec.map(row).join("")}` : "") +
+    (!inst.length && !rec.length ? `<div class="ext-empty">${esc(t("extNone"))}</div>` : "");
+  $("extCount").textContent = EXTENSIONS.filter((x) => state.ext[x.id].installed).length;
+}
+// 拡張機能を変えたら、開いているファイルの表示（プレビューの有無）にもすぐ反映する
+function extChanged() {
+  saveExt();
+  renderExtensions();
+  if (state.files && state.files.key) renderFiles();
+}
+$("extSearch").addEventListener("input", renderExtensions);
+$("extList").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.toggleExt) {
+    const st = state.ext[b.dataset.toggleExt];
+    st.enabled = !st.enabled;
+    extChanged();
+    $("extList").querySelector(`[data-toggle-ext="${b.dataset.toggleExt}"]`)?.focus();
+  } else if (b.dataset.install) {
+    const id = b.dataset.install;
+    installing.add(id);
+    renderExtensions();
+    setTimeout(() => { // モック：ダウンロードの代わりに少し待つ
+      installing.delete(id);
+      state.ext[id] = { installed: true, enabled: true };
+      extChanged();
+    }, 1100);
+  } else if (b.dataset.uninstall) {
+    state.ext[b.dataset.uninstall] = { installed: false, enabled: false };
+    extChanged();
+  }
+});
+
+/* ---- プロバイダー（モック） ----
+   実機はホストの Pi の auth.json（組み込みの API キー）と models.json（カスタム）に書く。キーは画面に戻さない */
+const PROVIDER_STATUS_KEY = { api_key: "providerStatusApiKey", oauth: "providerStatusOauth", env: "providerStatusEnv", none: "providerStatusNone" };
+state.providers = [
+  { id: "anthropic", name: "Anthropic", keyStatus: "none" },
+  { id: "openai", name: "OpenAI", keyStatus: "none", loginLabel: "OpenAI (ChatGPT subscription)" },
+  { id: "google", name: "Google Gemini", keyStatus: "api_key" },
+  { id: "openrouter", name: "OpenRouter", keyStatus: "env" },
+  { id: "opencode-go", name: "OpenCode Go", keyStatus: "api_key" },
+  { id: "deepseek", name: "DeepSeek", keyStatus: "none" },
+  { id: "openai-codex", name: "OpenAI Codex", keyStatus: "none", apiKey: false, loginLabel: "OpenAI (ChatGPT Plus/Pro)" },
+  { id: "github-copilot", name: "GitHub Copilot", keyStatus: "oauth", apiKey: false, loginLabel: "GitHub Copilot" },
+  { id: "ollama", name: "Ollama", custom: true, keyStatus: "api_key", baseUrl: "http://localhost:11434/v1", api: "openai-completions", models: ["qwen2.5-coder:7b", "llama3.3"] },
+];
+state.providerUi = { keyFor: null, editing: null, confirm: null, notice: null, login: null };
+let providerConfirmTimer = null;
+let providerLoginTimer = null;
+
+/* ログインの欄。実機は ai.login.step の進み具合（url / device_code / prompt / info / progress）をそのまま描く */
+function loginPanel(p) {
+  const l = state.providerUi.login;
+  const blocks = [`<p class="provider-login-hint">${esc(t("providerLoginHint"))}</p>`];
+  if (l.device) {
+    blocks.push(`<div class="provider-login-block"><div class="provider-login-text">${esc(t("providerLoginCode"))}</div>
+      <div class="provider-login-line"><span class="provider-login-code">${esc(l.device.code)}</span><button type="button" class="btn btn-ghost" data-login-copy="${esc(l.device.code)}">${esc(t("providerLoginCopy"))}</button></div>
+      <div class="provider-login-line"><span class="provider-login-url" title="${esc(l.device.url)}">${esc(l.device.url)}</span><a class="btn btn-primary" href="${esc(l.device.url)}" target="_blank" rel="noopener noreferrer">${esc(t("providerLoginOpen"))}</a></div></div>`);
+  }
+  if (l.prompt && l.prompt.input === "select") {
+    blocks.push(`<div class="provider-login-block"><div class="provider-login-text">${esc(l.prompt.message)}</div><div class="provider-login-options">${l.prompt.options
+      .map((o) => `<button type="button" class="btn btn-ghost" data-login-option="${esc(o.id)}">${esc(o.label)}${o.description ? `<small>${esc(o.description)}</small>` : ""}</button>`).join("")}</div></div>`);
+  } else if (l.prompt) {
+    blocks.push(`<form class="provider-login-block" data-login-prompt><label class="provider-login-text" for="loginPromptInput">${esc(l.prompt.message)}</label>
+      <div class="provider-keyform-row"><input class="provider-input mono" id="loginPromptInput" type="${l.prompt.input === "secret" ? "password" : "text"}" autocomplete="off" spellcheck="false" placeholder="${esc(l.prompt.placeholder || "")}"><button class="btn btn-primary">${esc(t("providerLoginSend"))}</button></div></form>`);
+  }
+  if (l.progress) blocks.push(`<div class="provider-login-progress" role="status">${esc(l.progress)}</div>`);
+  blocks.push(`<div class="provider-login-actions"><button type="button" class="btn btn-ghost" data-login-cancel>${esc(t("cancel"))}</button></div>`);
+  return `<div class="provider-login" data-login="${esc(p.id)}">${blocks.join("")}</div>`;
+}
+
+function renderProviders() {
+  const ui = state.providerUi;
+  const row = (p) => {
+    const loggingIn = ui.login && ui.login.id === p.id;
+    const open = ui.keyFor === p.id || ui.editing === p.id || !!loggingIn;
+    const meta = p.custom ? [p.id, p.baseUrl, p.api, t("providerModelCount").replace("{count}", p.models.length)].join(" · ") : p.id;
+    const acts = [];
+    if (p.custom) acts.push(`<button class="btn btn-ghost" data-edit-provider="${esc(p.id)}">${esc(t("providerEdit"))}</button>`);
+    else if (p.loginLabel && !loggingIn) acts.push(`<button class="btn btn-ghost" data-login-provider="${esc(p.id)}" title="${esc(p.loginLabel)}">${esc(t(p.keyStatus === "oauth" ? "providerRelogin" : "providerLogin"))}</button>`);
+    if (!p.custom && ui.keyFor !== p.id && !loggingIn && p.apiKey !== false) acts.push(`<button class="btn btn-ghost" data-register-provider="${esc(p.id)}">${esc(t(p.keyStatus === "api_key" ? "providerChange" : "providerRegister"))}</button>`);
+    if (p.custom || p.keyStatus === "api_key" || p.keyStatus === "oauth") {
+      const c = ui.confirm === p.id;
+      acts.push(`<button class="btn btn-ghost" data-delete-provider="${esc(p.id)}"${c ? ' data-confirm="true"' : ""}>${esc(t(c ? "providerConfirmDelete" : "providerDelete"))}</button>`);
+    }
+    const keyform = ui.keyFor === p.id
+      ? `<form class="provider-keyform" data-key-form="${esc(p.id)}"><input class="provider-input mono" type="password" autocomplete="off" placeholder="${esc(t("providerKey"))}" aria-label="${esc(p.name + " " + t("providerKey"))}"><button class="btn btn-primary">${esc(t("providerSave"))}</button><button type="button" class="btn btn-ghost" data-key-cancel>${esc(t("cancel"))}</button></form>`
+      : "";
+    return `<div class="provider-row" role="listitem" data-open="${open}">
+      <div class="provider-head">
+        <div class="provider-info"><span class="provider-name">${esc(p.name)}</span><span class="provider-meta" title="${esc(meta)}">${esc(meta)}</span></div>
+        <span class="provider-badge" data-status="${p.keyStatus}">${esc(t(PROVIDER_STATUS_KEY[p.keyStatus]))}</span>
+        <div class="provider-actions">${acts.join("")}</div>
+      </div>${keyform}${loggingIn ? loginPanel(p) : ""}
+    </div>`;
+  };
+  $("providerBuiltinList").innerHTML = state.providers.filter((p) => !p.custom).map(row).join("");
+  const custom = state.providers.filter((p) => p.custom);
+  $("providerCustomList").innerHTML = custom.length ? custom.map(row).join("") : `<div class="provider-empty">${esc(t("providerEmpty"))}</div>`;
+  $("providerAddBtn").hidden = ui.editing !== null;
+  $("providerNotice").hidden = !ui.notice;
+  $("providerNotice").textContent = ui.notice || "";
+}
+function providerDone(key, name) {
+  Object.assign(state.providerUi, { keyFor: null, editing: null, confirm: null, notice: t(key).replace("{name}", name) });
+  $("providerCustomForm").hidden = true;
+  renderProviders();
+}
+function openProviderForm(id) {
+  const p = id && state.providers.find((x) => x.id === id);
+  Object.assign(state.providerUi, { keyFor: null, editing: id || "", confirm: null, notice: null });
+  $("providerIdInput").value = p ? p.id : "";
+  $("providerIdInput").disabled = !!p;
+  $("providerNameInput").value = p && p.name !== p.id ? p.name : "";
+  $("providerUrlInput").value = p ? p.baseUrl : "";
+  $("providerApiSelect").value = p ? p.api : "openai-completions";
+  $("providerCustomKeyInput").value = "";
+  $("providerCustomKeyInput").placeholder = p ? t("providerKeyKeep") : "";
+  $("providerModelsInput").value = p ? p.models.join("\n") : "";
+  $("providerFormError").hidden = true;
+  $("providerCustomForm").hidden = false;
+  renderProviders();
+  (p ? $("providerNameInput") : $("providerIdInput")).focus();
+}
+$("pane-providers").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const ui = state.providerUi;
+  if (b.dataset.loginProvider) {
+    // モック：方法を選ぶ → デバイスコード → 6 秒で完了
+    Object.assign(ui, { keyFor: null, confirm: null, notice: null, login: { id: b.dataset.loginProvider, progress: t("providerLoginStarting") } });
+    renderProviders();
+    clearTimeout(providerLoginTimer);
+    providerLoginTimer = setTimeout(() => {
+      ui.login.progress = null;
+      ui.login.prompt = { input: "select", message: "Select OpenAI Codex login method:", options: [{ id: "browser", label: "Browser login (default)" }, { id: "device_code", label: "Device code login (headless)" }] };
+      renderProviders();
+    }, 600);
+  } else if (b.dataset.loginOption) {
+    ui.login.prompt = null;
+    if (b.dataset.loginOption === "device_code") {
+      ui.login.device = { code: "K7QX-3M9P", url: "https://auth.openai.com/codex/device" };
+      ui.login.progress = "Waiting for authentication...";
+      clearTimeout(providerLoginTimer);
+      providerLoginTimer = setTimeout(() => {
+        const p = state.providers.find((x) => x.id === ui.login.id);
+        p.keyStatus = "oauth";
+        ui.login = null;
+        providerDone("providerLoggedIn", p.name);
+      }, 6000);
+    } else {
+      ui.login.prompt = { input: "text", message: "Complete login in your browser, or paste the authorization code / redirect URL here:", placeholder: "http://localhost:1455/auth/callback" };
+    }
+    renderProviders();
+  } else if (b.hasAttribute("data-login-cancel")) {
+    clearTimeout(providerLoginTimer);
+    ui.login = null;
+    renderProviders();
+  } else if (b.dataset.loginCopy) {
+    b.textContent = t("providerLoginCopied");
+  } else if (b.dataset.registerProvider) {
+    Object.assign(ui, { keyFor: b.dataset.registerProvider, confirm: null, notice: null });
+    renderProviders();
+    $("providerBuiltinList").querySelector(".provider-keyform input").focus();
+  } else if (b.hasAttribute("data-key-cancel")) {
+    ui.keyFor = null;
+    renderProviders();
+  } else if (b.dataset.editProvider) {
+    openProviderForm(b.dataset.editProvider);
+  } else if (b.dataset.deleteProvider) {
+    const id = b.dataset.deleteProvider;
+    clearTimeout(providerConfirmTimer);
+    if (ui.confirm !== id) {
+      ui.confirm = id;
+      providerConfirmTimer = setTimeout(() => { ui.confirm = null; renderProviders(); }, 4000);
+      renderProviders();
+      $("pane-providers").querySelector(`[data-delete-provider="${id}"]`).focus();
+      return;
+    }
+    const p = state.providers.find((x) => x.id === id);
+    if (p.custom) state.providers = state.providers.filter((x) => x !== p);
+    else p.keyStatus = "none";
+    providerDone("providerDeleted", p.name);
+  }
+});
+$("providerBuiltinList").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (e.target.hasAttribute("data-login-prompt")) {
+    const p = state.providers.find((x) => x.id === state.providerUi.login.id);
+    p.keyStatus = "oauth";
+    state.providerUi.login = null;
+    providerDone("providerLoggedIn", p.name);
+    return;
+  }
+  const input = e.target.querySelector("input");
+  if (!input.value.trim()) { input.focus(); return; }
+  const p = state.providers.find((x) => x.id === e.target.dataset.keyForm);
+  p.keyStatus = "api_key";
+  providerDone("providerSaved", p.name);
+});
+$("providerAddBtn").addEventListener("click", () => openProviderForm(null));
+$("providerFormCancel").addEventListener("click", () => {
+  state.providerUi.editing = null;
+  $("providerCustomForm").hidden = true;
+  renderProviders();
+});
+$("providerCustomForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const editing = state.providerUi.editing;
+  const id = editing || $("providerIdInput").value.trim();
+  const url = $("providerUrlInput").value.trim();
+  const models = [...new Set($("providerModelsInput").value.split(/[\n,]/).map((m) => m.trim()).filter(Boolean))];
+  const err = !editing && !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id) ? "providerIdInvalid"
+    : !/^https?:\/\/[^/]/.test(url) ? "providerUrlInvalid"
+    : !models.length ? "providerModelsRequired" : null;
+  if (err) {
+    $("providerFormError").textContent = t(err);
+    $("providerFormError").hidden = false;
+    return;
+  }
+  const name = $("providerNameInput").value.trim() || id;
+  const old = state.providers.find((x) => x.id === id);
+  const next = { id, name, custom: true, baseUrl: url, api: $("providerApiSelect").value, models,
+    keyStatus: $("providerCustomKeyInput").value.trim() ? "api_key" : old ? old.keyStatus : "none" };
+  state.providers = old ? state.providers.map((x) => (x === old ? next : x)) : [...state.providers, next];
+  providerDone("providerSaved", name);
+});
+
+const openSettings = () => {
+  $("settings").classList.add("open");
+  renderExtensions();
+  renderProviders();
+  setSettingsTab(state.settingsTab);
+};
+const closeSettings = () => $("settings").classList.remove("open");
+$("openSettings").addEventListener("click", openSettings);
+$("closeSettings").addEventListener("click", closeSettings);
+$("settings").addEventListener("click", (e) => { if (e.target.id === "settings") closeSettings(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSettings(); });
+$("langSwitch").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  state.lang = b.dataset.lang;
+  save("lang", state.lang);
+  applyI18n();
+});
+$("fontSizeSwitch").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  state.fontSize = b.dataset.fs;
+  save("fontSize", state.fontSize);
+  applyFontSize();
+});
+$("themeSwitch").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  state.theme = b.dataset.theme;
+  save("theme", state.theme);
+  applyTheme();
+});
+$("forgetTokenBtn").addEventListener("click", () => {}); // モック：実際はこのブラウザのトークンを消して切断する
 
 /* ---- モデル・エフォート（送信ボタンの左の 2 段メニューで選ぶ。ハーネスは設定から決まる） ---- */
 // efforts は Pi がモデルごとに返す使える段（thinkingLevelMap から決まる getSupportedThinkingLevels 相当）。

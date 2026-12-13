@@ -62,6 +62,13 @@ export const ui = initUi({
   onLangChange: (lang) => {
     store.setLang(lang);
   },
+  onForgetToken: () => {
+    bridgeRef?.handleForgetToken();
+  },
+  getHarnesses: () => store.getState().welcome?.capabilities ?? [],
+  onProvidersChanged: () => {
+    chatUiRef?.reloadModels();
+  },
 });
 
 export const filesUi: FilesUiController | null =

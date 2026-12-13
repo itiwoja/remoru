@@ -453,6 +453,36 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       expect(onHarnessSlashCommands).toHaveBeenLastCalledWith(commands);
     });
 
+    it("ai.commands が届く前に `/` を打っていても、届いたら候補を出す", async () => {
+      const commands: AiCommand[] = [{ name: "skill:foo", description: "foo のスキル", source: "skill" }];
+      let known: ReadonlyArray<AiCommand> = [];
+      let resolveCommands: (v: { commands: AiCommand[] }) => void = () => {};
+      const ctx = setupChat({
+        onHarnessSlashCommands: (list) => {
+          known = list;
+        },
+        getSlashSuggestions: (text) =>
+          text.startsWith("/") ? known.map((c) => ({ insertText: `/${c.name} `, label: `/${c.name}` })) : [],
+      });
+      activeController = ctx.controller;
+      const base = ctx.transport.request.getMockImplementation()!;
+      ctx.transport.request.mockImplementation((type: string, data: unknown) =>
+        type === "ai.commands" ? new Promise((r) => (resolveCommands = r)) : base(type, data),
+      );
+      ctx.controller.setSession("sess-2", "pi");
+      await flushMicrotasks();
+
+      const menu = () => ctx.dom.composerEl.querySelector('[data-role="chat-slash-menu"]') as HTMLElement;
+      ctx.dom.inputEl.value = "/";
+      ctx.dom.inputEl.dispatchEvent(new Event("input"));
+      expect(menu().hidden).toBe(true);
+
+      resolveCommands({ commands });
+      await flushMicrotasks();
+      expect(menu().hidden).toBe(false);
+      expect(menu().querySelectorAll('[data-role="chat-slash-item"]')).toHaveLength(1);
+    });
+
     it("`/` を入力すると候補が出て、↑↓と Enter で選べる（途中なら送信ではなく補完）", async () => {
       const suggestions = [
         { insertText: "/lang ", label: "/lang ja|en", detail: "言語" },

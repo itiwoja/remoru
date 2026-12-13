@@ -39,8 +39,8 @@ flowchart LR
 | 保存 | SQLite（`modernc.org/sqlite`。cgo なし）。[04](04_data.md) |
 | ID | ULID（`github.com/oklog/ulid/v2`） |
 | git | git CLI を子プロセスで呼ぶ（clone・worktree） |
-| ハーネス共通 | interface `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、その作業ディレクトリで使えるスラッシュコマンドの一覧。ハーネスを足すときはこれを1つ実装する |
-| Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`、effort は `--thinking`（モデルの `thinkingLevelMap`）。使えるツールは Pi の標準に任せるが、検索は `rg` 拡張を標準として組み込みの `grep` を `--exclude-tools` で外し、MCP は `--no-mcp` で全部無効にする。設定ディレクトリはユーザーの pi-config（`~/.pi/agent`）を `--agent-dir` で明示する |
+| ハーネス共通 | interface `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、その作業ディレクトリで使えるスラッシュコマンドの一覧、プロバイダーの一覧・登録・削除・ログイン。ハーネスを足すときはこれを1つ実装する |
+| Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`、effort は `--thinking`（モデルの `thinkingLevelMap`）。使えるツールは Pi の標準に任せるが、検索は `rg` 拡張を標準として組み込みの `grep` を `--exclude-tools` で外し、MCP は `--no-mcp` で全部無効にする。設定ディレクトリはユーザーの pi-config（`~/.pi/agent`）を `--agent-dir` で明示する。ログインは Pi の CLI に機械向けの口が無いため、ホストに埋め込んだ小さな ESM のスクリプトを `node` で起動し、Pi のパッケージ（`pi` の実体から上へたどって `package.json` の名前で見つける）の SDK `ModelRuntime` の `login` を呼ぶ。スクリプトとホストは標準入出力の 1 行 1 JSON で話す（進み具合・入力の求めを出し、答えを受け取る）。ログインできるプロバイダーの一覧も同じスクリプトで取る |
 | ハーネスの中断 | SIGTERM のあと、5 秒待って SIGKILL |
 | シェル | `os/exec`。`Setpgid` でプロセスグループを作って起動する |
 | ファイルの変化 | AI・シェルの実行の前と後にワークツリーを走査し（`.git` を除く。シンボリックリンクはたどらない）、大きさ・更新時刻・inode が変わったファイルの SHA-256 を比べる。同じセッションで実行が重なったら前の状態を共有する。fsnotify は Linux でサブディレクトリまで監視できず、ディレクトリごとに監視を足す仕組みが要るので使わない |
@@ -63,7 +63,7 @@ flowchart LR
 | `host/internal/token` | ペアリングトークンの生成・保存・照合（`serve` と `token` が使う） |
 | `host/internal/dispatch` | 処理が共有する口：応答とイベントの送り先、実行の中断、セッションごとの開始と排他（巻き戻し・削除の最中に実行を始めさせない）、ファイルの変化の収集 |
 | `host/internal/session` | リクエストの振り分け（ディスパッチャ）、セッションごとの AI の取りまとめ、中断、履歴保存の指示 |
-| `host/internal/harness` | interface `Harness` と実装（下位パッケージ `pi`）、子プロセスの停止、`ai.models` / `ai.commands` の処理 |
+| `host/internal/harness` | interface `Harness` と実装（下位パッケージ `pi`）、子プロセスの停止、`ai.models` / `ai.commands` / `ai.providers` / `ai.provider.*` / `ai.login.*` の処理 |
 | `host/internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
 | `host/internal/gitops` | clone・worktree・削除、失敗理由の整形 |
 | `host/internal/filesvc` | ファイルの読み書き、変更の監視、保存時の衝突判定 |
@@ -84,7 +84,7 @@ flowchart LR
 | `core/` | どの機能も使う土台：文言（`i18n`）、接続の状態（`state`）、メッセージとエラーの描画（`render`） |
 | `conn/` | WebSocket の接続・再接続・トークンと言語の保存、接続画面 |
 | `bridge/` | 要求と応答の対応づけ、イベントを各画面へ配る、シェルの履歴とライブ出力の突き合わせ |
-| `layout/` | 画面の骨組み：サイドバー（リポジトリ・ワークツリー・セッション）、設定、削除の確認 |
+| `layout/` | 画面の骨組み：サイドバー（リポジトリ・ワークツリー・セッション）、設定（プロバイダーの登録を含む）、削除の確認 |
 | `chat/` | チャット：入力・送信・中断・モデル選択・巻き戻し、履歴の表示 |
 | `files/` | ファイル：ツリー・エディタ・差分・保存時の衝突 |
 | `shell/` | `!` の実行と出力 |
@@ -113,7 +113,7 @@ flowchart LR
 | `~/remoru/repos/` | リポジトリの既定保存先 | 0755 |
 | `/etc/systemd/system/remoru.service` | unit。`User=<実行者>`、`ExecStart=remoru host serve`、`Restart=on-failure` | — |
 
-- AI のクレデンシャルは remoru のデータに置かない（Pi のログインは Pi 自身の手順で行う）
+- AI のクレデンシャルは remoru のデータに置かない。設定のプロバイダー登録とログイン（[01](01_requirements.md#ai-のプロバイダー登録)）はハーネスの保存先（Pi は `~/.pi/agent/auth.json`・`models.json`）に書く。ログインのトークンは Pi が書き、remoru は読まない
 - `install` は実行者のログインシェルの `PATH` を unit の `Environment=PATH=` に書く。nvm や `~/.local/bin` に入れた CLI（pi）を systemd からも見つけるため
 - 待ち受けは `127.0.0.1:4649` と Tailscale の IPv4（`tailscale ip -4`）だけ。`0.0.0.0` では開かない。WebSocket は `/remoru`、それ以外のパスは Web の配信
 - 環境変数は次の3つと `PATH` だけ。`install` で `--port` / `--data-dir` を指定したら、unit の環境変数に書く
@@ -234,7 +234,7 @@ effort = "medium"    # 無ければ省く
 2. （初回のみ）Tailscale の管理画面で MagicDNS と HTTPS 証明書を有効にする
 3. `remoru` を置いて `sudo remoru host install` を実行し、トークンと Web リンクを控える
 4. Web のリンクを開いてトークンを入れる（`token --link` のリンクなら不要）
-5. Pi を使うなら、ホスト側で先にログインしておく（`pi auth login` など Pi 自身の手順）
+5. Web の設定のプロバイダータブで API キーを登録するか、「ログイン」でアカウントにログインする
 6. 常に使うなら、Windows の電源設定でスリープを切る（WSL2 のみ）
 
 ### 配布

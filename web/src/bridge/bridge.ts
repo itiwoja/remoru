@@ -9,6 +9,13 @@ import {
   sortAscendingUnique,
 } from "../core";
 import type {
+  AiLoginAnswer,
+  AiLoginStart,
+  AiLoginStartResponse,
+  AiLoginStepEvent,
+  AiProviderDelete,
+  AiProviderSave,
+  AiProvidersResponse,
   Envelope,
   ErrorBody,
   ErrorCode,
@@ -519,6 +526,13 @@ export function prepareHistoryContainer(
   };
 }
 
+function normalizeProviders(res: AiProvidersResponse | null): AiProvidersResponse {
+  return {
+    providers: res && Array.isArray(res.providers) ? res.providers : [],
+    customApis: res && Array.isArray(res.customApis) ? res.customApis : [],
+  };
+}
+
 function defaultTimeoutForRequest(_type: string): number {
   return DEFAULT_REQUEST_TIMEOUT_MS;
 }
@@ -538,8 +552,18 @@ export function createUiClient(
   const trackedHistLoadRefs = new Set<string>();
   let disposed = false;
 
+  const loginListeners = new Set<(ev: AiLoginStepEvent) => void>();
+
   const unsubscribe = client.onMessage((env) => {
-    if (disposed || !env.ref) return;
+    if (disposed) return;
+    if (env.type === "ai.login.step" && !env.ref) {
+      const ev = env.data as AiLoginStepEvent | null;
+      if (ev && typeof ev.loginId === "string" && ev.step && typeof ev.step === "object") {
+        for (const fn of loginListeners) fn(ev);
+      }
+      return;
+    }
+    if (!env.ref) return;
     const entry = pending.get(env.ref);
     if (!entry) return;
 
@@ -607,6 +631,37 @@ export function createUiClient(
       return sendRequest<T>(type, data, false, reqOptions);
     },
 
+    async listProviders(harness: HarnessKind): Promise<AiProvidersResponse> {
+      return normalizeProviders(await sendRequest<AiProvidersResponse | null>("ai.providers", { harness }));
+    },
+
+    async saveProvider(req: AiProviderSave): Promise<AiProvidersResponse> {
+      return normalizeProviders(await sendRequest<AiProvidersResponse | null>("ai.provider.save", req));
+    },
+
+    async deleteProvider(req: AiProviderDelete): Promise<AiProvidersResponse> {
+      return normalizeProviders(await sendRequest<AiProvidersResponse | null>("ai.provider.delete", req));
+    },
+
+    async startLogin(req: AiLoginStart): Promise<string> {
+      const res = await sendRequest<AiLoginStartResponse | null>("ai.login.start", req);
+      if (!res || typeof res.loginId !== "string") throw new Error("ai.login.start: no loginId");
+      return res.loginId;
+    },
+
+    async answerLogin(req: AiLoginAnswer): Promise<void> {
+      await sendRequest<unknown>("ai.login.answer", req);
+    },
+
+    async cancelLogin(loginId: string): Promise<void> {
+      await sendRequest<unknown>("ai.login.cancel", { loginId });
+    },
+
+    onLoginStep(listener: (ev: AiLoginStepEvent) => void): () => void {
+      loginListeners.add(listener);
+      return () => loginListeners.delete(listener);
+    },
+
     async listRepos(): Promise<RepoInfo[]> {
       const res = await sendRequest<RepoListResponse | null>("repo.list", {});
       return res && Array.isArray(res.repos) ? res.repos : [];
@@ -652,6 +707,7 @@ export function createUiClient(
       if (disposed) return;
       disposed = true;
       unsubscribe();
+      loginListeners.clear();
       const entries = Array.from(pending.values());
       pending.clear();
       trackedHistLoadRefs.clear();
