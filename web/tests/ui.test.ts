@@ -9,8 +9,8 @@ import type {
   RepoInfo,
   WorktreeInfo,
 } from "../src/protocol.gen";
-import { t } from "../src/i18n";
-import { initUi, type UiClient, type UiController } from "../src/ui";
+import { t } from "../src/core";
+import { initUi, type UiClient, type UiController } from "../src/layout";
 
 function loadBodyFromIndexHtml(): void {
   const match = indexHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
@@ -683,7 +683,7 @@ describe("Web UI (#9)", () => {
         resolve: (...p: string[]) => string;
         dirname: (p: string) => string;
       };
-      const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../src/style.css"), "utf8");
+      const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../src/styles/style.css"), "utf8");
 
       const requiredVars = [
         "--bg",
@@ -1130,7 +1130,7 @@ describe("Web UI (#9)", () => {
         resolve: (...p: string[]) => string;
         dirname: (p: string) => string;
       };
-      const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../src/style.css"), "utf8");
+      const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../src/styles/style.css"), "utf8");
 
       const mockSans = mockHtml.match(/--sans:\s*([^;]+);/)?.[1]?.trim();
       const mockMono = mockHtml.match(/--mono:\s*([^;]+);/)?.[1]?.trim();

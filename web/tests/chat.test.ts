@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { t, type Lang } from "../src/i18n";
+import { t, type Lang } from "../src/core";
 import type {
   ActiveRun,
   AiModel,
@@ -20,7 +20,7 @@ import {
   type ChatUiController,
   type ChatUiOptions,
   type ChatUiTransport,
-} from "../src/chat-ui";
+} from "../src/chat";
 
 type RequestMock = ReturnType<typeof vi.fn<(type: string, data: unknown) => Promise<unknown>>>;
 

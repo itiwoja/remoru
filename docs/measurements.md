@@ -23,7 +23,7 @@ cd web/dist && for f in $(find . -type f); do gzip -9 -c "$f" | wc -c; done | pa
 
 ```sh
 (cd web && npm ci && npm run build)
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /tmp/remoru ./cmd/remoru
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /tmp/remoru ./host/cmd/remoru
 mkdir -m 700 /tmp/remoru-mem
 REMORU_DATA_DIR=/tmp/remoru-mem REMORU_PORT=4793 timeout 45 /tmp/remoru host serve &
 sleep 35; grep VmRSS /proc/$(pgrep -x remoru)/status

@@ -8,14 +8,14 @@ import {
   type AiSigninController,
 } from "../src/ai-signin";
 import { BridgeError } from "../src/bridge";
-import { t } from "../src/i18n";
+import { t } from "../src/core";
 import type {
   AiSigninBeginResponse,
   AiSigninStatusResponse,
   Envelope,
   HarnessStatus,
 } from "../src/protocol.gen";
-import { initUi, type UiController } from "../src/ui";
+import { initUi, type UiController } from "../src/layout";
 
 function loadBodyFromIndexHtml(): void {
   const match = indexHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);

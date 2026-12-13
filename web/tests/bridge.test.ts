@@ -8,7 +8,7 @@ import {
   createUiClient,
   type BridgeTransport,
 } from "../src/bridge";
-import { mountHistoryView } from "../src/history";
+import { mountHistoryView } from "../src/chat";
 import {
   ConnClient,
   TOKEN_STORAGE_KEY,
@@ -29,9 +29,9 @@ import type {
   RepoInfo,
   WorktreeInfo,
 } from "../src/protocol.gen";
-import { mountShellUi, type ShellUiController } from "../src/shell-ui";
-import { createConnStore } from "../src/state";
-import { initUi, type UiController } from "../src/ui";
+import { mountShellUi, type ShellUiController } from "../src/shell";
+import { createConnStore } from "../src/core";
+import { initUi, type UiController } from "../src/layout";
 
 class FakeScheduler implements Scheduler {
   private nextId = 1;

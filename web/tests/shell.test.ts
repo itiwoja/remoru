@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import html from "../index.html?raw";
-import { t } from "../src/i18n";
+import { t } from "../src/core";
 import type {
   Envelope,
   HistMessage,
@@ -14,8 +14,8 @@ import {
   mountShellUi,
   type ShellTransport,
   type ShellUiController,
-} from "../src/shell-ui";
-import { initUi, type UiController } from "../src/ui";
+} from "../src/shell";
+import { initUi, type UiController } from "../src/layout";
 
 interface SentMessage {
   id: string;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
-import { t, type Lang } from "../src/i18n";
+import { t, type Lang } from "../src/core";
 import type {
   Envelope,
   ErrorBody,
@@ -15,7 +15,7 @@ import {
   sha256Hex,
   type FilesUiController,
   type FilesUiTransport,
-} from "../src/files-ui";
+} from "../src/files";
 
 type RequestMock = ReturnType<typeof vi.fn<(type: string, data: unknown) => Promise<unknown>>>;
 
