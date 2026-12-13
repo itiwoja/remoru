@@ -73,7 +73,7 @@ func TestErrorDetails(t *testing.T) {
 }
 
 func TestNames(t *testing.T) {
-	if got := mustMarshal(t, HarnessKindClaudeCode); got != `"claude-code"` {
+	if got := mustMarshal(t, HarnessKindPi); got != `"pi"` {
 		t.Fatalf("harness = %s", got)
 	}
 	if got := mustMarshal(t, ErrorCodeSeqTooOld); got != `"SEQ_TOO_OLD"` {
@@ -104,7 +104,7 @@ func TestPartUnknownKind(t *testing.T) {
 func TestConn(t *testing.T) {
 	roundtrip[ConnHello](t, `{ "token": "t", "clientVersion": "1.0.0", "clientOs": "web", "userAgent": "Mozilla/5.0" }`)
 	roundtrip[ConnHello](t, `{ "token": "t", "clientVersion": "0.1.0", "clientOs": "windows", "userAgent": null }`)
-	roundtrip[ConnWelcome](t, `{ "hostVersion": "0.1.0", "currentSeq": 42, "capabilities": ["pi", "claude-code"],
+	roundtrip[ConnWelcome](t, `{ "hostVersion": "0.1.0", "currentSeq": 42, "capabilities": ["pi"],
 		"activeRuns": [ { "runId": "r-1", "sessionId": "s-1", "kind": "chat" }, { "runId": "r-2", "sessionId": "s-1", "kind": "shell" } ] }`)
 	roundtrip[HostStatus](t, `{ "uptimeSec": 3600, "activeRuns": 2, "clients": 1 }`)
 	roundtrip[ConnResync](t, `{ "lastSeq": 41 }`)
@@ -152,7 +152,7 @@ func TestChat(t *testing.T) {
 	roundtrip[ShellExit](t, `{ "sessionId": "s-1", "runId": "r-1", "status": "aborted", "exitCode": null, "truncated": true }`)
 	roundtrip[ShellOutputResponse](t, `{ "data": "out", "nextOffset": null }`)
 	roundtrip[AiSigninBeginResponse](t, `{ "authUrl": "https://example.com/auth", "userCode": "ABCD-EFGH", "expiresIn": 600 }`)
-	roundtrip[HarnessStatus](t, `{ "harness": "claude-code", "provider": null, "signedIn": false }`)
+	roundtrip[HarnessStatus](t, `{ "harness": "pi", "provider": "anthropic", "signedIn": false }`)
 }
 
 func TestFile(t *testing.T) {

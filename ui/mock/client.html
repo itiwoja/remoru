@@ -1169,7 +1169,7 @@ const state = {
   fontSize: load("fontSize") || "medium",
   theme: load("theme") || "system",
   sendMode: load("sendMode") || "enter",
-  harness: load("harness") || "claude-code",
+  harness: "pi",
   effort: load("effort") || "medium",
   model: load("model") || "opus",
   current: { p: "web", w: "login" },
@@ -2703,10 +2703,9 @@ $("sendSwitch").addEventListener("click", (e) => {
 });
 
 /* ---- ハーネス・モデル・エフォート（送信ボタンの左の 3 段メニューで選ぶ） ---- */
+// ハーネスは Pi だけ（OpenCode・Claude Code は載せない）
 const HARNESSES = [
   { id: "pi", name: "Pi" },
-  { id: "opencode", name: "OpenCode" },
-  { id: "claude-code", name: "Claude Code" },
 ];
 const MODELS = [
   { id: "opus", name: "Opus 5.5" },

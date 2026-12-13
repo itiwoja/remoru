@@ -63,12 +63,6 @@ const DEFAULT_MODELS: Record<HarnessKind, AiModel[]> = {
   pi: [
     { id: "anthropic/claude-sonnet-4", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
   ],
-  opencode: [
-    { id: "opencode/big-pickle", efforts: ["low", "high"], defaultEffort: "low" },
-  ],
-  "claude-code": [
-    { id: "claude-sonnet-4", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
-  ],
 };
 
 function mountChatDom() {
@@ -216,7 +210,7 @@ describe("Issue #49: 発言の編集・再送信（rewind）", () => {
       getRepoHarness: () => "pi",
       isPlainHttp: () => false,
       isConnected: () => true,
-      getCapabilities: () => ["pi", "claude-code"],
+      getCapabilities: () => ["pi"],
       getActiveRuns: () => [],
       getHistoryMessages: () => history,
       reloadHistory,

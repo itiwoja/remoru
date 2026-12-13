@@ -114,17 +114,20 @@ func TestMigrationRunsInTransaction(t *testing.T) {
 	}
 }
 
+// otherHarness は既定（pi）と違う値が保存・読み出しされることを確かめるためだけの値。store は種類を検査しない
+const otherHarness = protocol.HarnessKind("other")
+
 func TestRepoAndSessionCRUD(t *testing.T) {
 	s, _ := openTemp(t)
 	seedRepo(t, s, "r1")
 	seedRepo(t, s, "r2")
 
-	r := must(s.UpdateRepoDefaultHarness(ctx, "r1", protocol.HarnessKindClaudeCode))
-	if r.DefaultHarness != protocol.HarnessKindClaudeCode || r.CloneState != protocol.RepoStatusReady {
+	r := must(s.UpdateRepoDefaultHarness(ctx, "r1", otherHarness))
+	if r.DefaultHarness != otherHarness || r.CloneState != protocol.RepoStatusReady {
 		t.Fatalf("repo = %+v", r)
 	}
 	r = must(s.UpdateRepoCloneState(ctx, "r1", protocol.RepoStatusFailed))
-	if r.DefaultHarness != protocol.HarnessKindClaudeCode || r.CloneState != protocol.RepoStatusFailed {
+	if r.DefaultHarness != otherHarness || r.CloneState != protocol.RepoStatusFailed {
 		t.Fatalf("other field changed: %+v", r)
 	}
 	if _, err := s.UpdateRepoCloneState(ctx, "nope", protocol.RepoStatusReady); !errors.Is(err, ErrNotFound) {
@@ -164,14 +167,14 @@ func TestRepoAndSessionCRUD(t *testing.T) {
 
 func TestCompleteRepoClone(t *testing.T) {
 	s, _ := openTemp(t)
-	if err := s.PutRepo(ctx, Repo{ID: "r1", Name: "app", DefaultHarness: protocol.HarnessKindOpencode, CloneState: protocol.RepoStatusCloning}); err != nil {
+	if err := s.PutRepo(ctx, Repo{ID: "r1", Name: "app", DefaultHarness: otherHarness, CloneState: protocol.RepoStatusCloning}); err != nil {
 		t.Fatal(err)
 	}
 	repo, sess, err := s.CompleteRepoClone(ctx, "r1", "main", "s1", "/repos/app", 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repo.CloneState != protocol.RepoStatusReady || repo.DefaultHarness != protocol.HarnessKindOpencode {
+	if repo.CloneState != protocol.RepoStatusReady || repo.DefaultHarness != otherHarness {
 		t.Fatalf("repo = %+v", repo)
 	}
 	if sess.Branch != "main" || sess.LastSeq != 0 || sess.CreatedAt != 100 || len(sess.HarnessSessions) != 0 {
@@ -628,10 +631,10 @@ func TestRewindDeletesFromSeqAndClearsHarnessSessions(t *testing.T) {
 	if must(s.SetHarnessSessionIfGeneration(ctx, "s1", protocol.HarnessKindPi, "pi-old", 0)) {
 		t.Fatal("old generation wrote back")
 	}
-	if !must(s.SetHarnessSessionIfGeneration(ctx, "s1", protocol.HarnessKindClaudeCode, "cc-1", 1)) {
+	if !must(s.SetHarnessSessionIfGeneration(ctx, "s1", otherHarness, "cc-1", 1)) {
 		t.Fatal("current generation not saved")
 	}
-	if hs := must(s.GetSession(ctx, "s1")).HarnessSessions; !reflect.DeepEqual(hs, map[protocol.HarnessKind]string{protocol.HarnessKindClaudeCode: "cc-1"}) {
+	if hs := must(s.GetSession(ctx, "s1")).HarnessSessions; !reflect.DeepEqual(hs, map[protocol.HarnessKind]string{otherHarness: "cc-1"}) {
 		t.Fatalf("harness sessions = %v", hs)
 	}
 	assertSessionData(t, s, "s2", 1)
@@ -656,7 +659,7 @@ func TestConfigRoundtripAndUnknownNamesIgnored(t *testing.T) {
 	if _, err := s.w.ExecContext(ctx, `INSERT INTO config VALUES ('future_option', '{"x":1}')`); err != nil {
 		t.Fatal(err)
 	}
-	want := HostConfig{ReposRoot: ptr("/home/u/remoru/repos"), DefaultHarness: protocol.HarnessKindOpencode, InstallDone: true}
+	want := HostConfig{ReposRoot: ptr("/home/u/remoru/repos"), DefaultHarness: otherHarness, InstallDone: true}
 	if err := s.SaveHostConfig(ctx, want); err != nil {
 		t.Fatal(err)
 	}

@@ -37,7 +37,7 @@ export function writeFreshMap(map: Map<string, boolean>): void {
 }
 
 export function isHarnessKind(value: unknown): value is HarnessKind {
-  return value === "pi" || value === "opencode" || value === "claude-code";
+  return value === "pi";
 }
 
 export function readSavedSelections(): Record<string, SavedChatSelection> {
