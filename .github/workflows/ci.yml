@@ -39,4 +39,4 @@ jobs:
       - name: protocol.gen.ts が最新か
         run: go generate ./internal/protocol && git diff --exit-code web/src/protocol.gen.ts
       - name: 静的なビルド（配布と同じ CGO_ENABLED=0）
-        run: CGO_ENABLED=0 go build -o /dev/null ./cmd/remoru
+        run: CGO_ENABLED=0 go build -o /dev/null ./host/cmd/remoru

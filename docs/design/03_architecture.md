@@ -53,29 +53,45 @@ flowchart LR
 
 ## コードの構成
 
-リポジトリの直下に Go のモジュール（`go.mod`）を置き、npm の `web/` と並べる。依存は host と web から protocol への一方向だけ。ホストは `web/dist` を埋め込むので、`web/` を先にビルドする。
+リポジトリの直下に Go のモジュール（`go.mod`）を置き、ホストを `host/`、Web クライアントを `web/`（npm）に分ける。両方が使う型の正 `internal/protocol` だけを直下に置く。依存は host と web から protocol への一方向だけで、host と web は互いのソースを参照しない（ホストが使うのは `web/embed.go` が埋め込む `web/dist` だけ）。ホストは `web/dist` を埋め込むので、`web/` を先にビルドする。
 
 | 場所 | 役割 |
 |---|---|
-| `cmd/remoru` | `main`。CLI の振り分け |
+| `host/cmd/remoru` | `main`。CLI の振り分け |
 | `internal/protocol` | WebSocket のメッセージ型（型の正） |
-| `internal/gateway` | WebSocket の受付、Origin 検査、トークン認証、同時接続1台の管理 |
-| `internal/webui` | `web/dist` の配信、セキュリティヘッダ |
-| `internal/id` | ULID の生成と、パスにつないでよい ID かの確認 |
-| `internal/token` | ペアリングトークンの生成・保存・照合（`serve` と `token` が使う） |
-| `internal/dispatch` | 処理が共有する口：応答とイベントの送り先、実行の中断、セッションごとの開始と排他（巻き戻し・削除の最中に実行を始めさせない）、ファイルの変化の収集 |
-| `internal/session` | リクエストの振り分け（ディスパッチャ）、セッションごとの AI の取りまとめ、中断、履歴保存の指示 |
-| `internal/harness` | interface `Harness` と実装（下位パッケージ。最初の版は `pi` だけで、後の版で `opencode`・`claudecode` を足す）、子プロセスの停止、`ai.models`・`ai.signin.*` の処理、サインインの仲介（各 CLI のログインを PTY などで起動し、URL を取り出す。同じ対象のログインが重なったら古いほうを止める） |
-| `internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
-| `internal/gitops` | clone・worktree・削除、失敗理由の整形 |
-| `internal/filesvc` | ファイルの読み書き、変更の監視、保存時の衝突判定 |
-| `internal/store` | SQLite の読み書きと移行、`dump` / `export` / `verify` の読み取り |
-| `internal/utf8stream` | 区切りで割れて届くバイト列を UTF-8 の文字列にする（シェルと `export`） |
-| `internal/install` | `install` と実行者側ステップ |
-| `internal/cli` | `serve` / `token` / `dump` / `export` / `verify` |
-| `web/` | Web クライアント（ui / state / conn）。保存先はブラウザ。`web/embed.go` が `dist` を `embed` する |
+| `host/internal/gateway` | WebSocket の受付、Origin 検査、トークン認証、同時接続1台の管理 |
+| `host/internal/webui` | `web/dist` の配信、セキュリティヘッダ |
+| `host/internal/id` | ULID の生成と、パスにつないでよい ID かの確認 |
+| `host/internal/token` | ペアリングトークンの生成・保存・照合（`serve` と `token` が使う） |
+| `host/internal/dispatch` | 処理が共有する口：応答とイベントの送り先、実行の中断、セッションごとの開始と排他（巻き戻し・削除の最中に実行を始めさせない）、ファイルの変化の収集 |
+| `host/internal/session` | リクエストの振り分け（ディスパッチャ）、セッションごとの AI の取りまとめ、中断、履歴保存の指示 |
+| `host/internal/harness` | interface `Harness` と実装（下位パッケージ。最初の版は `pi` だけで、後の版で `opencode`・`claudecode` を足す）、子プロセスの停止、`ai.models`・`ai.signin.*` の処理、サインインの仲介（各 CLI のログインを PTY などで起動し、URL を取り出す。同じ対象のログインが重なったら古いほうを止める） |
+| `host/internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
+| `host/internal/gitops` | clone・worktree・削除、失敗理由の整形 |
+| `host/internal/filesvc` | ファイルの読み書き、変更の監視、保存時の衝突判定 |
+| `host/internal/store` | SQLite の読み書きと移行、`dump` / `export` / `verify` の読み取り |
+| `host/internal/utf8stream` | 区切りで割れて届くバイト列を UTF-8 の文字列にする（シェルと `export`） |
+| `host/internal/install` | `install` と実行者側ステップ |
+| `host/internal/cli` | `serve` / `token` / `dump` / `export` / `verify` |
+| `web/` | Web クライアント。保存先はブラウザ。`web/embed.go` が `dist` を `embed` する。`web/src` の分け方は下の表 |
 
 - Rust 版（ホスト・exe・protocol の crate）は main から外し、`v0.1.0-rc.2` のタグに残す。exe を作るときはそこから持ってくる
+
+`web/src` は機能ごとのフォルダに分ける。フォルダの外から使うものは各フォルダの `index.ts` から出し、ほかのフォルダの中のファイルを直接 import しない。
+
+| 場所 | 役割 |
+|---|---|
+| `main.ts` | 起動。各画面を組み立ててつなぐ |
+| `protocol.gen.ts` | `internal/protocol` から生成した型（手で直さない） |
+| `core/` | どの機能も使う土台：文言（`i18n`）、接続の状態（`state`）、メッセージとエラーの描画（`render`） |
+| `conn/` | WebSocket の接続・再接続・トークンと言語の保存、接続画面 |
+| `bridge/` | 要求と応答の対応づけ、イベントを各画面へ配る、シェルの履歴とライブ出力の突き合わせ |
+| `layout/` | 画面の骨組み：サイドバー（リポジトリ・ワークツリー・セッション）、設定、削除の確認 |
+| `chat/` | チャット：入力・送信・中断・モデル選択・巻き戻し、履歴の表示 |
+| `files/` | ファイル：ツリー・エディタ・差分・保存時の衝突 |
+| `shell/` | `!` の実行と出力 |
+| `ai-signin/` | AI のサインイン |
+| `styles/` | CSS |
 
 ## 動き方
 

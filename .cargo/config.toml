@@ -1,4 +1,0 @@
-[env]
-# ts-rs の出力先。web/src/protocol.gen.ts の正は Go の internal/protocol（tygo で生成）に移ったので、
-# Rust 版のテストが書く TS は target の下に捨てる。Rust 版は #84 で外す
-TS_RS_EXPORT_DIR = { value = "target/ts-rs", relative = true }
