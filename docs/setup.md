@@ -1,12 +1,12 @@
 # Remoru の導入
 
-自宅などのホスト（Linux か WSL2）に Remoru を入れ、exe か Web から Tailscale 経由でつなぐまでの手順です。
+自宅などのホスト（Linux か WSL2）に Remoru を入れ、Web から Tailscale 経由でつなぐまでの手順です。
 
 用意するもの：
 
-- ホスト：systemd のある Linux、または WSL2（Windows 10 21H2 以降 / 11）。x86_64、glibc 2.35 以降（Ubuntu 22.04 以降など）
-- クライアントの端末：Windows か Linux（exe。Linux は x86_64・glibc 2.35 以降）、またはデスクトップのブラウザ（Web）
-- ホストとクライアントの両方が入った Tailscale のネットワーク
+- ホスト：systemd のある Linux、または WSL2（Windows 10 21H2 以降 / 11）。x86_64（静的にリンクしたファイルなので、ディストリの版は問いません）
+- クライアントの端末：デスクトップのブラウザ（Web）
+- ホストとブラウザの端末の両方が入った Tailscale のネットワーク
 
 ## 1. （WSL2 のみ）systemd を有効にし、WSL2 の中に Tailscale を入れる
 
@@ -34,7 +34,7 @@ Tailscale の管理画面の DNS の設定で、MagicDNS と HTTPS Certificates 
 
 ## 3. `remoru` を置いて `sudo remoru host install` を実行する
 
-GitHub Releases から `remoru-<版>-x86_64-linux.tar.gz` を取ってきて、展開します（`<版>` は取ってきたファイルの版に置き換えます。`remoru-client-…` とは別のファイルです）。
+GitHub Releases から `remoru-<版>-x86_64-linux.tar.gz` を取ってきて、展開します（`<版>` は取ってきたファイルの版に置き換えます）。
 
 ```sh
 tar xzf remoru-<版>-x86_64-linux.tar.gz
@@ -60,14 +60,13 @@ sudo remoru host install
 
 WSL2 のデータとリポジトリは、`/mnt/c` などの Windows のドライブではなく、WSL2 の中（`~` の下）に置きます。
 
-## 4. クライアントからつなぐ
+## 4. Web からつなぐ
 
-- **exe**：Releases から `remoru-client-<版>-x86_64-windows.zip`（Windows）か `remoru-client-<版>-x86_64-linux.tar.gz`（Linux）を取ってきて、`remoru-client` を起動します。アドレス（例：`my-host:4649`）とトークンを入れて接続します
-- **Web**：3 で表示されたリンクを開きます。このリンクにはトークンが入っているので、そのままつながります。トークンの入っていないアドレスを開いたときは、トークンを入れます（トークン付きのリンクは `remoru host token --link` でいつでも出せます）
+3 で表示されたリンクをブラウザで開きます。このリンクにはトークンが入っているので、そのままつながります。トークンの入っていないアドレスを開いたときは、トークンを入れます（トークン付きのリンクは `remoru host token --link` でいつでも出せます）。
 
 ## 5. AI にサインインする
 
-ホストで既にログインしている CLI（`pi`・`opencode`・`claude`）は、そのまま使えます。まだなら、クライアントの設定の「拡張」タブから AI のサインインを開いてログインします。
+ホストで既にログインしている CLI（`pi`・`opencode`・`claude`）は、そのまま使えます。まだなら、Web の設定の「拡張機能」タブから「AI サインインを開く」でログインします。初期の版で使えるのは Pi だけです（OpenCode・Claude Code は後の版で足します）。
 
 ## 6. （WSL2 のみ）常に使うなら、Windows のスリープを切る
 
@@ -82,7 +81,10 @@ WSL2 のホストは、Windows がスリープ・休止・ログオフしてい�
 | トークンを表示する | `remoru host token --show` |
 | トークンを作り直す（前のものは使えなくなる） | `remoru host token --reissue` |
 | トークン付きの Web リンクを出す | `remoru host token --link` |
-| バックアップを取る | `remoru host dump --out backup.jsonl`（動かしたままで取れる） |
+| バックアップを取る | `remoru host dump --out backup.db`（動かしたままで取れる） |
+| スレッドを人が読める形で書き出す | `remoru host export --out remoru-export` |
 | データが壊れていないか調べる | `remoru host verify` |
+
+バックアップから戻すときは、`sudo systemctl stop remoru` で止めてから `~/.local/share/remoru/remoru.db` を置き換え、横の `remoru.db-wal`・`remoru.db-shm` を消して `sudo systemctl start remoru` します。
 
 `--data-dir` や `--port` を変えて導入したときは、上のコマンドにも同じ値を `REMORU_DATA_DIR=… REMORU_PORT=…` で付けて実行します。

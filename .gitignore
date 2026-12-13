@@ -3,3 +3,4 @@ design-backup-*.tar.gz
 web/node_modules/
 web/dist/*
 !web/dist/.gitkeep
+/remoru
