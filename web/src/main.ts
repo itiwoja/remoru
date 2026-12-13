@@ -1,18 +1,12 @@
 import "./styles/style.css";
 import "./styles/connect.css";
 import { initUi } from "./layout";
-import { mountAiSignin, type AiSigninController } from "./ai-signin";
 import { type ChatUiController, mountChatUi, mountHistoryView } from "./chat";
 import { ConnClient, isPlainHttp, loadSavedLang, mountConnectView } from "./conn";
 import { mountFilesUi, type FilesUiController } from "./files";
 import { createConnStore } from "./core";
 import { mountShellUi, type ShellUiController } from "./shell";
-import type {
-  AiSigninBeginResponse,
-  AiSigninStatusResponse,
-} from "./protocol.gen";
 import {
-  AI_SIGNIN_REQUEST_TIMEOUT_MS,
   bindUiBridge,
   createUiClient,
   type UiBridgeController,
@@ -31,7 +25,6 @@ const client = new ConnClient({ store });
 export const uiClient = createUiClient(client);
 
 let bridgeRef: UiBridgeController | null = null;
-let aiSigninRef: AiSigninController | null = null;
 let chatUiRef: ChatUiController | null = null;
 let filesUiRef: FilesUiController | null = null;
 
@@ -72,12 +65,6 @@ export const ui = initUi({
   onLangChange: (lang) => {
     store.setLang(lang);
   },
-  onAiSigninOpen: () => {
-    aiSigninRef?.onOpen();
-  },
-  onAiSigninClose: () => {
-    aiSigninRef?.onClose();
-  },
 });
 
 export const filesUi: FilesUiController | null =
@@ -101,42 +88,6 @@ export const filesUi: FilesUiController | null =
     : null;
 filesUiRef = filesUi;
 
-const aiSigninRoot = document.getElementById("aiSigninSection");
-export const aiSignin: AiSigninController | null = aiSigninRoot
-  ? mountAiSignin({
-      root: aiSigninRoot,
-      lang: ui.getSettings().lang,
-      isPlainHttp: store.getState().isPlainHttp,
-      isConnected: () => store.getState().phase === "connected",
-      onStatusChange: (statuses) => {
-        chatUiRef?.handleEnvelope({
-          v: 1,
-          id: "local-signin",
-          type: "ai.signin.status",
-          ref: null,
-          seq: null,
-          data: { statuses },
-          error: null,
-        });
-      },
-      client: {
-        getStatus: () => uiClient.request<AiSigninStatusResponse>("ai.signin.status", {}),
-        beginSignin: (req) =>
-          uiClient.request<AiSigninBeginResponse | AiSigninStatusResponse>("ai.signin.begin", req, {
-            timeoutMs: AI_SIGNIN_REQUEST_TIMEOUT_MS,
-          }),
-        submitToken: (req) =>
-          uiClient.request<AiSigninStatusResponse>("ai.signin.token", req, {
-            timeoutMs: AI_SIGNIN_REQUEST_TIMEOUT_MS,
-          }),
-      },
-    })
-  : null;
-aiSigninRef = aiSignin;
-
-client.onMessage((env) => {
-  aiSignin?.handleEnvelope(env);
-});
 
 // #10 のシェル UI は ui を参照するため、initUi() の後に生成する。
 export const shellUi: ShellUiController = mountShellUi({
@@ -191,9 +142,6 @@ export const chatUi: ChatUiController | null =
         reloadHistory: () => {
           historyView?.reload();
         },
-        onOpenSignin: () => {
-          ui.openAiSigninModal();
-        },
         onOpenFile: handleOpenFile,
         onFocusThread: () => {
           window.focus();
@@ -247,8 +195,6 @@ store.subscribe((state) => {
   chatUi?.setLang(state.lang);
   chatUi?.setPlainHttp(state.isPlainHttp);
   filesUi?.setLang(state.lang);
-  aiSignin?.setLang(state.lang);
-  aiSignin?.setPlainHttp(state.isPlainHttp);
 });
 
 // 通信が戻った・タブが見えたら、再接続の待ちを打ち切ってすぐつなぎ直す（docs/design/03_architecture.md「Web」）

@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"math"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/itiwoja/remoru/host/internal/harness"
@@ -17,13 +16,6 @@ var thinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh"
 
 // Pi 本体の既定の thinking level。
 const defaultThinkingLevel = "medium"
-
-// サインイン状態の一覧に必ず載せる代表的なプロバイダ。
-// サインイン済みのもの（拡張のプロバイダを含む）は get_available_models の結果から足す。
-var knownProviders = []string{
-	"anthropic", "deepseek", "github-copilot", "google", "mistral",
-	"openai", "openai-codex", "opencode-go", "openrouter", "xai",
-}
 
 const (
 	rpcIDModels = "remoru-models"
@@ -74,8 +66,10 @@ func (o obj) u64(k string) (uint64, bool) {
 }
 
 // buildRunArgs は `pi --mode rpc` の引数を組み立てる。
+// 検索はホストの Pi 拡張が提供する `rg` を標準にし、組み込みの `grep` は外す。
+// MCP は Remoru では使わないので `--no-mcp` で全部無効にする（遅延登録も含む）。
 func buildRunArgs(req harness.RunRequest) []string {
-	args := []string{"--mode", "rpc"}
+	args := []string{"--mode", "rpc", "--exclude-tools", "grep", "--no-mcp"}
 	if req.Model != "" {
 		args = append(args, "--model", req.Model)
 	}
@@ -147,37 +141,6 @@ func parseModels(line string) ([]protocol.AiModel, error) {
 		result = append(result, protocol.AiModel{ID: id, Efforts: efforts, DefaultEffort: def})
 	}
 	return result, nil
-}
-
-// parseSigninStatus は get_available_models の応答から、プロバイダごとのサインイン状態を作る。
-func parseSigninStatus(line string) ([]protocol.HarnessStatus, error) {
-	models, err := rawModels(line)
-	if err != nil {
-		return nil, err
-	}
-	signedIn := map[string]bool{}
-	for _, m := range models {
-		if p := m.s("provider"); p != "" {
-			signedIn[p] = true
-		}
-	}
-	all := map[string]bool{}
-	for _, p := range knownProviders {
-		all[p] = true
-	}
-	for p := range signedIn {
-		all[p] = true
-	}
-	names := make([]string, 0, len(all))
-	for p := range all {
-		names = append(names, p)
-	}
-	sort.Strings(names)
-	out := make([]protocol.HarnessStatus, 0, len(names))
-	for _, p := range names {
-		out = append(out, protocol.HarnessStatus{Harness: protocol.HarnessKindPi, Provider: &p, SignedIn: signedIn[p]})
-	}
-	return out, nil
 }
 
 // thinkingEfforts は Pi の getSupportedThinkingLevels・clampThinkingLevel と同じ規則で、effort の一覧と既定を決める。

@@ -4,7 +4,6 @@ import type {
   ActiveRun,
   AiModel,
   AiModelsResponse,
-  AiSigninStatusResponse,
   ChatChunk,
   ChatDone,
   ChatSendResponse,
@@ -158,7 +157,6 @@ interface HarnessSetupOptions {
   activeRuns?: ActiveRun[];
   historyMessages?: HistMessage[];
   modelsByHarness?: Partial<Record<HarnessKind, AiModel[]>>;
-  signinStatuses?: AiSigninStatusResponse["statuses"];
   inactive?: boolean;
   useNativeNotification?: boolean;
   now?: () => number;
@@ -182,12 +180,7 @@ function setupChat(opts: HarnessSetupOptions = {}) {
     ...DEFAULT_MODELS,
     ...(opts.modelsByHarness ?? {}),
   };
-  const signinStatuses: AiSigninStatusResponse["statuses"] = opts.signinStatuses ?? [
-    { harness: "pi", provider: "anthropic", signedIn: true },
-  ];
-
   const reloadHistory = vi.fn();
-  const onOpenSignin = vi.fn();
   const onOpenFile = vi.fn();
   const onFocusThread = vi.fn();
   const notify = vi.fn();
@@ -196,10 +189,6 @@ function setupChat(opts: HarnessSetupOptions = {}) {
     if (type === "ai.models") {
       const h = (data as { harness: HarnessKind }).harness;
       const res: AiModelsResponse = { models: modelsMap[h] ?? [] };
-      return Promise.resolve(res);
-    }
-    if (type === "ai.signin.status") {
-      const res: AiSigninStatusResponse = { statuses: signinStatuses };
       return Promise.resolve(res);
     }
     if (type === "chat.send") {
@@ -224,7 +213,6 @@ function setupChat(opts: HarnessSetupOptions = {}) {
     getActiveRuns: () => activeRuns,
     getHistoryMessages: () => historyMessages,
     reloadHistory,
-    onOpenSignin,
     onOpenFile,
     onFocusThread,
     ...(opts.useNativeNotification ? {} : { notify }),
@@ -239,7 +227,6 @@ function setupChat(opts: HarnessSetupOptions = {}) {
     transport,
     controller,
     reloadHistory,
-    onOpenSignin,
     onOpenFile,
     onFocusThread,
     notify,
@@ -775,19 +762,6 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       expect(ctx.dom.sendBtn.dataset.action).toBe("chat-abort");
     });
 
-    it("chat.send 応答の harnessContextFresh 確定値を localStorage に永続化する", async () => {
-      localStorage.removeItem("remoru.chat.fresh");
-      const ctx = setupChat({ sessionId: "sess-1", repoHarness: "pi" });
-      activeController = ctx.controller;
-      await flushMicrotasks();
-
-      ctx.controller.submit("こんにちは");
-      await flushMicrotasks();
-
-      const saved = JSON.parse(localStorage.getItem("remoru.chat.fresh") || "{}") as Record<string, boolean>;
-      expect(Object.keys(saved).some((k) => k.startsWith("sess-1:"))).toBe(true);
-    });
-
     it("壊れた remoru.chat JSON は無視して既定値に戻し、シェルモードでは #effort を隠す", async () => {
       localStorage.setItem("remoru.chat", "{invalid-json");
       const ctx = setupChat({ sessionId: "sess-1", repoHarness: "pi" });
@@ -816,43 +790,8 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
     });
   });
 
-  describe("R4: サインイン状態の確認と初めて使うハーネスの警告", () => {
-    it("全件未サインインなら案内と SCR-007 導線を表示し送信できず、Pi で 1 件でも signedIn なら送れる", async () => {
-      const ctx = setupChat({
-        repoHarness: "pi",
-        signinStatuses: [
-          { harness: "pi", provider: "anthropic", signedIn: false },
-          { harness: "pi", provider: "openai", signedIn: false },
-        ],
-      });
-      activeController = ctx.controller;
-      await flushMicrotasks();
-
-      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "chat.signinRequired"));
-      const openBtn = ctx.dom.composerEl.querySelector<HTMLButtonElement>(
-        '[data-action="open-signin"]',
-      )!;
-      expect(openBtn).toBeTruthy();
-      openBtn.click();
-      expect(ctx.onOpenSignin).toHaveBeenCalledTimes(1);
-
-      // 未サインインなので送れない
-      expect(ctx.controller.submit("hello")).toBe(false);
-
-      // Pi のプロバイダのうち 1 件が signedIn になると送れる
-      ctx.transport.emit(
-        makeEnvelope("ai.signin.status", {
-          statuses: [
-            { harness: "pi", provider: "anthropic", signedIn: false },
-            { harness: "pi", provider: "openai", signedIn: true },
-          ],
-        } satisfies AiSigninStatusResponse),
-      );
-      expect(ctx.dom.composerEl.querySelector('[data-action="open-signin"]')).toBeNull();
-      expect(ctx.controller.submit("hello")).toBe(true);
-    });
-
-    it("HARNESS_NOT_SIGNED_IN / HARNESS_UNAVAILABLE で案内を出し、自動切替・自動再送しない", async () => {
+  describe("R4: 初めて使うハーネスの警告", () => {
+    it("HARNESS_UNAVAILABLE で失敗を出し、自動切替・自動再送しない", async () => {
       const ctx = setupChat({ repoHarness: "pi" });
       activeController = ctx.controller;
       await flushMicrotasks();
@@ -860,8 +799,8 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       ctx.transport.request.mockImplementation((type: string) => {
         if (type === "chat.send") {
           return Promise.reject({
-            code: "HARNESS_NOT_SIGNED_IN",
-            message: "not signed in",
+            code: "HARNESS_UNAVAILABLE",
+            message: "unavailable",
             details: null,
           } satisfies ErrorBody);
         }
@@ -871,8 +810,8 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       ctx.controller.submit("試す");
       await flushMicrotasks();
 
-      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "error.harnessNotSignedIn"));
-      expect(ctx.dom.composerEl.querySelector('[data-action="open-signin"]')).toBeTruthy();
+      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "error.harnessUnavailable"));
+      expect(ctx.dom.composerEl.querySelector('[data-action="open-signin"]')).toBeNull();
       // ハーネスは自動で切り替わらず、自動再送もしない
       expect(ctx.controller.getSelection()?.harness).toBe("pi");
       expect(
@@ -880,7 +819,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       ).toHaveLength(1);
     });
 
-    it("履歴に AI の発言が無いスレッドは送る前に警告し、chat.send 応答の harnessContextFresh と食い違ったら応答を正として確定する", async () => {
+    it("履歴に AI の発言が無いスレッドでもハーネス未記憶の警告は出さない", async () => {
       const ctx = setupChat({
         repoHarness: "pi",
         historyMessages: [makeMessage(1, { role: "user", kind: "shell", harness: null })],
@@ -888,10 +827,10 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       activeController = ctx.controller;
       await flushMicrotasks();
 
-      // 履歴にはシェルの実行しか無い（pi が無い）ので、送る前から警告が出る
-      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "chat.harnessFresh"));
+      // 履歴にはシェルの実行しか無い（pi が無い）が、警告は出さない
+      expect(ctx.dom.composerEl.querySelector('[data-role="chat-harness-fresh"]')).toBeNull();
 
-      // chat.send 応答が harnessContextFresh: false を返したら、応答を正として警告を消す
+      // chat.send 応答が harnessContextFresh: false でも警告は出さない
       ctx.transport.request.mockImplementation((type: string, data: unknown) => {
         if (type === "ai.models") {
           const h = (data as { harness: HarnessKind }).harness;
@@ -904,7 +843,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       });
       ctx.controller.submit("続き");
       await flushMicrotasks();
-      expect(ctx.dom.composerEl.textContent).not.toContain(t("ja", "chat.harnessFresh"));
+      expect(ctx.dom.composerEl.querySelector('[data-role="chat-harness-fresh"]')).toBeNull();
 
       // 完了後、今度は履歴に pi がある状態で推定 false だが応答が true のケース
       ctx.transport.emit(
@@ -921,7 +860,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       ctx.setSessionFlag("sess-2", "pi");
       await flushMicrotasks();
 
-      expect(ctx.dom.composerEl.textContent).not.toContain(t("ja", "chat.harnessFresh"));
+      expect(ctx.dom.composerEl.querySelector('[data-role="chat-harness-fresh"]')).toBeNull();
       ctx.transport.request.mockImplementation((type: string, data: unknown) => {
         if (type === "ai.models") {
           const h = (data as { harness: HarnessKind }).harness;
@@ -934,7 +873,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       });
       expect(ctx.controller.submit("新しいコンテキスト")).toBe(true);
       await flushMicrotasks();
-      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "chat.harnessFresh"));
+      expect(ctx.dom.composerEl.querySelector('[data-role="chat-harness-fresh"]')).toBeNull();
     });
   });
 
@@ -1043,9 +982,6 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       ctx.transport.request.mockImplementation((type: string) => {
         if (type === "chat.send") return Promise.resolve({ runId: "run-lost", harnessContextFresh: false });
         if (type === "ai.models") return Promise.resolve({ models: DEFAULT_MODELS.pi });
-        if (type === "ai.signin.status") {
-          return Promise.resolve({ statuses: [{ harness: "pi", provider: "anthropic", signedIn: true }] });
-        }
         return Promise.resolve({});
       });
       ctx.controller.submit("disconnect during run");

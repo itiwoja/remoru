@@ -85,7 +85,7 @@ func waitFor(t *testing.T, cond func() bool) {
 	t.Fatal("timed out")
 }
 
-// chat.send は repo.*・tree.* と同じ列に並び、サインインの確認を待つあいだも chat.abort はその場で処理する。
+// chat.send は repo.*・tree.* と同じ列に並び、処理を待つあいだも chat.abort はその場で処理する。
 func TestChatSendIsSerialButChatAbortIsNot(t *testing.T) {
 	dc, rec := dispatchtest.Setup(t)
 	d := NewDispatcher(dc)
@@ -122,7 +122,7 @@ func TestChatSendIsSerialButChatAbortIsNot(t *testing.T) {
 	<-done
 }
 
-// blockingSend は chat.send のサインイン確認が詰まっている様子をまねる。
+// blockingSend は chat.send の処理が詰まっている様子をまねる。
 type blockingSend struct{ h *recordingHandler }
 
 func (b blockingSend) Handle(ctx context.Context, req protocol.Envelope) {

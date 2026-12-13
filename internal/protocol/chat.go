@@ -20,41 +20,6 @@ type AiModelsResponse struct {
 	Models []AiModel `json:"models"`
 }
 
-// AiSigninBegin は `ai.signin.begin` の data。
-type AiSigninBegin struct {
-	Harness HarnessKind `json:"harness"`
-	// Pi のときだけ。`anthropic`・`opencode-go` など
-	Provider *string `json:"provider" tstype:"string | null,required"`
-}
-
-// AiSigninBeginResponse は `ai.signin.begin` の応答の data。
-type AiSigninBeginResponse struct {
-	AuthURL string `json:"authUrl"`
-	// デバイスコード方式のときだけ
-	UserCode  *string `json:"userCode" tstype:"string | null,required"`
-	ExpiresIn uint64  `json:"expiresIn"`
-}
-
-// AiSigninToken は `ai.signin.token` の data。
-type AiSigninToken struct {
-	Harness  HarnessKind `json:"harness"`
-	Provider *string     `json:"provider" tstype:"string | null,required"`
-	// API キーかトークン。ホストが各 CLI の保存先に登録する
-	Token string `json:"token"`
-}
-
-// HarnessStatus は `ai.signin.status` の `statuses[]` の1件。
-type HarnessStatus struct {
-	Harness  HarnessKind `json:"harness"`
-	Provider *string     `json:"provider" tstype:"string | null,required"`
-	SignedIn bool        `json:"signedIn"`
-}
-
-// AiSigninStatusResponse は `ai.signin.status` の data（`ai.signin.token` の応答と状態変化時の配信も同じ形）。
-type AiSigninStatusResponse struct {
-	Statuses []HarnessStatus `json:"statuses"`
-}
-
 // ChatSend は `chat.send` の data。
 type ChatSend struct {
 	SessionID string      `json:"sessionId"`

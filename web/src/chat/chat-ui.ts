@@ -20,32 +20,26 @@ import type {
   AiModel,
   AiModels,
   AiModelsResponse,
-  AiSigninStatusResponse,
   ChatAbort,
   ChatSend,
   ChatSendResponse,
   Envelope,
   ErrorBody,
   HarnessKind,
-  HarnessStatus,
   HistMessage,
   Part,
   ToolState,
 } from "../protocol.gen";
 import {
-  isAiSigninStatusData,
   isChatChunkData,
   isChatDoneData,
   isConnWelcomeData,
-  isSigninErrorCode,
   parsePositiveSeq,
 } from "./guards";
 import { createRunNotifier } from "./notifier";
 import {
-  readFreshMap,
   readSavedSelections,
   type SavedChatSelection,
-  writeFreshMap,
   writeSavedSelection,
 } from "./storage";
 
@@ -74,7 +68,6 @@ export interface ChatUiOptions {
   getActiveRuns: () => ActiveRun[];
   getHistoryMessages: () => ReadonlyArray<HistMessage>;
   reloadHistory: () => void;
-  onOpenSignin: () => void;
   onOpenFile: (path: string) => void;
   onFocusThread: () => void;
   notify?: (title: string, body: string, onClick: () => void) => void;
@@ -217,9 +210,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   const modelsByHarness = new Map<HarnessKind, AiModel[]>();
   let modelsReqSeq = 0;
 
-  let signinStatuses: HarnessStatus[] | null = null;
-  let signinError: ErrorBody | null = null;
-  const confirmedFreshByKey = readFreshMap();
   let runOutcome: RunOutcome | null = null;
   let truncatedNotice = false;
 
@@ -277,28 +267,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
   function isShellAbortActive(): boolean {
     return sendBtn.dataset.action === "shell-abort";
-  }
-
-  function getHarnessSignedInState(harness: HarnessKind | null): boolean | null {
-    if (!harness || signinStatuses === null) return null;
-    const entries = signinStatuses.filter((s) => s.harness === harness);
-    if (entries.length === 0) return null;
-    return entries.some((s) => s.signedIn);
-  }
-
-  function isSelectedHarnessUnsigned(): boolean {
-    return getHarnessSignedInState(selectedHarness) === false;
-  }
-
-  function isHarnessContextFresh(sessionId: string | null, harness: HarnessKind | null): boolean {
-    if (!sessionId || !harness) return false;
-    const key = `${sessionId}:${harness}`;
-    if (confirmedFreshByKey.has(key)) {
-      return confirmedFreshByKey.get(key) === true;
-    }
-    const history = options.getHistoryMessages();
-    if (history.length === 0) return false;
-    return !history.some((m) => m.harness === harness);
   }
 
   function persistCurrentSelection(): void {
@@ -584,26 +552,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       });
   }
 
-  function fetchSigninStatus(): void {
-    if (!options.isConnected()) return;
-    void transport
-      .request<AiSigninStatusResponse>("ai.signin.status", {})
-      .then((res) => {
-        if (disposed) return;
-        if (isAiSigninStatusData(res)) {
-          signinStatuses = res.statuses.slice();
-          if (getHarnessSignedInState(selectedHarness) === true) {
-            signinError = null;
-          }
-          renderNotices();
-          syncComposerState();
-        }
-      })
-      .catch(() => {
-        // 切断時・未対応時は画面を壊さない
-      });
-  }
-
   function resolveInitialHarness(
     sessionId: string | null,
     repoHarness: HarnessKind | null,
@@ -627,50 +575,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   function renderNotices(): void {
     const items: HTMLElement[] = [];
 
-    // 1. サインイン案内（未サインインまたは HARNESS_NOT_SIGNED_IN / HARNESS_UNAVAILABLE）
-    const unsigned = isSelectedHarnessUnsigned();
-    if (unsigned || signinError) {
-      const box = document.createElement("div");
-      box.className = "chat-notice err";
-      box.setAttribute("role", "alert");
-      box.dataset.role = "chat-signin-notice";
-
-      const textEl = document.createElement("span");
-      textEl.className = "chat-notice-text";
-      if (signinError) {
-        const key = errorMessageKey(signinError.code);
-        setErrorText(textEl, `${msg(key)}（${msg("chat.signinRequired")}）`, signinError.message);
-      } else {
-        textEl.textContent = msg("chat.signinRequired");
-      }
-
-      const openBtn = document.createElement("button");
-      openBtn.type = "button";
-      openBtn.className = "chat-notice-btn";
-      openBtn.dataset.action = "open-signin";
-      openBtn.textContent = msg("chat.signinOpen");
-      openBtn.addEventListener("click", () => {
-        options.onOpenSignin();
-      });
-
-      box.append(textEl, openBtn);
-      items.push(box);
-    }
-
-    // 2. 初めて使うハーネスの警告
-    if (isHarnessContextFresh(currentSessionId, selectedHarness)) {
-      const box = document.createElement("div");
-      box.className = "chat-notice warn";
-      box.setAttribute("role", "status");
-      box.dataset.role = "chat-harness-fresh";
-      const textEl = document.createElement("span");
-      textEl.className = "chat-notice-text";
-      textEl.textContent = msg("chat.harnessFresh");
-      box.appendChild(textEl);
-      items.push(box);
-    }
-
-    // 3. 中断 / 失敗ステータスとエラー表示
+    // 1. 中断 / 失敗ステータスとエラー表示
     if (runOutcome) {
       const box = document.createElement("div");
       box.className = runOutcome.status === "failed" ? "chat-notice err" : "chat-notice";
@@ -714,7 +619,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     if (activeRun !== null) return false;
     if (!currentSessionId) return false;
     if (!getSelection()) return false;
-    if (isSelectedHarnessUnsigned()) return false;
     return true;
   }
 
@@ -747,7 +651,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     if (text.startsWith("!")) return false;
     if (text.trim().length === 0) return false;
     if (!getSelection()) return false;
-    if (isSelectedHarnessUnsigned()) return false;
     return true;
   }
 
@@ -1031,7 +934,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     // 送信開始時に前回の結果・エラー表示をリセット
     runOutcome = null;
     truncatedNotice = false;
-    signinError = null;
 
     if (rewindFromSeq === null && inputEl.value.trim() === trimmed) {
       inputEl.value = "";
@@ -1107,14 +1009,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         run.runId = res.runId;
         run.cardEl.dataset.runId = res.runId;
         notifier.track(res.runId);
-        if (run.rewindFromSeq !== null) {
-          // 巻き戻しで全ハーネスの会話 ID がクリアされるため、全ハーネスを未記憶扱いに戻す
-          for (const h of ALL_HARNESSES) {
-            confirmedFreshByKey.set(`${sessionId}:${h}`, true);
-          }
-        }
-        confirmedFreshByKey.set(`${sessionId}:${selection.harness}`, Boolean(res.harnessContextFresh));
-        writeFreshMap(confirmedFreshByKey);
         renderNotices();
 
         if (run.abortPending) {
@@ -1152,11 +1046,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         if (!wasCurrent) return;
 
         const errBody = extractErrorBody(err);
-        if (errBody && isSigninErrorCode(errBody.code)) {
-          signinError = errBody;
-        } else {
-          runOutcome = { status: "failed", error: errBody };
-        }
+        runOutcome = { status: "failed", error: errBody };
         renderNotices();
         syncComposerState();
       });
@@ -1210,18 +1100,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         fetchModelsForHarness(selectedHarness, saved);
       }
 
-      fetchSigninStatus();
       renderEffortMenu();
-      renderNotices();
-      syncComposerState();
-      return;
-    }
-
-    if (env.type === "ai.signin.status" && isAiSigninStatusData(env.data)) {
-      signinStatuses = env.data.statuses.slice();
-      if (getHarnessSignedInState(selectedHarness) === true) {
-        signinError = null;
-      }
       renderNotices();
       syncComposerState();
       return;
@@ -1284,15 +1163,9 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         if (done.status === "aborted") {
           runOutcome = { status: "aborted", error: null };
         } else if (done.status === "failed") {
-          if (done.error && isSigninErrorCode(done.error.code)) {
-            signinError = done.error;
-            runOutcome = null;
-          } else {
-            runOutcome = { status: "failed", error: done.error };
-          }
+          runOutcome = { status: "failed", error: done.error };
         } else {
           runOutcome = null;
-          signinError = null;
         }
         truncatedNotice = Boolean(done.truncated);
 
@@ -1818,7 +1691,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     editingState = null;
     runOutcome = null;
     truncatedNotice = false;
-    signinError = null;
 
     if (activeRun && activeRun.sessionId !== sessionId) {
       const prev = activeRun;
@@ -1854,7 +1726,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     }
   }
   initForSession(currentSessionId, currentRepoHarness);
-  fetchSigninStatus();
   enhanceUserMessages();
 
   return {

@@ -69,6 +69,7 @@ describe("render-message: ツールのパート", () => {
       ["edit", "chat.toolEdit", true],
       ["write", "chat.toolWrite", true],
       ["grep", "chat.toolSearch", false],
+      ["rg", "chat.toolSearch", false],
       ["find", "chat.toolSearch", false],
       ["ls", "chat.toolSearch", false],
     ];

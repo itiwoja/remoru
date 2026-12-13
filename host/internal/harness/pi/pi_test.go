@@ -33,7 +33,6 @@ func fakePi(t *testing.T, body string) (*Pi, string) {
 	p := New()
 	p.Command = path
 	p.RPCTimeout = 3 * time.Second
-	p.AuthPath = filepath.Join(dir, "agent", "auth.json")
 	return p, dir
 }
 
@@ -90,7 +89,9 @@ read rest`)
 		t.Fatalf("%+v %+v", done, evs)
 	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))
-	if strings.TrimSpace(string(args)) != "--mode rpc --model google/x --thinking low --session-id s-1" {
+	home, _ := os.UserHomeDir()
+	wantArgs := "--agent-dir " + filepath.Join(home, ".pi", "agent") + " --mode rpc --exclude-tools grep --no-mcp --model google/x --thinking low --session-id s-1"
+	if strings.TrimSpace(string(args)) != wantArgs {
 		t.Fatal(string(args))
 	}
 	cwd, _ := os.ReadFile(filepath.Join(dir, "cwd"))
@@ -197,17 +198,13 @@ echo '{"type":"event"}'
 cat "$(dirname "$0")/models.json"; echo
 read rest`
 
-func TestModelsAndSigninStatusFromCLI(t *testing.T) {
+func TestModelsFromCLI(t *testing.T) {
 	p, dir := fakePi(t, modelsResponder)
 	fx, _ := os.ReadFile("testdata/available_models.json")
 	os.WriteFile(filepath.Join(dir, "models.json"), []byte(strings.TrimSpace(string(fx))), 0o644)
 	models, err := p.Models(context.Background())
 	if err != nil || len(models) != 5 {
 		t.Fatal(models, err)
-	}
-	st, err := p.SigninStatus(context.Background())
-	if err != nil || len(st) < 10 {
-		t.Fatal(st, err)
 	}
 }
 
@@ -228,62 +225,5 @@ func TestModelsTimeoutAndMissingCLI(t *testing.T) {
 		if he := harness.AsError(err); he.Kind != harness.KindCLINotFound {
 			t.Fatal(err)
 		}
-	}
-}
-
-func TestSigninTokenWritesAuthFile(t *testing.T) {
-	p, _ := fakePi(t, `exit 0`)
-	os.MkdirAll(filepath.Dir(p.AuthPath), 0o700)
-	os.WriteFile(p.AuthPath, []byte(`{"anthropic":{"type":"oauth","refresh":"r"}}`), 0o600)
-	if err := p.SigninToken(context.Background(), "openrouter", "  sk-or-1  "); err != nil {
-		t.Fatal(err)
-	}
-	var got map[string]map[string]string
-	b, _ := os.ReadFile(p.AuthPath)
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got["openrouter"]["type"] != "api_key" || got["openrouter"]["key"] != "sk-or-1" || got["anthropic"]["refresh"] != "r" {
-		t.Fatal(got)
-	}
-	if fi, _ := os.Stat(p.AuthPath); fi.Mode().Perm() != 0o600 {
-		t.Fatal(fi.Mode())
-	}
-	for _, c := range [][2]string{{"", "k"}, {"../x", "k"}, {"openai", " "}} {
-		if err := p.SigninToken(context.Background(), c[0], c[1]); harness.AsError(err).Kind != harness.KindInvalidParam {
-			t.Fatal(c, err)
-		}
-	}
-}
-
-func TestSigninBeginUsesPTYLogin(t *testing.T) {
-	p, dir := fakePi(t, `if [ "$1" = auth ]; then
-  echo "$@" > "$(dirname "$0")/login-args"
-  [ -t 0 ] || exit 3
-  echo "Open https://auth.example.com/device and enter code: QWER-1234"; sleep 0.2; exit 0
-fi
-`+modelsResponder)
-	fx, _ := os.ReadFile("testdata/available_models.json")
-	os.WriteFile(filepath.Join(dir, "models.json"), []byte(strings.TrimSpace(string(fx))), 0o644)
-	res, err := p.SigninBegin(context.Background(), "google")
-	if err != nil || !res.AlreadySignedIn {
-		t.Fatal(res, err)
-	}
-	res, err = p.SigninBegin(context.Background(), "anthropic")
-	if err != nil || res.Pending == nil || *res.Pending.Response.UserCode != "QWER-1234" {
-		t.Fatal(res, err)
-	}
-	if o := <-res.Pending.Done; o.Kind != harness.SigninCompleted {
-		t.Fatal(o)
-	}
-	args, _ := os.ReadFile(filepath.Join(dir, "login-args"))
-	if strings.TrimSpace(string(args)) != "auth login anthropic --no-browser" {
-		t.Fatal(string(args))
-	}
-	if _, err := p.SigninBegin(context.Background(), ""); harness.AsError(err).Kind != harness.KindInvalidParam {
-		t.Fatal(err)
-	}
-	if _, err := p.SigninBegin(context.Background(), "-x"); harness.AsError(err).Kind != harness.KindInvalidParam {
-		t.Fatal(err)
 	}
 }

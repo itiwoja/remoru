@@ -49,52 +49,6 @@ export interface AiModelsResponse {
   models: AiModel[];
 }
 /**
- * AiSigninBegin は `ai.signin.begin` の data。
- */
-export interface AiSigninBegin {
-  harness: HarnessKind;
-  /**
-   * Pi のときだけ。`anthropic`・`opencode-go` など
-   */
-  provider: string | null;
-}
-/**
- * AiSigninBeginResponse は `ai.signin.begin` の応答の data。
- */
-export interface AiSigninBeginResponse {
-  authUrl: string;
-  /**
-   * デバイスコード方式のときだけ
-   */
-  userCode: string | null;
-  expiresIn: number /* uint64 */;
-}
-/**
- * AiSigninToken は `ai.signin.token` の data。
- */
-export interface AiSigninToken {
-  harness: HarnessKind;
-  provider: string | null;
-  /**
-   * API キーかトークン。ホストが各 CLI の保存先に登録する
-   */
-  token: string;
-}
-/**
- * HarnessStatus は `ai.signin.status` の `statuses[]` の1件。
- */
-export interface HarnessStatus {
-  harness: HarnessKind;
-  provider: string | null;
-  signedIn: boolean;
-}
-/**
- * AiSigninStatusResponse は `ai.signin.status` の data（`ai.signin.token` の応答と状態変化時の配信も同じ形）。
- */
-export interface AiSigninStatusResponse {
-  statuses: HarnessStatus[];
-}
-/**
  * ChatSend は `chat.send` の data。
  */
 export interface ChatSend {
@@ -371,13 +325,12 @@ export const ErrorCodeSuperseded = "SUPERSEDED";
 export const ErrorCodeInvalidParam = "INVALID_PARAM";
 export const ErrorCodeNotFound = "NOT_FOUND";
 export const ErrorCodeCloneFailed = "CLONE_FAILED";
-export const ErrorCodeHarnessNotSignedIn = "HARNESS_NOT_SIGNED_IN";
 export const ErrorCodeHarnessUnavailable = "HARNESS_UNAVAILABLE";
 export const ErrorCodeFileConflict = "FILE_CONFLICT";
 export const ErrorCodeSessionExists = "SESSION_EXISTS";
 export const ErrorCodeSeqTooOld = "SEQ_TOO_OLD";
 export const ErrorCodeInternal = "INTERNAL";
-export type ErrorCode = typeof ErrorCodeAuthFailed | typeof ErrorCodeProtocolVersionMismatch | typeof ErrorCodeSuperseded | typeof ErrorCodeInvalidParam | typeof ErrorCodeNotFound | typeof ErrorCodeCloneFailed | typeof ErrorCodeHarnessNotSignedIn | typeof ErrorCodeHarnessUnavailable | typeof ErrorCodeFileConflict | typeof ErrorCodeSessionExists | typeof ErrorCodeSeqTooOld | typeof ErrorCodeInternal;
+export type ErrorCode = typeof ErrorCodeAuthFailed | typeof ErrorCodeProtocolVersionMismatch | typeof ErrorCodeSuperseded | typeof ErrorCodeInvalidParam | typeof ErrorCodeNotFound | typeof ErrorCodeCloneFailed | typeof ErrorCodeHarnessUnavailable | typeof ErrorCodeFileConflict | typeof ErrorCodeSessionExists | typeof ErrorCodeSeqTooOld | typeof ErrorCodeInternal;
 
 //////////
 // source: file.go

@@ -55,6 +55,7 @@ const TOOL_LABELS: Record<string, { key: Key; file: boolean }> = {
   edit: { key: "chat.toolEdit", file: true },
   write: { key: "chat.toolWrite", file: true },
   grep: { key: "chat.toolSearch", file: false },
+  rg: { key: "chat.toolSearch", file: false },
   find: { key: "chat.toolSearch", file: false },
   ls: { key: "chat.toolSearch", file: false },
 };

@@ -361,7 +361,6 @@ export function initUi(options: UiOptions = {}): UiController {
     onDismiss: (overlay) => {
       if (overlay === treeCreateModal.overlay) treeCreateModal.invalidate();
     },
-    onChange: () => settingsModal.syncAiSigninVisibility(),
   });
   const closeModal = (): void => modals.close();
 
@@ -373,8 +372,6 @@ export function initUi(options: UiOptions = {}): UiController {
     applyAllI18n: () => applyI18n(),
     onLangChange: options.onLangChange,
     onForgetToken: options.onForgetToken,
-    onAiSigninOpen: options.onAiSigninOpen,
-    onAiSigninClose: options.onAiSigninClose,
   });
   const isConnected = (): boolean => connected;
   const repoAddModal = mountRepoAddModal({ signal, client, modals, msg, isConnected, getRepos: () => repos });
@@ -402,7 +399,6 @@ export function initUi(options: UiOptions = {}): UiController {
   modals.bindOverlays([settingsModal, repoAddModal, treeCreateModal, deleteConfirmModal]);
 
   const openSettingsModal = (opener?: HTMLElement | null): void => settingsModal.open(opener);
-  const openAiSigninModal = (opener?: HTMLElement | null): void => settingsModal.openAiSignin(opener);
   const openRepoAddModal = (opener?: HTMLElement | null): void => repoAddModal.open(opener);
   const openTreeCreateModal = (repoId: string, opener?: HTMLElement | null): void =>
     treeCreateModal.open(repoId, opener);
@@ -1070,7 +1066,6 @@ export function initUi(options: UiOptions = {}): UiController {
     openTreeCreateModal,
     openDeleteConfirmModal,
     openSettingsModal,
-    openAiSigninModal,
     closeModal,
     setSidebarCollapsed,
     setFilesOpen,

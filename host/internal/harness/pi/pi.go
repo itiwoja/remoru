@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -23,7 +22,7 @@ import (
 )
 
 const (
-	// get_available_models など 1 回きりの RPC と、認証 URL を待つ期限
+	// get_available_models など 1 回きりの RPC の期限
 	defaultRPCTimeout = 15 * time.Second
 	// 正常に終わったあと、標準入力を閉じてから Pi が自分で終わるのを待つ時間
 	shutdownWait = 2 * time.Second
@@ -36,14 +35,13 @@ var maxLineBytes = 32 * 1024 * 1024
 type Pi struct {
 	// コマンド名かパス。既定は "pi"
 	Command string
+	// Pi の設定ディレクトリ。既定は ~/.pi/agent（ユーザーの pi-config）。
+	// 空ならホーム配下の .pi/agent を使う。
+	AgentDir string
 	// 起動時に足す引数（テスト用）
 	ExtraArgs []string
-	// 1 回きりの RPC と認証 URL を待つ期限
+	// 1 回きりの RPC の期限
 	RPCTimeout time.Duration
-	// auth.json の場所。空なら PI_CODING_AGENT_DIR か ~/.pi/agent
-	AuthPath string
-
-	authMu sync.Mutex
 }
 
 // New は PATH の pi を使う Pi を作る。
@@ -61,89 +59,30 @@ func (p *Pi) Models(ctx context.Context) ([]protocol.AiModel, error) {
 	return parseModels(line)
 }
 
-// SigninStatus はプロバイダごとのサインイン状態を返す。モデルが 1 つでも出るプロバイダをサインイン済みとみなす。
-func (p *Pi) SigninStatus(ctx context.Context) ([]protocol.HarnessStatus, error) {
-	line, err := p.queryModels(ctx)
-	if err != nil {
-		return nil, err
+// agentDir は Pi に渡す --agent-dir の値を返す。ホームが取れなければ空を返す。
+func (p *Pi) agentDir() string {
+	if p.AgentDir != "" {
+		return p.AgentDir
 	}
-	return parseSigninStatus(line)
-}
-
-// SigninBegin は PTY で `pi auth login <provider> --no-browser` を起動し、認証 URL を返す。
-func (p *Pi) SigninBegin(ctx context.Context, provider string) (harness.SigninBeginResult, error) {
-	if provider == "" {
-		return harness.SigninBeginResult{}, harness.Errorf(harness.KindInvalidParam, "Pi のサインインには provider の指定が必要です")
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
 	}
-	provider, err := harness.ValidateProvider(provider)
-	if err != nil {
-		return harness.SigninBeginResult{}, err
-	}
-	statuses, err := p.SigninStatus(ctx)
-	if cerr := ctx.Err(); cerr != nil {
-		return harness.SigninBeginResult{}, cerr
-	}
-	if err != nil {
-		return harness.SigninBeginResult{}, err
-	}
-	for _, s := range statuses {
-		if s.Provider != nil && *s.Provider == provider && s.SignedIn {
-			return harness.SigninBeginResult{AlreadySignedIn: true}, nil
-		}
-	}
-	bin, err := harness.ResolveBinary(p.Command)
-	if err != nil {
-		return harness.SigninBeginResult{}, err
-	}
-	cmd := exec.Command(bin, "auth", "login", provider, "--no-browser")
-	pending, err := harness.StartPTYSignin(ctx, cmd, p.rpcTimeout(), "Pi")
-	if err != nil {
-		return harness.SigninBeginResult{}, err
-	}
-	return harness.SigninBeginResult{Pending: pending}, nil
-}
-
-// SigninToken は API キーを Pi の auth.json に `{"type":"api_key","key":…}` で書く。
-func (p *Pi) SigninToken(_ context.Context, provider, token string) error {
-	if provider == "" {
-		return harness.Errorf(harness.KindInvalidParam, "Pi のトークン登録には provider の指定が必要です")
-	}
-	provider, err := harness.ValidateProvider(provider)
-	if err != nil {
-		return err
-	}
-	token, err = harness.ValidateToken(token)
-	if err != nil {
-		return err
-	}
-	if _, err := harness.ResolveBinary(p.Command); err != nil {
-		return err
-	}
-	path, err := p.authPath()
-	if err != nil {
-		return err
-	}
-	p.authMu.Lock()
-	defer p.authMu.Unlock()
-	m, err := harness.ReadJSONObject(path)
-	if err != nil {
-		return err
-	}
-	entry, err := json.Marshal(map[string]string{"type": "api_key", "key": token})
-	if err != nil {
-		return harness.Errorf(harness.KindProtocol, "認証ファイルを書き出せません")
-	}
-	m[provider] = entry
-	return harness.WriteJSONFile0600(path, m)
+	return filepath.Join(home, ".pi", "agent")
 }
 
 // Start は `pi --mode rpc` を起動し、get_state と prompt を送る。
+// 設定はユーザーの pi-config（~/.pi/agent）を --agent-dir で明示して読み込む。
 func (p *Pi) Start(req harness.RunRequest) (*harness.Run, error) {
 	bin, err := harness.ResolveBinary(p.Command)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(bin, append(buildRunArgs(req), p.ExtraArgs...)...)
+	args := buildRunArgs(req)
+	if dir := p.agentDir(); dir != "" {
+		args = append([]string{"--agent-dir", dir}, args...)
+	}
+	cmd := exec.Command(bin, append(args, p.ExtraArgs...)...)
 	cmd.Dir = req.Cwd
 	proc, err := harness.Start(cmd, harness.Pipes{Stdin: true, Stdout: true, Stderr: true})
 	if err != nil {
@@ -159,35 +98,6 @@ func (p *Pi) rpcTimeout() time.Duration {
 		return p.RPCTimeout
 	}
 	return defaultRPCTimeout
-}
-
-// authPath は auth.json の場所（PI_CODING_AGENT_DIR → ~/.pi/agent/auth.json）。
-func (p *Pi) authPath() (string, error) {
-	if p.AuthPath != "" {
-		return p.AuthPath, nil
-	}
-	if dir := os.Getenv("PI_CODING_AGENT_DIR"); dir != "" {
-		return filepath.Join(expandTilde(dir), "auth.json"), nil
-	}
-	home := os.Getenv("HOME")
-	if home == "" {
-		return "", harness.Errorf(harness.KindIO, "ホームディレクトリ（HOME）を特定できませんでした")
-	}
-	return filepath.Join(home, ".pi", "agent", "auth.json"), nil
-}
-
-func expandTilde(p string) string {
-	home := os.Getenv("HOME")
-	if home == "" {
-		return p
-	}
-	if p == "~" {
-		return home
-	}
-	if rest, ok := strings.CutPrefix(p, "~/"); ok {
-		return filepath.Join(home, rest)
-	}
-	return p
 }
 
 type lineResult struct {

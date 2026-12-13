@@ -10,7 +10,6 @@ import { t, type Lang } from "../src/core";
 import type {
   AiModel,
   AiModelsResponse,
-  AiSigninStatusResponse,
   ChatDone,
   ChatSendResponse,
   ConnWelcome,
@@ -188,12 +187,6 @@ describe("Issue #49: 発言の編集・再送信（rewind）", () => {
         const res: AiModelsResponse = { models: DEFAULT_MODELS[h] ?? [] };
         return Promise.resolve(res);
       }
-      if (type === "ai.signin.status") {
-        const res: AiSigninStatusResponse = {
-          statuses: [{ harness: "pi", provider: "anthropic", signedIn: true }],
-        };
-        return Promise.resolve(res);
-      }
       if (type === "chat.send") {
         const res: ChatSendResponse = { runId: "run-rewind-1", harnessContextFresh: true };
         return Promise.resolve(res);
@@ -214,7 +207,6 @@ describe("Issue #49: 発言の編集・再送信（rewind）", () => {
       getActiveRuns: () => [],
       getHistoryMessages: () => history,
       reloadHistory,
-      onOpenSignin: vi.fn(),
       onOpenFile: vi.fn(),
       onFocusThread: vi.fn(),
     });
@@ -331,11 +323,6 @@ describe("Issue #49: 発言の編集・再送信（rewind）", () => {
         const h = (data as { harness: HarnessKind }).harness;
         return Promise.resolve({ models: DEFAULT_MODELS[h] ?? [] });
       }
-      if (type === "ai.signin.status") {
-        return Promise.resolve({
-          statuses: [{ harness: "pi", provider: "anthropic", signedIn: true }],
-        });
-      }
       if (type === "chat.send") {
         return new Promise<ChatSendResponse>((r) => {
           resolveSend = r;
@@ -382,8 +369,8 @@ describe("Issue #49: 発言の編集・再送信（rewind）", () => {
     expect(ctx.dom.threadEl.querySelector('[data-seq="3"]')).toBeNull();
     expect(ctx.dom.threadEl.querySelector('[data-seq="4"]')).toBeNull();
 
-    // 「このハーネスはこれまでの会話を知りません」が表示され、hist.load で取り直す
-    expect(ctx.dom.composerEl.textContent).toContain(t("ja", "chat.harnessFresh"));
+    // ハーネス未記憶の警告は出さず、hist.load で取り直す
+    expect(ctx.dom.composerEl.querySelector('[data-role="chat-harness-fresh"]')).toBeNull();
     expect(ctx.reloadHistory).toHaveBeenCalledTimes(1);
   });
 
@@ -487,16 +474,6 @@ describe("Issue #49: 発言の編集・再送信（rewind）", () => {
             emit(makeEnvelope(type, { models: DEFAULT_MODELS[h] ?? [] }, { ref: id }));
             return;
           }
-          if (type === "ai.signin.status") {
-            emit(
-              makeEnvelope(
-                type,
-                { statuses: [{ harness: "pi", provider: "anthropic", signedIn: true }] },
-                { ref: id },
-              ),
-            );
-            return;
-          }
           if (type === "hist.load") {
             const res: HistLoadResponse = {
               messages: [...serverMessages].reverse(),
@@ -583,7 +560,6 @@ describe("Issue #49: 発言の編集・再送信（rewind）", () => {
       getActiveRuns: () => [],
       getHistoryMessages: () => historyView.getMessages(),
       reloadHistory: () => historyView.reload(),
-      onOpenSignin: vi.fn(),
       onOpenFile: vi.fn(),
       onFocusThread: vi.fn(),
     });

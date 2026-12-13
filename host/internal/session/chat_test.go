@@ -191,7 +191,7 @@ func TestChatAbnormalEndingsSavePartialAndDoNotRetry(t *testing.T) {
 	h.push(plan{steps: []step{text("失敗前1"), done(harness.Failed(protocol.ErrorCodeHarnessUnavailable, "異常終了", nil))}})
 	h.push(plan{steps: []step{text("切断前2")}, drop: true})
 	h.push(plan{err: harness.Errorf(harness.KindCLINotFound, "pi")})
-	h.push(plan{err: harness.Errorf(harness.KindNotSignedIn, "")})
+	h.push(plan{err: harness.Errorf(harness.KindSpawn, "pi")})
 	f := newFixture(t, h)
 	cases := []struct {
 		code  protocol.ErrorCode
@@ -200,7 +200,7 @@ func TestChatAbnormalEndingsSavePartialAndDoNotRetry(t *testing.T) {
 		{protocol.ErrorCodeHarnessUnavailable, protocol.PartList{{Kind: protocol.PartKindText, Text: "失敗前1"}}},
 		{protocol.ErrorCodeHarnessUnavailable, protocol.PartList{{Kind: protocol.PartKindText, Text: "切断前2"}}},
 		{protocol.ErrorCodeHarnessUnavailable, protocol.PartList{}},
-		{protocol.ErrorCodeHarnessNotSignedIn, protocol.PartList{}},
+		{protocol.ErrorCodeHarnessUnavailable, protocol.PartList{}},
 	}
 	for i, c := range cases {
 		res := f.send(pi, "送信")
@@ -234,14 +234,6 @@ func TestChatSendRejectsWithoutCreatingHistory(t *testing.T) {
 		}
 	}
 	check("unregistered", f.sendReq(protocol.HarnessKind("unregistered"), "x"), protocol.ErrorCodeHarnessUnavailable)
-	h.signedIn = false
-	check("not signed in", f.sendReq(pi, "x"), protocol.ErrorCodeHarnessNotSignedIn)
-	h.statusErr = harness.Errorf(harness.KindCLINotFound, "pi")
-	check("cli not found", f.sendReq(pi, "x"), protocol.ErrorCodeHarnessUnavailable)
-	h.statusErr = harness.Errorf(harness.KindNotSignedIn, "")
-	check("status not signed in", f.sendReq(pi, "x"), protocol.ErrorCodeHarnessNotSignedIn)
-	h.statusErr = nil
-	h.signedIn = true
 	check("empty text", f.sendReq(pi, "  \n"), protocol.ErrorCodeInvalidParam)
 	p := f.sendReq(pi, "x")
 	p.Model = " "

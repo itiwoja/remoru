@@ -19,14 +19,6 @@ type Harness interface {
 	Kind() protocol.HarnessKind
 	// Models は使えるモデルと effort の段階を返す。
 	Models(ctx context.Context) ([]protocol.AiModel, error)
-	// SigninStatus はサインインの状態を返す（Pi はプロバイダごとに 1 件ずつ）。
-	SigninStatus(ctx context.Context) ([]protocol.HarnessStatus, error)
-	// SigninBegin はブラウザでのログインを始め、認証 URL などを返す。
-	// すでにサインイン済みなら始めずに AlreadySignedIn を返す。
-	// ctx が終わると、開始中でも完了待ちでも子プロセスを止めて終わる（Pending.Done に Cancelled）。
-	SigninBegin(ctx context.Context, provider string) (SigninBeginResult, error)
-	// SigninToken は API キーかトークンを CLI の保存先へ登録する。
-	SigninToken(ctx context.Context, provider, token string) error
 	// Start は実行を始める。終わり方によらず Run.Done に 1 回だけ結果が届く。
 	Start(req RunRequest) (*Run, error)
 }
@@ -139,8 +131,6 @@ type Kind int
 const (
 	// CLI が PATH に見つからない
 	KindCLINotFound Kind = iota + 1
-	// サインインしていない
-	KindNotSignedIn
 	// 子プロセスを起動できない
 	KindSpawn
 	// 子プロセスとの入出力に失敗した
@@ -151,8 +141,6 @@ const (
 	KindCommandFailed
 	// パラメータが不正
 	KindInvalidParam
-	// サインイン URL の期限が切れた
-	KindSigninExpired
 )
 
 // Error はハーネス操作のエラー。
@@ -172,8 +160,6 @@ func (e *Error) Error() string {
 	switch e.Kind {
 	case KindCLINotFound:
 		return fmt.Sprintf("ハーネスの CLI（%s）が見つかりません", e.Msg)
-	case KindNotSignedIn:
-		head = "ハーネスにサインインしていません"
 	case KindSpawn:
 		head = "ハーネスの起動に失敗しました"
 	case KindIO:
@@ -184,8 +170,6 @@ func (e *Error) Error() string {
 		head = "ハーネスがエラーを返しました"
 	case KindInvalidParam:
 		head = "パラメータが不正です"
-	case KindSigninExpired:
-		head = "サインイン URL の有効期限が切れました"
 	}
 	msg := e.Msg
 	if e.Err != nil {
@@ -205,9 +189,7 @@ func (e *Error) Unwrap() error { return e.Err }
 // Code はプロトコルのエラーコード。
 func (e *Error) Code() protocol.ErrorCode {
 	switch e.Kind {
-	case KindNotSignedIn:
-		return protocol.ErrorCodeHarnessNotSignedIn
-	case KindInvalidParam, KindSigninExpired:
+	case KindInvalidParam:
 		return protocol.ErrorCodeInvalidParam
 	default:
 		return protocol.ErrorCodeHarnessUnavailable
@@ -219,8 +201,6 @@ func (e *Error) SafeMessage() string {
 	switch e.Kind {
 	case KindCLINotFound:
 		return "ハーネスの CLI が見つかりません"
-	case KindNotSignedIn:
-		return "ハーネスにサインインしていません"
 	case KindSpawn:
 		return "ハーネスの起動に失敗しました"
 	case KindIO:
@@ -228,11 +208,9 @@ func (e *Error) SafeMessage() string {
 	case KindProtocol:
 		return "ハーネスからの応答を解釈できませんでした"
 	case KindCommandFailed:
-		return "ハーネスの認証コマンドが失敗しました"
+		return "ハーネスのコマンドが失敗しました"
 	case KindInvalidParam:
-		return "サインインのパラメータが不正です"
-	case KindSigninExpired:
-		return "サインイン URL の有効期限が切れました"
+		return "パラメータが不正です"
 	}
 	return "ハーネスの処理に失敗しました"
 }

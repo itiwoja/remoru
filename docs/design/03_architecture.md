@@ -39,8 +39,8 @@ flowchart LR
 | 保存 | SQLite（`modernc.org/sqlite`。cgo なし）。[04](04_data.md) |
 | ID | ULID（`github.com/oklog/ulid/v2`） |
 | git | git CLI を子プロセスで呼ぶ（clone・worktree） |
-| ハーネス共通 | interface `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、サインイン状態。ハーネスを足すときはこれを1つ実装する |
-| Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`、effort は `--thinking`（モデルの `thinkingLevelMap`）。URL サインインは PTY（`github.com/creack/pty`）で動かす |
+| ハーネス共通 | interface `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧。ハーネスを足すときはこれを1つ実装する |
+| Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`、effort は `--thinking`（モデルの `thinkingLevelMap`）。使えるツールは Pi の標準に任せるが、検索は `rg` 拡張を標準として組み込みの `grep` を `--exclude-tools` で外し、MCP は `--no-mcp` で全部無効にする。設定ディレクトリはユーザーの pi-config（`~/.pi/agent`）を `--agent-dir` で明示する |
 | ハーネスの中断 | SIGTERM のあと、5 秒待って SIGKILL |
 | シェル | `os/exec`。`Setpgid` でプロセスグループを作って起動する |
 | ファイルの変化 | AI・シェルの実行の前と後にワークツリーを走査し（`.git` を除く。シンボリックリンクはたどらない）、大きさ・更新時刻・inode が変わったファイルの SHA-256 を比べる。同じセッションで実行が重なったら前の状態を共有する。fsnotify は Linux でサブディレクトリまで監視できず、ディレクトリごとに監視を足す仕組みが要るので使わない |
@@ -63,7 +63,7 @@ flowchart LR
 | `host/internal/token` | ペアリングトークンの生成・保存・照合（`serve` と `token` が使う） |
 | `host/internal/dispatch` | 処理が共有する口：応答とイベントの送り先、実行の中断、セッションごとの開始と排他（巻き戻し・削除の最中に実行を始めさせない）、ファイルの変化の収集 |
 | `host/internal/session` | リクエストの振り分け（ディスパッチャ）、セッションごとの AI の取りまとめ、中断、履歴保存の指示 |
-| `host/internal/harness` | interface `Harness` と実装（下位パッケージ `pi`）、子プロセスの停止、`ai.models`・`ai.signin.*` の処理、サインインの仲介（`pi auth login` を PTY で起動し、URL を取り出す。同じ対象のログインが重なったら古いほうを止める） |
+| `host/internal/harness` | interface `Harness` と実装（下位パッケージ `pi`）、子プロセスの停止、`ai.models` の処理 |
 | `host/internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
 | `host/internal/gitops` | clone・worktree・削除、失敗理由の整形 |
 | `host/internal/filesvc` | ファイルの読み書き、変更の監視、保存時の衝突判定 |
@@ -88,14 +88,13 @@ flowchart LR
 | `chat/` | チャット：入力・送信・中断・モデル選択・巻き戻し、履歴の表示 |
 | `files/` | ファイル：ツリー・エディタ・差分・保存時の衝突 |
 | `shell/` | `!` の実行と出力 |
-| `ai-signin/` | AI のサインイン |
 | `styles/` | CSS |
 
 ## 動き方
 
 - ホストは1プロセス。子プロセスはハーネス（Pi）・git・シェルだけで、ほかは goroutine
 - DB への書き込みは1つの接続に集めて順に行う（[04 の決まり](04_data.md#決まり)）
-- ディスパッチャは `repo.*`・`tree.*` と `chat.send` を専用キューで順に処理し（git やサインイン確認を待つ間もほかを止めない）、`chat.abort` を含むほかはその場で処理する。`chat.send` を削除と直列化するのは、サインイン確認の途中に `tree.delete`・`repo.delete` が走って中断対象から漏れないようにするため
+- ディスパッチャは `repo.*`・`tree.*` と `chat.send` を専用キューで順に処理し（git を待つ間もほかを止めない）、`chat.abort` を含むほかはその場で処理する。`chat.send` を削除と直列化するのは、`tree.delete`・`repo.delete` が走る前に実行を始めさせないため
 - 履歴はチャンクを受け取ってから 500ms 以内に保存する（続けて来た本文はまとめて1回で書く）。クラッシュで失うのは最後の 500ms 分まで
 - ホストの起動時、`status: running` のまま残っているメッセージを `interrupted` に直す
 - クライアントの切断では AI・シェルの実行を止めない
@@ -114,7 +113,7 @@ flowchart LR
 | `~/remoru/repos/` | リポジトリの既定保存先 | 0755 |
 | `/etc/systemd/system/remoru.service` | unit。`User=<実行者>`、`ExecStart=remoru host serve`、`Restart=on-failure` | — |
 
-- AI のクレデンシャルは remoru のデータに置かない。Pi の保存先（[01](01_requirements.md#ai-サインイン)）に登録する
+- AI のクレデンシャルは remoru のデータに置かない（Pi のログインは Pi 自身の手順で行う）
 - `install` は実行者のログインシェルの `PATH` を unit の `Environment=PATH=` に書く。nvm や `~/.local/bin` に入れた CLI（pi）を systemd からも見つけるため
 - 待ち受けは `127.0.0.1:4649` と Tailscale の IPv4（`tailscale ip -4`）だけ。`0.0.0.0` では開かない。WebSocket は `/remoru`、それ以外のパスは Web の配信
 - 環境変数は次の3つと `PATH` だけ。`install` で `--port` / `--data-dir` を指定したら、unit の環境変数に書く
@@ -158,7 +157,7 @@ model = "anthropic/claude-sonnet-5-5"
 effort = "medium"    # 無ければ省く
 ```
 
-- 要求の `id` は、UI と接続タスクが共有するカウンタから振る（UI が応答の `ref` と対応させるため）。切断・接続先の変更で、応答を待っている要求はすべて失敗にする。期限は 30 秒、`ai.signin.*` だけ 90 秒（Web と同じ）
+- 要求の `id` は、UI と接続タスクが共有するカウンタから振る（UI が応答の `ref` と対応させるため）。切断・接続先の変更で、応答を待っている要求はすべて失敗にする。期限は 30 秒（Web と同じ）
 
 - `AUTH_FAILED` を受けても保存済みのトークンは消さず、SCR-002 にエラーを出して入れ直しを待つ
 - 生存の判定：最後に何か（ping を含む）を受け取ってから 70 秒（ホストの ping 30 秒×2＋余裕）受け取れなければ、切断として再接続する
@@ -236,7 +235,7 @@ effort = "medium"    # 無ければ省く
 2. （初回のみ）Tailscale の管理画面で MagicDNS と HTTPS 証明書を有効にする
 3. `remoru` を置いて `sudo remoru host install` を実行し、トークンと Web リンクを控える
 4. Web のリンクを開いてトークンを入れる（`token --link` のリンクなら不要）
-5. AI にサインインする（ホストでログイン済みの CLI はそのまま使えるので不要）
+5. Pi を使うなら、ホスト側で先にログインしておく（`pi auth login` など Pi 自身の手順）
 6. 常に使うなら、Windows の電源設定でスリープを切る（WSL2 のみ）
 
 ### 配布

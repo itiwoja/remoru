@@ -1,8 +1,7 @@
 import type { HarnessKind } from "../protocol.gen";
 
 /**
- * チャットがブラウザに残すもの：セッションごとのハーネス・モデル・推論の強さの選択（remoru.chat）と、
- * セッションの最初の送信がまだか（remoru.chat.fresh）。
+ * チャットがブラウザに残すもの：セッションごとのハーネス・モデル・推論の強さの選択（remoru.chat）。
  */
 
 export interface SavedChatSelection {
@@ -12,29 +11,6 @@ export interface SavedChatSelection {
 }
 
 const STORAGE_KEY = "remoru.chat";
-
-const FRESH_KEY = "remoru.chat.fresh";
-
-export function readFreshMap(): Map<string, boolean> {
-  const map = new Map<string, boolean>();
-  try {
-    const raw = JSON.parse(localStorage.getItem(FRESH_KEY) ?? "{}") as unknown;
-    if (raw && typeof raw === "object") {
-      for (const [k, v] of Object.entries(raw)) if (typeof v === "boolean") map.set(k, v);
-    }
-  } catch {
-    // 壊れた値は無視
-  }
-  return map;
-}
-
-export function writeFreshMap(map: Map<string, boolean>): void {
-  try {
-    localStorage.setItem(FRESH_KEY, JSON.stringify(Object.fromEntries(map)));
-  } catch {
-    // 保存できなくても動作は続ける
-  }
-}
 
 export function isHarnessKind(value: unknown): value is HarnessKind {
   return value === "pi";
