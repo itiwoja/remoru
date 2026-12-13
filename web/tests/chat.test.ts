@@ -454,12 +454,12 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       expect(ctx.transport.request).toHaveBeenCalledWith("chat.new", { sessionId: "sess-1" });
       expect(ctx.reloadHistory).toHaveBeenCalledTimes(1);
       expect(ctx.dom.inputEl.value).toBe("");
-      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "slash.newDone"));
+      expect(ctx.dom.composerEl.querySelector("[data-role=\"chat-slash-notice\"]")).toBeNull();
 
       expect(ctx.controller.submit("/resume")).toBe(true);
       await flushMicrotasks();
       expect(ctx.transport.request).toHaveBeenCalledWith("chat.resume", { sessionId: "sess-1", harness: "pi" });
-      expect(ctx.dom.composerEl.textContent).toContain(t("ja", "slash.resumeDone"));
+      expect(ctx.dom.composerEl.querySelector("[data-role=\"chat-slash-notice\"]")).toBeNull();
       expect(ctx.transport.request.mock.calls.filter(([type]) => type === "chat.send")).toHaveLength(0);
     });
 
