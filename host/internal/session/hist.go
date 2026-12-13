@@ -164,8 +164,8 @@ func (h *Hist) toHistMessage(ctx context.Context, sessionID string, m store.Mess
 		ExitCode: m.ExitCode, OutputBytes: m.OutputBytes, OutputTruncated: m.OutputTruncated,
 		CreatedAt: formatTime(m.CreatedAt),
 	}
-	// parts は assistant の chat だけに付ける
-	if m.Role == protocol.HistRoleAssistant && m.Kind == protocol.HistKindChat {
+	// parts は assistant の chat と compact だけに付ける
+	if m.Role == protocol.HistRoleAssistant && (m.Kind == protocol.HistKindChat || m.Kind == protocol.HistKindCompact) {
 		entries, err := h.dc.Store.ListParts(ctx, sessionID, m.Seq)
 		if err != nil {
 			return protocol.HistMessage{}, err

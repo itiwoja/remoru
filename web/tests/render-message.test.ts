@@ -148,3 +148,51 @@ describe("render-message: XSS", () => {
     expect((window as unknown as { __xss?: unknown }).__xss).toBeUndefined();
   });
 });
+
+describe("render-message: 会話の要約", () => {
+  const compaction: Part = { kind: "compaction", reason: "manual", summary: "<b>要約</b>", tokensBefore: 152000, tokensAfter: 31400 };
+
+  it("compaction パートは区切りのボタンで、押すと要約の本文（文字列）を開閉する", () => {
+    const el = buildPartElement(compaction, { msg });
+    const head = el.querySelector<HTMLButtonElement>("button.compaction-head")!;
+    expect(head.textContent).toBe(`${t("ja", "chat.compacted")} · 約 152k → 31k トークン`);
+    const body = el.querySelector<HTMLElement>(".compaction-body")!;
+    expect(body.hidden).toBe(true);
+    expect(body.textContent).toBe("<b>要約</b>");
+    expect(body.querySelector("b")).toBeNull();
+    head.click();
+    expect(body.hidden).toBe(false);
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    head.click();
+    expect(body.hidden).toBe(true);
+  });
+
+  it("Pi が自分から要約したときは別の文言。トークン数が分からなければ出さない", () => {
+    const el = buildPartElement({ ...compaction, reason: "threshold", tokensBefore: null, tokensAfter: null }, { msg });
+    expect(el.querySelector(".compaction-head")?.textContent).toBe(t("ja", "chat.compactedAuto"));
+    const partial = buildPartElement({ ...compaction, tokensBefore: 900, tokensAfter: null }, { msg });
+    expect(partial.querySelector(".compaction-head")?.textContent).toContain("約 900 → ? トークン");
+  });
+
+  it("要約だけの実行（kind: compact）は、結果・実行中・失敗・停止をカードに出し、指示の文は出さない", () => {
+    const base: HistMessage = { ...aiMessage("コードに絞る", null), kind: "compact" };
+    const done = buildMessageElement({ ...base, parts: [compaction] }, { msg });
+    expect(done.dataset.kind).toBe("compact");
+    expect(done.querySelector("button.compaction-head")).not.toBeNull();
+    expect(done.textContent).not.toContain("コードに絞る");
+
+    const running = buildMessageElement({ ...base, status: "running", parts: [] }, { msg });
+    expect(running.textContent).toBe(t("ja", "chat.compactRunning"));
+    expect(running.querySelector('[role="status"]')).not.toBeNull();
+    const failed = buildMessageElement({ ...base, status: "failed", parts: [] }, { msg });
+    expect(failed.textContent).toBe(t("ja", "chat.compactFailed"));
+    expect(failed.querySelector('[data-state="failed"]')).not.toBeNull();
+    const aborted = buildMessageElement({ ...base, status: "interrupted", parts: [] }, { msg });
+    expect(aborted.textContent).toBe(t("ja", "chat.compactAborted"));
+  });
+
+  it("AI の返答の途中の compaction パートも同じカードで描く", () => {
+    const el = buildMessageElement(aiMessage("", [{ kind: "text", text: "前" }, { ...compaction, reason: "overflow" }, { kind: "text", text: "後" }]), { msg });
+    expect(Array.from(el.children).map((c) => (c as HTMLElement).dataset.partKind)).toEqual(["text", "compaction", "text"]);
+  });
+});

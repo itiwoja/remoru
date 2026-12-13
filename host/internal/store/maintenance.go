@@ -376,6 +376,8 @@ func exportParts(ctx context.Context, tx *sql.Tx, m Message, w *bufio.Writer) er
 			fmt.Fprintf(w, "\n- %s: %s（%s）\n", p.Name, p.Summary, p.State)
 		case protocol.PartKindFileEdit:
 			fmt.Fprintf(w, "\n- %s +%d -%d\n", p.Path, p.Added, p.Removed)
+		case protocol.PartKindCompaction:
+			fmt.Fprintf(w, "\n（会話を要約しました: %s）\n\n%s\n", p.Reason, p.Summary)
 		}
 	}
 	return rows.Err()

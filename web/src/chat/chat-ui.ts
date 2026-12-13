@@ -24,6 +24,8 @@ import type {
   AiModels,
   AiModelsResponse,
   ChatAbort,
+  ChatCompact,
+  ChatCompactResponse,
   ChatSend,
   ChatSendResponse,
   Envelope,
@@ -62,6 +64,9 @@ export interface ChatUiOptions {
   effortMenu: HTMLElement;
   modelTextEl: HTMLElement;
   effortTextEl: HTMLElement;
+  /** 入力欄の「要約」ボタン（`chat.compact`）。無ければ要約を出さない */
+  compactBtn?: HTMLButtonElement | null;
+  compactLabelEl?: HTMLElement | null;
   getLang: () => Lang;
   getSessionId: () => string | null;
   getRepoHarness: () => HarnessKind | null;
@@ -124,6 +129,8 @@ interface LiveChatRun {
   abortRequested: boolean;
   rewindFromSeq: number | null;
   pendingRewindEls: HTMLElement[];
+  /** 要約だけの実行 */
+  compact: boolean;
 }
 
 interface EditingState {
@@ -210,6 +217,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     modelTextEl,
     effortTextEl,
   } = options;
+  const compactBtn = options.compactBtn ?? null;
+  const compactLabelEl = options.compactLabelEl ?? null;
 
   const ac = new AbortController();
   const { signal } = ac;
@@ -810,6 +819,36 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     }
   }
 
+  /** 要約を押せないわけ（押せるなら null）。docs/design/01_requirements.md「会話の要約」 */
+  function compactBlockReason(): Key | null {
+    if (!options.isConnected()) return "chat.compactOffline";
+    if (activeRun !== null || isShellAbortActive()) return "chat.compactBusy";
+    if (!currentSessionId || !getSelection()) return "chat.compactTitle";
+    // Pi との会話があるか。Web はハーネス側の会話 ID を持たないので、AI の返答が履歴にあるかで見る
+    const hasConversation = options
+      .getHistoryMessages()
+      .some((m) => m.role === "assistant" && m.kind === "chat");
+    if (!hasConversation) return "chat.compactNoConversation";
+    return null;
+  }
+
+  function syncCompactBtn(): void {
+    if (!compactBtn) return;
+    const reason = compactBlockReason();
+    compactBtn.disabled = reason !== null || isShellMode();
+    const title = msg(reason ?? "chat.compactTitle");
+    compactBtn.title = title;
+    compactBtn.setAttribute("aria-label", title);
+    if (compactLabelEl) compactLabelEl.textContent = msg("chat.compact");
+  }
+
+  /** 表示中のスレッドで動いている要約があるか（再接続で取り戻した実行の見た目を決める） */
+  function hasRunningCompact(): boolean {
+    return options
+      .getHistoryMessages()
+      .some((m) => m.kind === "compact" && m.role === "assistant" && m.status === "running");
+  }
+
   function canSubmitText(text: string): boolean {
     if (!options.isConnected()) return false;
     if (isComposing) return false;
@@ -822,6 +861,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   }
 
   function syncComposerState(): void {
+    syncCompactBtn();
     const shell = isShellMode();
     effortEl.hidden = shell;
     if (shell) {
@@ -882,6 +922,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     userText: string | null,
     rewindFromSeq: number | null = null,
     pendingRewindEls: HTMLElement[] = [],
+    compact = false,
   ): LiveChatRun {
     isMutatingThread = true;
     let userBubbleEl: HTMLElement | null = null;
@@ -910,6 +951,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       cardEl.dataset.chatLive = "1";
       cardEl.dataset.sessionId = sessionId;
       cardEl.dataset.runId = runId ?? "";
+      if (compact) cardEl.dataset.compact = "1";
 
       thinkingEl = document.createElement("div");
       thinkingEl.className = "thinking";
@@ -928,7 +970,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
       thinkLabelEl = document.createElement("div");
       thinkLabelEl.className = "think-label";
-      thinkLabelEl.textContent = msg("chat.thinking");
+      thinkLabelEl.textContent = msg(compact ? "chat.compactRunning" : "chat.thinking");
       const dots = document.createElement("span");
       dots.className = "think-dots";
       dots.setAttribute("aria-hidden", "true");
@@ -960,6 +1002,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       abortRequested: false,
       rewindFromSeq,
       pendingRewindEls,
+      compact,
     };
   }
 
@@ -1177,51 +1220,97 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
           }
         }
 
-        run.runId = res.runId;
-        run.cardEl.dataset.runId = res.runId;
-        notifier.track(res.runId);
-        renderNotices();
-
-        if (run.abortPending) {
-          run.abortPending = false;
-          sendAbortRequest(run);
-        } else {
-          syncComposerState();
-        }
+        markRunStarted(run, res.runId);
 
         if (run.rewindFromSeq !== null && activeRun === run) {
           options.reloadHistory();
         }
       })
-      .catch((err) => {
+      .catch((err) => failRunStart(run, err));
+
+    return true;
+  }
+
+  /** 実行の受け付け（runId）が届いた */
+  function markRunStarted(run: LiveChatRun, runId: string): void {
+    run.runId = runId;
+    run.cardEl.dataset.runId = runId;
+    notifier.track(runId);
+    renderNotices();
+
+    if (run.abortPending) {
+      run.abortPending = false;
+      sendAbortRequest(run);
+    } else {
+      syncComposerState();
+    }
+  }
+
+  /** 実行を始められなかった。ライブカードを消し、巻き戻しで隠したものを戻してエラーを出す */
+  function failRunStart(run: LiveChatRun, err: unknown): void {
+    if (disposed) return;
+    if (!isTrackedRun(run)) return;
+
+    const wasCurrent = activeRun === run;
+    untrackRun(run);
+    removeLiveElements(run);
+
+    if (run.pendingRewindEls.length > 0) {
+      isMutatingThread = true;
+      try {
+        for (const el of run.pendingRewindEls) {
+          el.hidden = false;
+          delete el.dataset.rewindPending;
+        }
+        run.pendingRewindEls = [];
+      } finally {
+        isMutatingThread = false;
+      }
+    }
+
+    if (!wasCurrent) return;
+
+    const errBody = extractErrorBody(err);
+    runOutcome = { status: "failed", error: errBody };
+    renderNotices();
+    syncComposerState();
+  }
+
+  /** 入力欄の「要約」ボタン。そのスレッドの Pi の会話を要約する（chat.compact） */
+  function submitCompact(): boolean {
+    if (isShellMode() || compactBlockReason() !== null) return false;
+    const selection = getSelection();
+    if (!selection || !currentSessionId) return false;
+    const sessionId = currentSessionId;
+
+    if (editingState) {
+      cancelEdit();
+    }
+    runOutcome = null;
+    truncatedNotice = false;
+    localNotice = null;
+    notifier.requestPermissionIfNeeded();
+
+    const run = createLiveRun(sessionId, null, selection.harness, null, null, [], true);
+    activeRun = run;
+    renderNotices();
+    syncComposerState();
+
+    const payload: ChatCompact = {
+      sessionId,
+      harness: selection.harness,
+      model: selection.model,
+      effort: selection.effort,
+      instructions: null,
+    };
+    void transport
+      .request<ChatCompactResponse>("chat.compact", payload)
+      .then((res) => {
         if (disposed) return;
         if (!isTrackedRun(run)) return;
-
-        const wasCurrent = activeRun === run;
-        untrackRun(run);
-        removeLiveElements(run);
-
-        if (run.pendingRewindEls.length > 0) {
-          isMutatingThread = true;
-          try {
-            for (const el of run.pendingRewindEls) {
-              el.hidden = false;
-              delete el.dataset.rewindPending;
-            }
-            run.pendingRewindEls = [];
-          } finally {
-            isMutatingThread = false;
-          }
-        }
-
-        if (!wasCurrent) return;
-
-        const errBody = extractErrorBody(err);
-        runOutcome = { status: "failed", error: errBody };
-        renderNotices();
-        syncComposerState();
-      });
-
+        markRunStarted(run, res.runId);
+      })
+      .catch((err) => failRunStart(run, err));
     return true;
   }
 
@@ -1249,7 +1338,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     const remote = remoteActiveRunsBySession.get(currentSessionId);
     if (!remote || remote.kind !== "chat") return;
 
-    const run = createLiveRun(remote.sessionId, remote.runId, selectedHarness, null);
+    const run = createLiveRun(remote.sessionId, remote.runId, selectedHarness, null, null, [], hasRunningCompact());
     activeRun = run;
     syncComposerState();
   }
@@ -1302,7 +1391,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
       let run = activeRun && activeRun.runId === chunk.runId ? activeRun : null;
       if (!run && activeRun === null) {
-        run = createLiveRun(chunk.sessionId, chunk.runId, selectedHarness, null);
+        run = createLiveRun(chunk.sessionId, chunk.runId, selectedHarness, null, null, [], hasRunningCompact());
         activeRun = run;
         syncComposerState();
       }
@@ -1470,10 +1559,51 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         editBtn.disabled = !canAct;
         resendBtn.disabled = !canAct;
       }
+      enhanceAiMessages(copyLabel);
       applyHttpFeatureGuard(threadEl, currentPlainHttp(), lang);
     } finally {
       isMutatingThread = false;
     }
+  }
+
+  /** 履歴の AI の返答（本文があるもの）の下にコピーボタンを付ける。実行中のライブカードには付けない */
+  function enhanceAiMessages(copyLabel: string): void {
+    for (const card of Array.from(threadEl.querySelectorAll<HTMLElement>(".msg-ai[data-seq]"))) {
+      if (card.dataset.kind !== "chat") continue;
+      if (!card.querySelector(':scope > [data-part-kind="text"]')) continue;
+      let copyBtn = card.querySelector<HTMLButtonElement>(':scope > .msg-actions > button[data-action="copy"]');
+      if (!copyBtn) {
+        const actions = document.createElement("div");
+        actions.className = "msg-actions";
+        copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "msg-action";
+        copyBtn.dataset.action = "copy";
+        copyBtn.appendChild(iconCopy());
+        const feedback = document.createElement("span");
+        feedback.className = "msg-copy-feedback";
+        feedback.setAttribute("role", "status");
+        feedback.setAttribute("aria-live", "polite");
+        feedback.hidden = true;
+        actions.append(copyBtn, feedback);
+        card.appendChild(actions);
+      }
+      if (!copyBtn.classList.contains("done")) {
+        copyBtn.title = copyLabel;
+        copyBtn.setAttribute("aria-label", copyLabel);
+      }
+    }
+  }
+
+  /** コピーする文字列。AI の返答は本文だけ（作業の行・ファイルのカードは含めない） */
+  function copyTextOf(wrap: HTMLElement | null): string {
+    if (!wrap) return "";
+    if (wrap.classList.contains("msg-ai")) {
+      return Array.from(wrap.querySelectorAll<HTMLElement>(':scope > [data-part-kind="text"]'))
+        .map((el) => el.textContent ?? "")
+        .join("\n\n");
+    }
+    return wrap.querySelector<HTMLElement>(".msg-user")?.textContent ?? "";
   }
 
   function startEdit(wrap: HTMLElement): void {
@@ -1583,10 +1713,9 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
   async function handleCopyClick(btn: HTMLButtonElement): Promise<void> {
     if (btn.disabled || currentPlainHttp()) return;
-    const wrap = btn.closest<HTMLElement>(".msg-user-wrap");
-    const bubble = wrap?.querySelector<HTMLElement>(".msg-user");
-    const text = bubble?.textContent ?? "";
-    const feedback = wrap?.querySelector<HTMLElement>(".msg-copy-feedback") ?? null;
+    const wrap = btn.closest<HTMLElement>(".msg-user-wrap, .msg-ai");
+    const text = copyTextOf(wrap);
+    const feedback = btn.parentElement?.querySelector<HTMLElement>(".msg-copy-feedback") ?? null;
 
     try {
       if (!navigator.clipboard?.writeText) {
@@ -1654,6 +1783,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     ensureActiveRunRemounted();
     enhanceUserMessages();
     renderNotices();
+    syncCompactBtn();
   });
   threadObserver.observe(threadEl, { childList: true, subtree: true });
 
@@ -1772,6 +1902,14 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       e.preventDefault();
       const item = slashItems[Number(btn.dataset.index)];
       if (item) applySlashSuggestion(item);
+    },
+    { signal },
+  );
+
+  compactBtn?.addEventListener(
+    "click",
+    () => {
+      submitCompact();
     },
     { signal },
   );
@@ -1991,7 +2129,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     setLang(lang) {
       langOverride = lang;
       if (activeRun) {
-        activeRun.thinkLabelEl.textContent = msg("chat.thinking");
+        activeRun.thinkLabelEl.textContent = msg(activeRun.compact ? "chat.compactRunning" : "chat.thinking");
         const dots = document.createElement("span");
         dots.className = "think-dots";
         dots.setAttribute("aria-hidden", "true");

@@ -28,6 +28,13 @@ type fileEditData struct {
 	Removed uint64 `json:"removed"`
 }
 
+type compactionData struct {
+	Reason       protocol.CompactionReason `json:"reason"`
+	Summary      string                    `json:"summary"`
+	TokensBefore *uint64                   `json:"tokensBefore"`
+	TokensAfter  *uint64                   `json:"tokensAfter"`
+}
+
 func encodePart(p protocol.Part) (string, error) {
 	var v any
 	switch p.Kind {
@@ -37,6 +44,8 @@ func encodePart(p protocol.Part) (string, error) {
 		v = toolData{p.ToolID, p.Name, p.Summary, p.State}
 	case protocol.PartKindFileEdit:
 		v = fileEditData{p.Path, p.Added, p.Removed}
+	case protocol.PartKindCompaction:
+		v = compactionData{p.Reason, p.Summary, p.TokensBefore, p.TokensAfter}
 	default:
 		return "", fmt.Errorf("%w: part kind %q", ErrInvalid, p.Kind)
 	}
@@ -62,6 +71,13 @@ func decodePart(kind protocol.PartKind, data string) (protocol.Part, error) {
 		var v fileEditData
 		err := json.Unmarshal(b, &v)
 		return protocol.Part{Kind: kind, Path: v.Path, Added: v.Added, Removed: v.Removed}, err
+	case protocol.PartKindCompaction:
+		var v compactionData
+		err := json.Unmarshal(b, &v)
+		if v.Reason == "" {
+			v.Reason = protocol.CompactionManual
+		}
+		return protocol.Part{Kind: kind, Reason: v.Reason, Summary: v.Summary, TokensBefore: v.TokensBefore, TokensAfter: v.TokensAfter}, err
 	}
 	return protocol.Part{}, fmt.Errorf("store: unknown part kind %q", kind)
 }

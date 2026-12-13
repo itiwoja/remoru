@@ -63,6 +63,7 @@ export const iconCopy = () =>
     { tag: "rect", attrs: { x: "9", y: "9", width: "12", height: "12", rx: "2" } },
     "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1",
   ]);
+export const iconChevDown = () => createSvgIcon(["m6 9 6 6 6-6"], { cls: "chev-sm" });
 export const iconCheck = () => createSvgIcon(["M20 6 9 17l-5-5"]);
 export const iconEdit = () => createSvgIcon(["M12 20h9", "M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"]);
 export const iconResend = () =>

@@ -16,6 +16,7 @@ import type {
   Part,
   ToolState,
 } from "../src/protocol.gen";
+import { buildMessageElement } from "../src/core";
 import {
   mountChatUi,
   type ChatUiController,
@@ -99,6 +100,8 @@ function mountChatDom(): {
   effortMenu: HTMLElement;
   modelTextEl: HTMLElement;
   effortTextEl: HTMLElement;
+  compactBtn: HTMLButtonElement;
+  compactLabelEl: HTMLElement;
 } {
   document.body.innerHTML = `
     <main class="main" id="main">
@@ -109,6 +112,7 @@ function mountChatDom(): {
           <div class="composer-bar">
             <span class="shell-badge"><span id="shellBadgeLabel"></span> <small id="shellWhere"></small></span>
             <button class="tool-btn" id="attachBtn" type="button"></button>
+            <button class="tool-btn" id="compactBtn" type="button" disabled><span id="compactLabel"></span></button>
             <span class="spacer"></span>
             <div class="effort" id="effort">
               <button class="effort-btn" id="effortBtn" type="button" aria-haspopup="menu" aria-expanded="false">
@@ -132,6 +136,8 @@ function mountChatDom(): {
     effortMenu: document.getElementById("effortMenu")!,
     modelTextEl: document.getElementById("modelText")!,
     effortTextEl: document.getElementById("effortText")!,
+    compactBtn: document.getElementById("compactBtn") as HTMLButtonElement,
+    compactLabelEl: document.getElementById("compactLabel")!,
   };
 }
 
@@ -205,6 +211,9 @@ function setupChat(opts: HarnessSetupOptions = {}) {
     }
     if (type === "chat.abort") {
       return Promise.resolve({});
+    }
+    if (type === "chat.compact") {
+      return Promise.resolve({ runId: "run-c" });
     }
     return Promise.resolve({});
   });
@@ -1363,6 +1372,144 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       copyBtn.click();
       await flushMicrotasks();
       expect(writeText).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("AI の返答のコピーと会話の要約（chat.compact）", () => {
+    function appendHistory(ctx: ReturnType<typeof setupChat>, msgs: HistMessage[]): HTMLElement {
+      ctx.setHistory(msgs);
+      const inner = document.createElement("div");
+      inner.className = "thread-inner";
+      for (const m of msgs) inner.appendChild(buildMessageElement(m, { msg: (k) => t("ja", k) }));
+      ctx.dom.threadEl.replaceChildren(inner);
+      return inner;
+    }
+    const reply = makeMessage(2, {
+      parts: [
+        { kind: "text", text: "調べます" },
+        { kind: "tool", toolId: "t1", name: "bash", summary: "ls", state: "done" },
+        { kind: "text", text: "終わりました" },
+      ],
+    });
+
+    it("AI の返答の下にコピーボタンが付き、本文だけをコピーする（作業の行は含めない）", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      const ctx = setupChat();
+      activeController = ctx.controller;
+      await flushMicrotasks();
+      const inner = appendHistory(ctx, [makeMessage(1, { role: "user", content: "やって" }), reply]);
+      await flushMicrotasks();
+
+      const card = inner.querySelector<HTMLElement>('.msg-ai[data-seq="2"]')!;
+      const copyBtn = card.querySelector<HTMLButtonElement>(':scope > .msg-actions > button[data-action="copy"]')!;
+      expect(copyBtn.title).toBe(t("ja", "chat.copy"));
+      copyBtn.click();
+      await flushMicrotasks();
+      expect(writeText).toHaveBeenCalledWith("調べます\n\n終わりました");
+      expect(card.querySelector(".msg-copy-feedback")?.textContent).toBe(t("ja", "chat.copied"));
+    });
+
+    it("本文の無い返答・要約・実行中のライブカードにはコピーボタンを付けず、平文 HTTP では無効にする", async () => {
+      const ctx = setupChat({ plainHttp: true });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+      const toolOnly = makeMessage(3, { parts: [{ kind: "tool", toolId: "t", name: "bash", summary: "ls", state: "done" }] });
+      const compact = makeMessage(4, {
+        kind: "compact",
+        content: "",
+        parts: [{ kind: "compaction", reason: "manual", summary: "要約", tokensBefore: 10, tokensAfter: 2 }],
+      });
+      const inner = appendHistory(ctx, [reply, toolOnly, compact]);
+      await flushMicrotasks();
+      expect(inner.querySelector('[data-seq="3"] button[data-action="copy"]')).toBeNull();
+      expect(inner.querySelector('[data-seq="4"] button[data-action="copy"]')).toBeNull();
+      const btn = inner.querySelector<HTMLButtonElement>('[data-seq="2"] button[data-action="copy"]')!;
+      expect(btn.disabled).toBe(true);
+      expect(btn.title).toBe(t("ja", "conn.httpWarning"));
+    });
+
+    it("要約ボタンは AI の返答がまだ無い・シェルモード・切断中は押せず、title で理由を出す", async () => {
+      const ctx = setupChat();
+      activeController = ctx.controller;
+      await flushMicrotasks();
+      const btn = ctx.dom.compactBtn;
+      expect(ctx.dom.compactLabelEl.textContent).toBe(t("ja", "chat.compact"));
+      expect(btn.disabled).toBe(true);
+      expect(btn.title).toBe(t("ja", "chat.compactNoConversation"));
+
+      appendHistory(ctx, [reply]);
+      await flushMicrotasks();
+      expect(btn.disabled).toBe(false);
+      expect(btn.title).toBe(t("ja", "chat.compactTitle"));
+
+      ctx.dom.inputEl.value = "!ls";
+      ctx.dom.inputEl.dispatchEvent(new Event("input"));
+      expect(btn.disabled).toBe(true);
+      ctx.dom.inputEl.value = "";
+      ctx.dom.inputEl.dispatchEvent(new Event("input"));
+      expect(btn.disabled).toBe(false);
+
+      ctx.setConnected(false);
+      ctx.setLangFlag("ja");
+      expect(btn.disabled).toBe(true);
+      expect(btn.title).toBe(t("ja", "chat.compactOffline"));
+    });
+
+    it("押すと選んでいるモデルで chat.compact を送り、要約中は停止ボタンになり、終わると履歴を取り直す", async () => {
+      const ctx = setupChat();
+      activeController = ctx.controller;
+      await flushMicrotasks();
+      appendHistory(ctx, [reply]);
+      await flushMicrotasks();
+
+      ctx.dom.compactBtn.click();
+      await flushMicrotasks();
+      expect(ctx.transport.request).toHaveBeenCalledWith("chat.compact", {
+        sessionId: "sess-1",
+        harness: "pi",
+        model: "anthropic/claude-sonnet-4",
+        effort: "medium",
+        instructions: null,
+      });
+      const live = ctx.dom.threadEl.querySelector<HTMLElement>('[data-chat-live="1"]')!;
+      expect(live.dataset.compact).toBe("1");
+      expect(live.textContent).toContain(t("ja", "chat.compactRunning"));
+      expect(ctx.dom.sendBtn.dataset.action).toBe("chat-abort");
+      expect(ctx.dom.compactBtn.disabled).toBe(true);
+      expect(ctx.dom.compactBtn.title).toBe(t("ja", "chat.compactBusy"));
+
+      const chunk: ChatChunk = {
+        sessionId: "sess-1",
+        runId: "run-c",
+        part: { kind: "compaction", reason: "manual", summary: "要約の本文", tokensBefore: 152000, tokensAfter: 31000 },
+      };
+      ctx.transport.emit(makeEnvelope("chat.chunk", chunk));
+      expect(live.querySelector(".compaction-head")?.textContent).toContain("約 152k → 31k トークン");
+
+      const done: ChatDone = { sessionId: "sess-1", runId: "run-c", status: "completed", error: null, usage: null, truncated: false };
+      ctx.transport.emit(makeEnvelope("chat.done", done));
+      expect(ctx.reloadHistory).toHaveBeenCalled();
+      expect(ctx.dom.threadEl.querySelector('[data-chat-live="1"]')).toBeNull();
+      expect(ctx.dom.sendBtn.dataset.action).toBe("send");
+    });
+
+    it("chat.compact が断られたらライブカードを消してエラーを出す", async () => {
+      const ctx = setupChat();
+      activeController = ctx.controller;
+      await flushMicrotasks();
+      appendHistory(ctx, [reply]);
+      await flushMicrotasks();
+      const err: ErrorBody = { code: "INVALID_PARAM", message: "このスレッドにはまだ要約する会話がありません", details: null };
+      ctx.transport.request.mockImplementation((type: string) =>
+        type === "chat.compact" ? Promise.reject(err) : Promise.resolve({ models: DEFAULT_MODELS.pi }),
+      );
+      ctx.dom.compactBtn.click();
+      await flushMicrotasks();
+      expect(ctx.dom.threadEl.querySelector('[data-chat-live="1"]')).toBeNull();
+      const notice = ctx.dom.composerEl.querySelector('[data-role="chat-run-status"]')!;
+      expect(notice.getAttribute("data-status")).toBe("failed");
+      expect(ctx.dom.compactBtn.disabled).toBe(false);
     });
   });
 

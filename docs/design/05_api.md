@@ -83,7 +83,8 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `ai.login.cancel` | C→H | `loginId`。応答は空。終わっていたら何もしない |
 | `ai.commands` | C→H | `sessionId`。応答：`commands[]`（`name`（`/` なし。スキルは `skill:` 付き）・`description`・`source`（`extension` / `prompt` / `skill` など））。そのワークツリーで `/name` と打ってハーネスへ prompt として送れるものだけ（ハーネス組み込みの対話専用コマンドは含まない） |
 | `chat.send` | C→H | `sessionId`、`harness`、`model`、`effort`、`text`、`rewindFromSeq`（任意・null 可。指定するとその `seq` 以降の履歴を消して送り直す）。応答：`runId`、`harnessContextFresh`（このハーネスがこのスレッドで初めて使われるか、巻き戻しにより会話 ID を作り直したためそれまでの会話を知らないとき true） |
-| `chat.chunk` | H→C | `sessionId`、`runId`、`chunkIndex`、`part`。`part` は `{ kind: "text", text }`（本文の追加分）/ `{ kind: "tool", toolId, name, summary, state }`（作業の行。同じ `toolId` は上書き）/ `{ kind: "file_edit", path, added, removed }`。形は [04 のパート](04_data.md) と同じ |
+| `chat.compact` | C→H | `sessionId`、`harness`、`model`、`effort`、`instructions`（要約の方針の指示。null 可）。会話を要約する（[01](01_requirements.md#会話の要約compact)）。応答：`runId`。以後は `chat.send` と同じく `chat.chunk`（`compaction` パート）と `chat.done` が届き、`chat.abort` で止められる。そのスレッドにハーネスの会話が無いとき、AI が実行中のときは `INVALID_PARAM`。応答の前に `kind: compact`・`status: running` の assistant を履歴へ追記する |
+| `chat.chunk` | H→C | `sessionId`、`runId`、`chunkIndex`、`part`。`part` は `{ kind: "text", text }`（本文の追加分）/ `{ kind: "tool", toolId, name, summary, state }`（作業の行。同じ `toolId` は上書き）/ `{ kind: "file_edit", path, added, removed }` / `{ kind: "compaction", reason, summary, tokensBefore, tokensAfter }`（要約。追記）。形は [04 のパート](04_data.md) と同じ |
 | `chat.done` ★ | H→C | `sessionId`、`runId`、`status`（`completed` / `aborted` / `failed`）、`error`、`usage`（`input`・`output` のトークン数。取れなければ null）、`truncated`（[再同期](#再接続と再同期)のために貯めた `chat.chunk` を上限で省いたとき true） |
 | `chat.abort` | C→H | `runId` |
 | `shell.exec` | C→H | `sessionId`、`command`。応答：`runId` |
@@ -111,7 +112,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `file.read` | C→H | `sessionId`、`path`。応答：`path`、`rev`、`content`。`rev` は内容の SHA-256（16進）。2MB を超えるファイルは `INVALID_PARAM` |
 | `file.save` | C→H | `sessionId`、`path`、`baseRev`、`content` |
 | `file.changed` ★ | H→C | `sessionId`、`changes[]`（`path`・`rev`）。AI・シェルの実行が終わったときに、変わったパスをまとめて1回送る |
-| `hist.load` | C→H | `sessionId`。応答：直近 500 件の `messages[]`（各項目は [04 のメッセージ](04_data.md) と同じ形：`seq`・`role`・`kind`・`content`・`harness`・`model`・`effort`・`status`・`exitCode`・`outputBytes`・`outputTruncated`・`createdAt`。assistant の chat だけ `parts[]`（[04 のパート](04_data.md)）が付き、それ以外は null）、`oldestSeq`（メッセージが無ければ null）、`hasMore` |
+| `hist.load` | C→H | `sessionId`。応答：直近 500 件の `messages[]`（各項目は [04 のメッセージ](04_data.md) と同じ形：`seq`・`role`・`kind`・`content`・`harness`・`model`・`effort`・`status`・`exitCode`・`outputBytes`・`outputTruncated`・`createdAt`。assistant の chat と compact だけ `parts[]`（[04 のパート](04_data.md)）が付き、それ以外は null）、`oldestSeq`（メッセージが無ければ null）、`hasMore` |
 | `hist.more` | C→H | `sessionId`、`beforeSeq`、`limit`。応答は `hist.load` と同じ形。`beforeSeq` は `messages.seq`（セッション内連番） |
 
 - `hist.load` / `hist.more` は直近から最大 500 件を、応答の `data` を JSON 化したサイズが 8 MiB 以下になるように区切って返す。サイズで区切ったときも `oldestSeq` は返した中で最も古い `seq` を指し、続きがあれば `hasMore` は true になる。1 件だけでも上限に収まらない場合は、省略したことがわかる表示用プレビューを同じ `seq` で返す。ストアの元データは変更しない

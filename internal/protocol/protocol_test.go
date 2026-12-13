@@ -89,6 +89,11 @@ func TestParts(t *testing.T) {
 	roundtrip[Part](t, `{ "kind": "text", "text": "" }`)
 	roundtrip[Part](t, `{ "kind": "tool", "toolId": "t-1", "name": "read", "summary": "src/main.rs を読んだ", "state": "done" }`)
 	roundtrip[Part](t, `{ "kind": "file_edit", "path": "src/main.rs", "added": 3, "removed": 1 }`)
+	c := roundtrip[Part](t, `{ "kind": "compaction", "reason": "threshold", "summary": "要約", "tokensBefore": 150000, "tokensAfter": 32000 }`)
+	if c.Reason != CompactionThreshold || c.Summary != "要約" || *c.TokensBefore != 150000 || *c.TokensAfter != 32000 {
+		t.Fatalf("compaction part = %+v", c)
+	}
+	roundtrip[Part](t, `{ "kind": "compaction", "reason": "manual", "summary": "", "tokensBefore": null, "tokensAfter": null }`)
 }
 
 func TestPartUnknownKind(t *testing.T) {

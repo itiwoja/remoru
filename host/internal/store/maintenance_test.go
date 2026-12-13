@@ -259,6 +259,7 @@ func TestExportWritesOneMarkdownPerThread(t *testing.T) {
 	must(s.AppendPart(ctx, "s1", a.Seq, protocol.Part{Kind: protocol.PartKindText, Text: "返事"}))
 	must(s.AppendPart(ctx, "s1", a.Seq, protocol.Part{Kind: protocol.PartKindTool, ToolID: "t", Name: "bash", Summary: "ls", State: protocol.ToolStateDone}))
 	must(s.AppendPart(ctx, "s1", a.Seq, protocol.Part{Kind: protocol.PartKindFileEdit, Path: "a.go", Added: 3, Removed: 1}))
+	must(s.AppendPart(ctx, "s1", a.Seq, protocol.Part{Kind: protocol.PartKindCompaction, Reason: protocol.CompactionThreshold, Summary: "これまでの要約"}))
 	sh := must(s.AppendMessage(ctx, "s1", shellMsg("printf", protocol.HistStatusComplete, 3000)))
 	// 「あ」(e3 81 82) をチャンクの間で割る。次のメッセージとはつなげない
 	must(s.AppendShellOutput(ctx, "s1", sh.Seq, append(bytes.Repeat([]byte("x"), ShellChunkSize-1), 0xe3)))
@@ -282,6 +283,7 @@ func TestExportWritesOneMarkdownPerThread(t *testing.T) {
 		"\n返事\n",
 		"\n- bash: ls（done）\n",
 		"\n- a.go +3 -1\n",
+		"\n（会話を要約しました: threshold）\n\nこれまでの要約\n",
 		"## 3 · user · shell · complete · 1970-01-01 00:00:03 UTC\n",
 		"    $ printf\n",
 		"xxあ\n    ```\n    �\n",

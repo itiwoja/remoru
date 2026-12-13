@@ -40,7 +40,7 @@ type chatRun struct {
 	done chan struct{}
 }
 
-// Chat は chat.send / chat.abort を処理する。dispatch.RunControl を満たす。
+// Chat は chat.send / chat.compact / chat.abort を処理する。dispatch.RunControl を満たす。
 type Chat struct {
 	dc        *dispatch.Context
 	harnesses Harnesses
@@ -106,6 +106,8 @@ func (c *Chat) Handle(ctx context.Context, req protocol.Envelope) {
 	switch req.Type {
 	case "chat.send":
 		c.send(ctx, req)
+	case "chat.compact":
+		c.compact(ctx, req)
 	case "chat.abort":
 		c.abort(req)
 	default:
@@ -235,6 +237,98 @@ func (c *Chat) send(ctx context.Context, req protocol.Envelope) {
 		watch: c.dc.BeginFileWatch(sess.ID, sess.WorktreePath),
 	}
 	go t.run(context.WithoutCancel(ctx))
+}
+
+// compact は running の compact を履歴に足してから応え、会話の要約を別の goroutine で進める（01「会話の要約」）。
+func (c *Chat) compact(ctx context.Context, req protocol.Envelope) {
+	var p protocol.ChatCompact
+	if !c.dc.Decode(req, &p) {
+		return
+	}
+	if strings.TrimSpace(p.Model) == "" {
+		c.dc.ReplyError(req, protocol.ErrorCodeInvalidParam, "使用するモデルが空です", nil)
+		return
+	}
+	sess, ok := c.session(ctx, req, p.SessionID)
+	if !ok {
+		return
+	}
+	if fi, err := os.Stat(sess.WorktreePath); err != nil || !fi.IsDir() {
+		c.dc.ReplyError(req, protocol.ErrorCodeNotFound, "ワークツリーのディレクトリが存在しません", nil)
+		return
+	}
+	h := c.harnesses.Get(p.Harness)
+	if h == nil {
+		c.dc.ReplyError(req, protocol.ErrorCodeHarnessUnavailable, "指定されたハーネスは利用できません", nil)
+		return
+	}
+	release := c.dc.Gate.TryStart(sess.ID)
+	if release == nil {
+		c.dc.ReplyError(req, protocol.ErrorCodeInternal, "このセッションは巻き戻し中のため要約できません", nil)
+		return
+	}
+	defer release()
+	cur, ok := c.session(ctx, req, sess.ID)
+	if !ok {
+		return
+	}
+	harnessSessionID := cur.HarnessSessions[p.Harness]
+	if harnessSessionID == "" {
+		c.dc.ReplyError(req, protocol.ErrorCodeInvalidParam, "このスレッドにはまだ要約する会話がありません", nil)
+		return
+	}
+	if c.hasRun(sess.ID) {
+		c.dc.ReplyError(req, protocol.ErrorCodeInvalidParam, "このスレッドでは AI が実行中です", nil)
+		return
+	}
+	harnessKind, model := p.Harness, p.Model
+	var instructions string
+	if p.Instructions != nil {
+		instructions = strings.TrimSpace(*p.Instructions)
+	}
+	a, err := c.dc.Store.AppendMessage(ctx, sess.ID, store.NewMessage{
+		Role: protocol.HistRoleAssistant, Kind: protocol.HistKindCompact, Content: instructions,
+		Harness: &harnessKind, Model: &model, Effort: p.Effort,
+		Status: protocol.HistStatusRunning, CreatedAt: time.Now().UnixMilli(),
+	})
+	if err != nil {
+		c.dc.ReplyError(req, protocol.ErrorCodeInternal, err.Error(), nil)
+		return
+	}
+	var effort string
+	if p.Effort != nil {
+		effort = *p.Effort
+	}
+	runReq := harness.RunRequest{
+		Cwd: sess.WorktreePath, Model: p.Model, Effort: effort, SessionID: harnessSessionID,
+		Compact: true, Instructions: instructions,
+	}
+	runID := id.New()
+	entry := &chatRun{sessionID: sess.ID, done: make(chan struct{})}
+	c.mu.Lock()
+	c.runs[runID] = entry
+	c.mu.Unlock()
+	c.dc.Out.NotifyStatusChanged()
+	c.dc.ReplyOK(req, protocol.ChatCompactResponse{RunID: runID})
+
+	// 要約はファイルを変えないので、ファイルの変化は見ない
+	t := &chatTask{
+		c: c, h: h, kind: harnessKind, sessionID: sess.ID, runID: runID,
+		seq: a.Seq, generation: cur.RewindGeneration, req: runReq, entry: entry,
+	}
+	go t.run(context.WithoutCancel(ctx))
+}
+
+// hasRun はそのセッションでチャット（要約を含む）が動いているか。
+func (c *Chat) hasRun(sessionID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, r := range c.runs {
+		if r.sessionID == sessionID {
+			return true
+		}
+	}
+	return false
 }
 
 // session はセッションを読む。無ければ NOT_FOUND で応えて false。

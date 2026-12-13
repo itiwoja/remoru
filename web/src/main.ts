@@ -135,6 +135,8 @@ export const chatUi: ChatUiController | null =
         effortMenu,
         modelTextEl,
         effortTextEl,
+        compactBtn: document.getElementById("compactBtn") as HTMLButtonElement | null,
+        compactLabelEl: document.getElementById("compactLabel"),
         getLang: () => ui.getSettings().lang,
         getSessionId: () => ui.getActiveSelection()?.sessionId ?? null,
         getRepoHarness: () => ui.getActiveRepoHarness(),

@@ -29,6 +29,20 @@ const (
 	PartKindTool PartKind = "tool"
 	// 編集したファイルのカード
 	PartKindFileEdit PartKind = "file_edit"
+	// 会話の要約の区切り
+	PartKindCompaction PartKind = "compaction"
+)
+
+// CompactionReason は要約したわけ。
+type CompactionReason string
+
+const (
+	// ユーザーが求めた（chat.compact）
+	CompactionManual CompactionReason = "manual"
+	// 文脈の上限の手前で Pi が自分から
+	CompactionThreshold CompactionReason = "threshold"
+	// 文脈があふれて Pi が自分から
+	CompactionOverflow CompactionReason = "overflow"
 )
 
 // Part は AI の応答のパート。Kind に合うフィールドだけを使う。
@@ -45,6 +59,10 @@ type Part struct {
 	Path    string
 	Added   uint64
 	Removed uint64
+	// compaction（本文は Summary に入れる）
+	Reason       CompactionReason
+	TokensBefore *uint64
+	TokensAfter  *uint64
 }
 
 type textPart struct {
@@ -67,6 +85,14 @@ type fileEditPart struct {
 	Removed uint64   `json:"removed"`
 }
 
+type compactionPart struct {
+	Kind         PartKind         `json:"kind"`
+	Reason       CompactionReason `json:"reason"`
+	Summary      string           `json:"summary"`
+	TokensBefore *uint64          `json:"tokensBefore"`
+	TokensAfter  *uint64          `json:"tokensAfter"`
+}
+
 // MarshalJSON は Kind に合うフィールドだけを書く。
 func (p Part) MarshalJSON() ([]byte, error) {
 	switch p.Kind {
@@ -76,6 +102,8 @@ func (p Part) MarshalJSON() ([]byte, error) {
 		return json.Marshal(toolPart{p.Kind, p.ToolID, p.Name, p.Summary, p.State})
 	case PartKindFileEdit:
 		return json.Marshal(fileEditPart{p.Kind, p.Path, p.Added, p.Removed})
+	case PartKindCompaction:
+		return json.Marshal(compactionPart{p.Kind, p.Reason, p.Summary, p.TokensBefore, p.TokensAfter})
 	}
 	return nil, fmt.Errorf("protocol: unknown part kind %q", p.Kind)
 }
@@ -107,6 +135,12 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 			return err
 		}
 		*p = Part{Kind: v.Kind, Path: v.Path, Added: v.Added, Removed: v.Removed}
+	case PartKindCompaction:
+		var v compactionPart
+		if err := json.Unmarshal(b, &v); err != nil {
+			return err
+		}
+		*p = Part{Kind: v.Kind, Reason: v.Reason, Summary: v.Summary, TokensBefore: v.TokensBefore, TokensAfter: v.TokensAfter}
 	default:
 		return fmt.Errorf("protocol: unknown part kind %q", head.Kind)
 	}

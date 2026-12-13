@@ -258,6 +258,27 @@
   .btn-primary:hover { background: var(--accent-hover); }
   .msg-ai { display: flex; flex-direction: column; gap: 12px; }
   .msg-ai p { margin: 0; }
+  /* AI の返答の下のボタン（コピー） */
+  .msg-ai > .msg-actions { margin: -6px 0 0 -5px; }
+  /* 会話の要約：横線つきの区切り。押すと要約の本文を開く */
+  .compaction { display: flex; flex-direction: column; gap: 8px; }
+  .compaction-head {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    font-size: 12px; color: var(--text-3); text-align: center;
+  }
+  .compaction-head::before, .compaction-head::after { content: ""; flex: 1; border-top: 1px dashed var(--border-strong); }
+  button.compaction-head:hover { color: var(--text-2); }
+  .compaction-head .chev-sm { width: 12px; height: 12px; transition: transform .15s; }
+  .compaction-head[aria-expanded="true"] .chev-sm { transform: rotate(180deg); }
+  .compaction-head[data-state="failed"] { color: var(--del); }
+  .compaction-head .shell-spin { flex: none; }
+  .compaction-body {
+    margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--code-bg);
+    font-size: 12.5px; line-height: 1.6; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere;
+    max-height: 320px; overflow-y: auto;
+  }
+  .tool-btn:disabled { opacity: .4; cursor: default; background: none; }
+  .tool-btn svg { width: 16px; height: 16px; }
   .step {
     border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overflow: hidden;
   }
@@ -952,6 +973,10 @@
         <button class="tool-btn" data-i18n-title="attach">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m21 11-8.6 8.6a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4L15.6 7"/></svg>
         </button>
+        <button class="tool-btn" id="compactBtn" data-i18n-title="compactTitle">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 14 6 0 0 6"/><path d="m20 10-6 0 0-6"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></svg>
+          <span data-i18n="compact"></span>
+        </button>
         <span class="spacer"></span>
         <div class="effort" id="effort">
           <button class="effort-btn" id="effortBtn" aria-haspopup="menu" aria-expanded="false">
@@ -1225,6 +1250,16 @@ const I18N = {
     mockReply: "（見た目の試作なので、ここに AI の返答が入ります）",
     copy: "コピー",
     copied: "コピーしました",
+    compact: "要約",
+    compactTitle: "会話を要約して、Pi に送る文脈を縮める",
+    compactNoConversation: "まだ要約する会話がありません",
+    compactBusy: "実行中は要約できません",
+    compactRunning: "会話を要約しています…",
+    compacted: "会話を要約しました",
+    compactedAuto: "文脈が上限に近づいたので、Pi が会話を要約しました",
+    compactTokens: "約 {before} → {after} トークン",
+    compactFailed: "会話を要約できませんでした",
+    compactAborted: "要約を止めました",
     edit: "編集",
     resend: "再送信",
     cancel: "キャンセル",
@@ -1351,6 +1386,16 @@ const I18N = {
     mockReply: "(This is a visual prototype. The AI reply will appear here.)",
     copy: "Copy",
     copied: "Copied",
+    compact: "Compact",
+    compactTitle: "Summarize the conversation to shrink the context sent to Pi",
+    compactNoConversation: "No conversation to compact yet",
+    compactBusy: "Can't compact while running",
+    compactRunning: "Compacting the conversation…",
+    compacted: "Conversation compacted",
+    compactedAuto: "Pi compacted the conversation as the context neared its limit",
+    compactTokens: "about {before} → {after} tokens",
+    compactFailed: "Couldn't compact the conversation",
+    compactAborted: "Compaction stopped",
     edit: "Edit",
     resend: "Resend",
     cancel: "Cancel",
@@ -1582,6 +1627,7 @@ function renderConn() {
 /* ---- スレッド ---- */
 function demoThread() {
   return [
+    { role: "compact", summary: "## Goal\nログイン画面のバリデーションを直す\n\n## Progress\n- src/pages/Login.tsx を読んだ\n- テストは 18 件とも通っている\n\n## Next\n- 空欄のときのエラー文を足す", before: 152000, after: 31000 },
     { role: "user", text: t("demoUser") },
     { role: "ai", blocks: [
       { type: "text", text: t("demoAi1") },
@@ -1685,6 +1731,7 @@ function renderMsg(m, i) {
         ${m.running ? "" : `<pre class="shell-out">${esc(m.output)}</pre>`}
       </div>`;
   }
+  if (m.role === "compact") return renderCompaction(m, i);
   if (m.typing) return `
     <div class="msg-ai">
       <div class="thinking" role="status">
@@ -1695,7 +1742,25 @@ function renderMsg(m, i) {
         </div>
       </div>
     </div>`;
-  return `<div class="msg-ai">${m.blocks.map(renderBlock).join("")}</div>`;
+  const copy = m.blocks.some((b) => b.type === "text")
+    ? `<div class="msg-actions"><button class="msg-action" data-act="copy" data-i="${i}" title="${esc(t("copy"))}" aria-label="${esc(t("copy"))}">${ICON_COPY}</button></div>`
+    : "";
+  return `<div class="msg-ai">${m.blocks.map(renderBlock).join("")}${copy}</div>`;
+}
+
+const kTokens = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+
+// 要約の区切り。実機は compact のメッセージ（status）と compaction パート（reason・summary・tokensBefore・tokensAfter）から描く
+function renderCompaction(m, i) {
+  if (m.running) return `<div class="compaction"><div class="compaction-head" role="status"><span class="shell-spin"></span>${esc(t("compactRunning"))}</div></div>`;
+  if (m.failed) return `<div class="compaction"><div class="compaction-head" data-state="failed">${esc(t(m.failed))}</div></div>`;
+  const open = !!m.open;
+  const tokens = m.before ? ` · ${esc(t("compactTokens").replace("{before}", kTokens(m.before)).replace("{after}", m.after ? kTokens(m.after) : "?"))}` : "";
+  return `<div class="compaction">
+    <button class="compaction-head" data-act="compaction" data-i="${i}" aria-expanded="${open}">${esc(t(m.auto ? "compactedAuto" : "compacted"))}${tokens}
+      <svg class="chev-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    ${open ? `<div class="compaction-body">${esc(m.summary)}</div>` : ""}
+  </div>`;
 }
 
 function renderBlock(b) {
@@ -1805,7 +1870,9 @@ function respond(msgs) {
 
 /* ---- 自分の発言のボタン ---- */
 async function copyMessage(i, btn) {
-  const text = currentMessages()[i].text;
+  const m = currentMessages()[i];
+  // AI の返答は本文だけ（作業の行・ファイルのカードは含めない）
+  const text = m.role === "ai" ? m.blocks.filter((b) => b.type === "text").map((b) => b.text).join("\n\n") : m.text;
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -1857,6 +1924,11 @@ $("thread").addEventListener("click", (e) => {
   if (!b) return;
   const i = Number(b.dataset.i);
   if (b.dataset.act === "copy") copyMessage(i, b);
+  if (b.dataset.act === "compaction") {
+    const m = currentMessages()[i];
+    m.open = !m.open;
+    renderThread({ keepScroll: true });
+  }
   if (b.dataset.act === "edit") startEdit(i);
   if (b.dataset.act === "resend") resendFrom(i);
   if (b.dataset.act === "cancel") cancelEdit();
@@ -1869,6 +1941,34 @@ $("thread").addEventListener("keydown", (e) => {
   if (shouldSend(e)) { e.preventDefault(); e.stopPropagation(); saveEdit(Number(ta.dataset.edit)); }
 });
 
+/* ---- 要約（見た目確認用のダミー） ---- */
+function compactState() {
+  const msgs = messagesFor(threadKey(), worktree());
+  if (msgs.some((m) => m.typing || m.running)) return "compactBusy";
+  if (!msgs.some((m) => m.role === "ai")) return "compactNoConversation";
+  return null;
+}
+function updateCompactBtn() {
+  const reason = compactState();
+  const shell = $("input").value.startsWith("!");
+  $("compactBtn").disabled = !!reason || shell;
+  $("compactBtn").title = t(reason || "compactTitle");
+}
+$("compactBtn").addEventListener("click", () => {
+  if (compactState()) return;
+  const key = threadKey();
+  const msgs = currentMessages();
+  const m = { role: "compact", running: true };
+  msgs.push(m);
+  renderThread();
+  updateCompactBtn();
+  setTimeout(() => {
+    Object.assign(m, { running: false, summary: "## Goal\n" + t("mockReply"), before: 48000, after: 9000 });
+    if (threadKey() === key) renderThread();
+    updateCompactBtn();
+  }, 1600);
+});
+
 function autosize() {
   const ta = $("input");
   ta.style.height = "auto";
@@ -1879,6 +1979,7 @@ function autosize() {
   if (shell) setEffortMenu(false);
   if (shell) $("shellWhere").textContent = worktree().name;
   $("send").disabled = !(shell ? ta.value.slice(1).trim() : ta.value.trim());
+  updateCompactBtn();
 }
 
 /* ---- イベント ---- */

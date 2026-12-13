@@ -106,6 +106,27 @@ read rest`)
 	}
 }
 
+func TestStartCompactSendsCompactCommand(t *testing.T) {
+	p, dir := fakePi(t, `read -r a; read -r b; printf '%s\n%s\n' "$a" "$b" > "$(dirname "$0")/stdin"
+echo '{"type":"compaction_end","reason":"manual","result":{"summary":"要約","tokensBefore":10,"estimatedTokensAfter":3},"aborted":false}'
+echo '{"id":"remoru-compact","type":"response","command":"compact","success":true,"data":{"summary":"要約"}}'
+read rest`)
+	run, err := p.Start(harness.RunRequest{Cwd: t.TempDir(), Model: "google/x", SessionID: "s-1", Compact: true, Instructions: "コードの変更に絞る"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, done := collect(t, run)
+	if done.Status != protocol.ChatStatusCompleted || len(evs) != 1 || evs[0].Part.Kind != protocol.PartKindCompaction || evs[0].Part.Summary != "要約" {
+		t.Fatalf("%+v %+v", done, evs)
+	}
+	in, _ := os.ReadFile(filepath.Join(dir, "stdin"))
+	lines := strings.Split(strings.TrimSpace(string(in)), "\n")
+	var cmd map[string]string
+	if len(lines) != 2 || json.Unmarshal([]byte(lines[1]), &cmd) != nil || cmd["type"] != "compact" || cmd["id"] != "remoru-compact" || cmd["customInstructions"] != "コードの変更に絞る" {
+		t.Fatal(string(in))
+	}
+}
+
 func TestMalformedStdoutFailsOnce(t *testing.T) {
 	p, _ := fakePi(t, `echo 'not json'; sleep 30`)
 	run, _ := p.Start(harness.RunRequest{Cwd: t.TempDir()})

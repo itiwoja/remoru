@@ -60,9 +60,9 @@ DB に置かないもの：
 | `session_id` | TEXT | `sessions.id`（`ON DELETE CASCADE`） |
 | `seq` | INTEGER | セッション内の連番。`sessions.last_seq` の更新と同じトランザクションで振る |
 | `role` | TEXT | `user` / `assistant` |
-| `kind` | TEXT | `chat` / `shell` |
-| `content` | TEXT | user の chat なら発言、shell ならコマンド（`!` は除く）。assistant の chat では空で、中身は `parts` に持つ |
-| `harness`・`model`・`effort` | TEXT | chat のとき。effort はハーネスが対応しなければ NULL |
+| `kind` | TEXT | `chat` / `shell` / `compact`（会話の要約。role は `assistant`、user の発言を伴わない） |
+| `content` | TEXT | user の chat なら発言、shell ならコマンド（`!` は除く）。assistant の chat では空で、中身は `parts` に持つ。compact では要約の方針の指示（無ければ空） |
+| `harness`・`model`・`effort` | TEXT | chat・compact のとき。effort はハーネスが対応しなければ NULL |
 | `status` | TEXT | `running` / `complete` / `interrupted` / `failed`。実行を始めたら `running` で作り、終わったら書き換える |
 | `exit_code`・`output_bytes`・`output_truncated` | INTEGER | shell のとき。`output_bytes` は古いチャンクを消した後も減らさない累計で、消したら `output_truncated` を 1 にする |
 | `created_at` | INTEGER | |
@@ -90,6 +90,7 @@ AI の応答を、届いた順に追記で持つ。大きな JSON を書き直�
 | `text` | `text` | 本文。続けて届いた分は 500ms ごとに1パートへまとめて書く |
 | `tool` | `toolId`・`name`・`summary`・`state`（`running` / `done` / `failed`。欠けていたら `done` として読む） | 作業の行。`state` が変わったら同じパートを書き換える |
 | `file_edit` | `path`・`added`・`removed` | 編集したファイルのカード |
+| `compaction` | `reason`（`manual` / `threshold` / `overflow`）・`summary`（要約の本文）・`tokensBefore`・`tokensAfter`（見積もり。取れなければ null） | 要約の区切りのカード。手動の要約（`kind: compact`）と、実行の途中の Pi の自動の要約の両方 |
 
 ### `shell_chunks`
 
