@@ -37,10 +37,12 @@ Tailscale の管理画面の DNS の設定で、MagicDNS と HTTPS Certificates 
 GitHub Releases から `remoru-<版>-x86_64-linux.tar.gz` を取ってきて、展開します（`<版>` は取ってきたファイルの版に置き換えます）。
 
 ```sh
-tar xzf remoru-<版>-x86_64-linux.tar.gz
-sudo install -m 0755 remoru /usr/local/bin/remoru
+tar xzf remoru-<版>-x86_64-linux.tar.gz -C /tmp
+sudo install -m 0755 /tmp/remoru /usr/local/bin/remoru
 sudo remoru host install
 ```
+
+展開は `/tmp` で行います。ホームで展開すると `~/remoru` というファイルができ、リポジトリの置き場（`~/remoru/repos`）とぶつかります。
 
 `install` は普段使うユーザーから `sudo` で実行します（root で直接ログインして実行すると止まります）。データとサービスはそのユーザーのものになり、シェル・git・AI もそのユーザーの権限と設定で動きます。
 
@@ -76,7 +78,7 @@ WSL2 のホストは、Windows がスリープ・休止・ログオフしてい�
 
 | したいこと | コマンド |
 |---|---|
-| ログを見る | `journalctl -u remoru` |
+| ログを見る | `sudo journalctl -u remoru` |
 | 動いているか見る | `systemctl status remoru` |
 | トークンを表示する | `remoru host token --show` |
 | トークンを作り直す（前のものは使えなくなる） | `remoru host token --reissue` |

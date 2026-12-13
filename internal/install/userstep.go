@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/itiwoja/remoru/internal/store"
@@ -113,9 +114,17 @@ func RunUserStep(ctx context.Context, o UserStepOptions) (UserStepResult, error)
 		}
 	}
 
+	// リポジトリ置き場を先に作る（ホームに展開した実行ファイル ~/remoru と既定の ~/remoru/repos が
+	// ぶつかったときなど、トークンを作る前に止める）
+	if err := os.MkdirAll(o.ReposRoot, 0o755); err != nil {
+		return UserStepResult{}, mkdirError("--repos-root", o.ReposRoot, err)
+	}
+	if err := os.Chmod(o.ReposRoot, 0o755); err != nil {
+		return UserStepResult{}, err
+	}
 	// 途中の親は通常の権限で作り、データディレクトリ自体は token が 0700 で作る・直す
 	if err := os.MkdirAll(filepath.Dir(o.DataDir), 0o755); err != nil {
-		return UserStepResult{}, err
+		return UserStepResult{}, mkdirError("--data-dir", o.DataDir, err)
 	}
 	var res UserStepResult
 	switch t, err := token.LoadOrCreate(o.DataDir); {
@@ -126,13 +135,6 @@ func RunUserStep(ctx context.Context, o UserStepOptions) (UserStepResult, error)
 	default:
 		raw := t.Raw()
 		res.Token = &raw
-	}
-
-	if err := os.MkdirAll(o.ReposRoot, 0o755); err != nil {
-		return UserStepResult{}, err
-	}
-	if err := os.Chmod(o.ReposRoot, 0o755); err != nil {
-		return UserStepResult{}, err
 	}
 
 	if !o.ServiceRunning {
@@ -155,6 +157,15 @@ func RunUserStep(ctx context.Context, o UserStepOptions) (UserStepResult, error)
 		}
 	}
 	return res, nil
+}
+
+// mkdirError は、途中にディレクトリでないファイルがあって作れないときに直し方を添える。
+func mkdirError(flag, path string, err error) error {
+	var pe *fs.PathError
+	if errors.Is(err, syscall.ENOTDIR) && errors.As(err, &pe) {
+		return fmt.Errorf("%s を作れません。%s がディレクトリではないファイルです。そのファイルを別の場所へ動かすか、%s で別の場所を指定してください", path, pe.Path, flag)
+	}
+	return err
 }
 
 func saveInstallConfig(ctx context.Context, st *store.Store, reposRoot string) error {
