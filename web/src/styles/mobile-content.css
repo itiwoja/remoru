@@ -1,0 +1,155 @@
+/* スマホ（縦：max-width 720px／横：max-height 500px かつ landscape）向けの上書き。style.css の後に読む */
+
+/* ===== 縦向きのスマホ ===== */
+@media (max-width: 720px) {
+  .thread-inner {
+    padding: 16px max(12px, env(safe-area-inset-right)) 16px max(12px, env(safe-area-inset-left));
+    gap: 18px;
+  }
+  .empty { padding: 16px 12px; }
+  .empty h1 { font-size: 26px; }
+  .msg-user-wrap { max-width: 92%; }
+  .msg-user-wrap.editing { width: 100%; max-width: 100%; }
+  .msg-user { overflow-wrap: anywhere; }
+  .msg-edit textarea { font-size: 16px; }
+  .msg-action { padding: 11px; }
+  .msg-action svg { width: 18px; height: 18px; }
+  .msg-ai > .msg-actions { margin: -10px 0 0 -11px; }
+  .btn { min-height: 44px; padding: 8px 16px; }
+
+  /* 横に長いものは中でスクロールさせ、ページの幅は広げない */
+  .msg-ai, .md, .step, .msg-shell, .compaction { max-width: 100%; min-width: 0; }
+  .md img { max-width: 100%; height: auto; }
+  .md pre, .step-body, .shell-out { max-width: 100%; -webkit-overflow-scrolling: touch; }
+  .md table { max-width: 100%; }
+  .mermaid-box { padding: 8px; max-width: 100%; }
+  .step-head, .diff-file { min-height: 40px; }
+  .shell-head { flex-wrap: wrap; row-gap: 2px; }
+  .shell-head .cwd { max-width: 100%; order: 5; flex-basis: 100%; }
+  .compaction-body { max-height: 40dvh; }
+
+  /* 入力欄：上段にモデルのチップ（とシェルのバッジ）、画像、本段は [添付][入力][送信]。下端をそろえる */
+  .composer-wrap {
+    position: relative;
+    padding: 0 max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+  .composer {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end;
+    padding: 6px 8px 8px; border-radius: 18px;
+  }
+  .composer-bar { display: contents; }
+  .chat-notices { grid-column: 1 / -1; grid-row: 1; }
+  .effort { grid-column: 1 / -1; grid-row: 2; justify-self: start; min-width: 0; max-width: 100%; align-self: center; }
+  .shell-badge { grid-column: 1 / -1; grid-row: 2; justify-self: start; align-self: center; margin: 4px 4px 6px; max-width: 100%; }
+  .composer-attachments { grid-column: 1 / -1; grid-row: 3; padding: 2px 4px 8px; }
+  #attachBtn { grid-column: 1; grid-row: 4; align-self: end; }
+  .composer textarea {
+    grid-column: 2; grid-row: 4; align-self: end;
+    font-size: 16px; min-height: 44px; max-height: 36dvh; padding: 10px 4px;
+  }
+  .send, .send.chat-abort { grid-column: 3; grid-row: 4; align-self: end; width: 44px; height: 44px; }
+  .send.chat-abort { width: auto; min-width: 44px; }
+  #compactBtn { grid-column: 1 / -1; grid-row: 5; justify-self: end; }
+  .composer.shell-mode textarea { font-size: 16px; }
+  .composer.shell-mode .effort { display: none; }
+  .tool-btn { min-width: 44px; min-height: 44px; justify-content: center; padding: 6px 10px; }
+  .tool-btn svg { width: 20px; height: 20px; }
+  .effort-btn { min-height: 36px; padding: 4px 10px; max-width: 100%; }
+  .effort-btn #modelText { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .effort-btn .sep, .effort-btn #effortText, .effort-btn .chev-sm { flex: none; }
+  .attach-item { width: 72px; height: 72px; }
+  .attach-remove { width: 28px; height: 28px; top: 2px; right: 2px; font-size: 16px; }
+  .chat-notice-btn { min-height: 36px; padding: 6px 12px; }
+
+  /* メニューは入力欄の幅いっぱいのシートにして、画面の幅を超えない */
+  .slash-menu { max-height: min(300px, 40dvh); }
+  .slash-item { min-height: 44px; align-items: center; padding: 8px 10px; }
+  .effort { position: static; }
+  .effort-menu {
+    left: 0; right: 0; width: auto; min-width: 0; max-width: none;
+    bottom: calc(100% + 8px); max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain;
+    transform-origin: bottom center;
+  }
+  .effort-models { max-height: min(320px, 32dvh); min-height: 96px; }
+  .effort-item { min-height: 44px; padding: 8px 10px; }
+  .eslider { margin: 4px 20px; }
+  .eslider-rail, .eslider button { height: 44px; }
+  .eslider-track { height: 36px; }
+}
+
+/* ===== 横向きのスマホ（高さが極端に短い） ===== */
+@media (max-height: 500px) and (orientation: landscape) {
+  .thread-inner {
+    padding: 10px max(16px, env(safe-area-inset-right)) 10px 16px; /* 左のセーフエリアはレールが持つ */
+    gap: 12px;
+  }
+  .empty { padding: 8px 16px; gap: 4px; }
+  .empty h1 { font-size: 22px; }
+  .msg-user { padding: 7px 12px; }
+  .msg-ai { gap: 8px; }
+  .md { line-height: 1.6; }
+  .md img { max-width: 100%; height: auto; }
+  .md pre, .step-body, .shell-out { max-width: 100%; }
+  .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 1em 0 .5em; }
+  .step-head, .shell-head { padding: 5px 10px; }
+  .step-body, .shell-out { padding: 7px 10px; max-height: 40dvh; overflow-y: auto; }
+  .compaction-body { max-height: 40dvh; }
+  .mermaid-box { padding: 8px; max-width: 100%; }
+
+  /* 横向き：1 行に [添付][モデル][入力][送信]。画像は上の段 */
+  .composer-wrap {
+    position: relative;
+    padding: 0 max(16px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) 16px;
+  }
+  .composer {
+    display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: end;
+    column-gap: 4px; padding: 4px 8px; border-radius: 12px;
+  }
+  .composer-bar { display: contents; }
+  .chat-notices { grid-column: 1 / -1; grid-row: 1; }
+  .composer-attachments { grid-column: 1 / -1; grid-row: 2; }
+  #attachBtn { grid-column: 1; grid-row: 3; align-self: end; }
+  .effort { grid-column: 2; grid-row: 3; align-self: end; min-width: 0; max-width: 140px; }
+  .shell-badge { grid-column: 2; grid-row: 3; align-self: center; margin: 0 4px 6px; max-width: 140px; }
+  .composer textarea {
+    grid-column: 3; grid-row: 3; align-self: end;
+    font-size: 16px; min-height: 36px; max-height: 30dvh; padding: 6px 4px;
+  }
+  .send, .send.chat-abort { grid-column: 4; grid-row: 3; align-self: end; width: 36px; height: 36px; }
+  .send.chat-abort { width: auto; min-width: 36px; }
+  #compactBtn { grid-column: 1 / -1; grid-row: 4; justify-self: end; }
+  .composer.shell-mode textarea { font-size: 16px; }
+  .composer.shell-mode .effort { display: none; }
+  .tool-btn { min-height: 36px; padding: 4px 8px; }
+  .effort-btn { min-height: 36px; padding: 4px 8px; max-width: 100%; }
+  .effort-btn #modelText { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .effort-btn .sep, .effort-btn #effortText, .effort-btn .chev-sm { flex: none; }
+  .attach-item { width: 44px; height: 44px; }
+  .chat-notices { margin-bottom: 4px; max-height: 20dvh; overflow-y: auto; }
+  .chat-notice { padding: 4px 8px; }
+
+  /* メニューは残りの高さに収めてスクロール */
+  .slash-menu { max-height: min(300px, 45dvh); }
+  .slash-item { padding: 5px 10px; }
+  .effort-menu {
+    max-height: calc(100dvh - 90px); overflow-y: auto; overscroll-behavior: contain;
+    max-width: min(420px, calc(100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  }
+  .effort-models { max-height: 28dvh; min-height: 64px; }
+  .effort-item { padding: 5px 10px; }
+}
+
+/* ===== 最新へ移動するボタン（スマホだけ。要素は chat-ui.ts が作る） ===== */
+.jump-latest { display: none; }
+@media (max-width: 720px), (max-height: 500px) and (orientation: landscape) {
+  .jump-latest:not([hidden]) {
+    position: absolute; right: max(12px, env(safe-area-inset-right)); bottom: calc(100% + 8px); z-index: 5;
+    display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%;
+    background: var(--panel); color: var(--text); border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow);
+  }
+  .jump-latest svg { width: 20px; height: 20px; }
+  @media (prefers-reduced-motion: reduce) {
+    .effort-menu, .slash-menu { animation: none; }
+  }
+}
