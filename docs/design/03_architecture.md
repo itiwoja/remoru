@@ -70,6 +70,7 @@ flowchart LR
 | `host/internal/harness` | interface `Harness` と実装（下位パッケージ `pi`・`claudecode`・`antigravity`）、子プロセスの停止、`ai.models` / `ai.commands` / `ai.providers` / `ai.provider.*` / `ai.login.*` / `ai.usage` の処理 |
 | `host/internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
 | `host/internal/gitops` | clone・worktree・削除、失敗理由の整形 |
+| `host/internal/issues` | `issue.*`：登録したリポジトリの GitHub の Issue を REST API で読む（認証は `GH_TOKEN`・`GITHUB_TOKEN`・`gh auth token`） |
 | `host/internal/filesvc` | ファイルの読み書き、変更の監視、保存時の衝突判定 |
 | `host/internal/store` | SQLite の読み書きと移行、`dump` / `export` / `verify` の読み取り |
 | `host/internal/utf8stream` | 区切りで割れて届くバイト列を UTF-8 の文字列にする（シェルと `export`） |
@@ -88,7 +89,7 @@ flowchart LR
 | `core/` | どの機能も使う土台：文言（`i18n`）、接続の状態（`state`）、メッセージとエラーの描画（`render`） |
 | `conn/` | WebSocket の接続・再接続・トークンと言語の保存、接続画面 |
 | `bridge/` | 要求と応答の対応づけ、イベントを各画面へ配る、シェルの履歴とライブ出力の突き合わせ |
-| `layout/` | 画面の骨組み：サイドバー（リポジトリ・ワークツリー・セッション）、設定（プロバイダーの登録を含む）、削除の確認 |
+| `layout/` | 画面の骨組み：サイドバー（リポジトリ・ワークツリー・セッション）、設定（プロバイダーの登録を含む）、削除の確認、Issue |
 | `chat/` | チャット：入力・送信・中断・モデル選択・巻き戻し、履歴の表示 |
 | `files/` | ファイル：ツリー・エディタ・差分・保存時の衝突 |
 | `shell/` | `!` の実行と出力 |
@@ -96,7 +97,7 @@ flowchart LR
 
 ## 動き方
 
-- ホストは1プロセス。子プロセスはハーネス（Pi・Claude Code・Antigravity）・git・シェルだけで、ほかは goroutine
+- ホストは1プロセス。子プロセスはハーネス（Pi・Claude Code・Antigravity）・git・シェル・`gh auth token`（Issue の認証）だけで、ほかは goroutine
 - DB への書き込みは1つの接続に集めて順に行う（[04 の決まり](04_data.md#決まり)）
 - ディスパッチャは `repo.*`・`tree.*` と `chat.send`・`chat.compact` を専用キューで順に処理し（git を待つ間もほかを止めない）、`chat.abort` を含むほかはその場で処理する。`chat.send` を削除と直列化するのは、`tree.delete`・`repo.delete` が走る前に実行を始めさせないため
 - 履歴はチャンクを受け取ってから 500ms 以内に保存する（続けて来た本文はまとめて1回で書く）。クラッシュで失うのは最後の 500ms 分まで
