@@ -7,6 +7,8 @@ import type {
   AiProviderDelete,
   AiProviderSave,
   AiProvidersResponse,
+  AiUsage,
+  AiUsageResponse,
   FileEntry,
   FileReadResponse,
   HarnessKind,
@@ -55,6 +57,8 @@ export interface UiClient {
   cancelLogin?: (loginId: string) => Promise<void>;
   /** `ai.login.step` を受け取る。戻り値で受け取りをやめる */
   onLoginStep?: (listener: (ev: AiLoginStepEvent) => void) => () => void;
+  /** 登録済みプロバイダーの使用量を取得する */
+  getUsage?: (req?: AiUsage) => Promise<AiUsageResponse>;
 }
 
 export interface UiOptions {

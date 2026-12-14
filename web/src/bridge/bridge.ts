@@ -16,6 +16,8 @@ import type {
   AiProviderDelete,
   AiProviderSave,
   AiProvidersResponse,
+  AiUsage,
+  AiUsageResponse,
   Envelope,
   ErrorBody,
   ErrorCode,
@@ -533,6 +535,16 @@ function normalizeProviders(res: AiProvidersResponse | null): AiProvidersRespons
   };
 }
 
+function normalizeUsage(res: AiUsageResponse | null): AiUsageResponse {
+  const providers = res && Array.isArray(res.providers) ? res.providers : [];
+  return {
+    providers: providers.map((p) => ({
+      ...p,
+      windows: Array.isArray(p.windows) ? p.windows : [],
+    })),
+  };
+}
+
 function defaultTimeoutForRequest(_type: string): number {
   return DEFAULT_REQUEST_TIMEOUT_MS;
 }
@@ -660,6 +672,10 @@ export function createUiClient(
     onLoginStep(listener: (ev: AiLoginStepEvent) => void): () => void {
       loginListeners.add(listener);
       return () => loginListeners.delete(listener);
+    },
+
+    async getUsage(req: AiUsage = {}): Promise<AiUsageResponse> {
+      return normalizeUsage(await sendRequest<AiUsageResponse | null>("ai.usage", req));
     },
 
     async listRepos(): Promise<RepoInfo[]> {
