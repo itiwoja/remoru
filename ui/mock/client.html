@@ -276,6 +276,7 @@
   }
   .tool-btn:disabled { opacity: .4; cursor: default; background: none; }
   .tool-btn svg { width: 16px; height: 16px; }
+  .tool-btn[hidden] { display: none; }
   .step {
     border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overflow: hidden;
   }
@@ -372,6 +373,7 @@
   }
   .shell-badge small { font-weight: 400; opacity: .7; }
   .composer.shell-mode .shell-badge { display: inline-flex; }
+  .composer.shell-mode #attachBtn { display: none; }
   .composer.shell-mode textarea { font-family: var(--mono); font-size: 13.5px; }
   .composer.shell-mode:focus-within { border-color: var(--text); }
   .composer.shell-mode .send { background: var(--text); }
@@ -482,7 +484,6 @@
     width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); opacity: .65;
     transition: opacity .2s;
   }
-  .eslider button[aria-checked="true"] .eslider-dot { opacity: 0; }
   .eslider button:focus-visible { outline: none; }
   .eslider button:focus-visible .eslider-dot { opacity: 1; }
   @media (prefers-reduced-motion: reduce) { .eslider-thumb, .eslider-label { transition: none; } }
@@ -970,10 +971,10 @@
       <textarea id="input" rows="1" data-i18n-placeholder="placeholder"></textarea>
       <div class="composer-bar">
         <span class="shell-badge">$ shell <small id="shellWhere"></small></span>
-        <button class="tool-btn" data-i18n-title="attach">
+        <button class="tool-btn" id="attachBtn" data-i18n-title="attach">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m21 11-8.6 8.6a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4L15.6 7"/></svg>
         </button>
-        <button class="tool-btn" id="compactBtn" data-i18n-title="compactTitle">
+        <button class="tool-btn" id="compactBtn" data-i18n-title="compactTitle" hidden>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 14 6 0 0 6"/><path d="m20 10-6 0 0-6"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></svg>
           <span data-i18n="compact"></span>
         </button>

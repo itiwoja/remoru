@@ -465,6 +465,7 @@ button.compaction-head:hover { color: var(--text-2); }
 }
 .tool-btn:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
 .tool-btn:disabled { opacity: .4; cursor: default; }
+.tool-btn[hidden] { display: none; }
 .tool-btn svg { width: 16px; height: 16px; }
 .composer-bar .spacer { flex: 1; }
 
@@ -476,6 +477,7 @@ button.compaction-head:hover { color: var(--text-2); }
 }
 .shell-badge small { font-weight: 400; opacity: .7; }
 .composer.shell-mode .shell-badge { display: inline-flex; }
+.composer.shell-mode #attachBtn { display: none; }
 .composer.shell-mode textarea { font-family: var(--mono); font-size: 13.5px; }
 .composer.shell-mode:focus-within { border-color: var(--text); }
 .composer.shell-mode .send { background: var(--text); }
@@ -531,7 +533,8 @@ button.compaction-head:hover { color: var(--text-2); }
   transform-origin: bottom right; animation: effort-pop .16s ease-out;
 }
 .effort-menu[hidden] { display: none; }
-.effort-models { max-height: min(320px, calc(100vh - 360px)); min-height: 120px; overflow-y: auto; overscroll-behavior: contain; }
+.effort-models { max-height: min(320px, calc(100vh - 360px)); min-height: 120px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; -ms-overflow-style: none; }
+.effort-models::-webkit-scrollbar { display: none; width: 0; height: 0; }
 @keyframes effort-pop { from { opacity: 0; transform: translateY(4px) scale(.98); } }
 .effort-title { padding: 6px 10px 4px; font-size: 11px; letter-spacing: .04em; color: var(--text-3); }
 /* ハーネス（Pi / Claude Code / Antigravity）ごとの見出し。モデルの段を送っても見出しは上に残す */
@@ -551,7 +554,7 @@ button.compaction-head:hover { color: var(--text-2); }
 .effort-sep { height: 1px; background: var(--border); margin: 5px 6px; }
 .effort-section[hidden] { display: none; }
 .effort-empty { padding: 8px 10px; font-size: 12.5px; color: var(--text-3); }
-/* エフォート：スライダー。軌道の上の点が段で、白いサムが選んでいる段の上にあって、その文言が上に出る */
+/* エフォート：スライダー。軌道の上の点が段（サムの下でも常に見せる）で、白いサムが選んでいる段の上にあって、その文言が上に出る */
 .eslider { position: relative; margin: 4px 16px 4px; padding-top: 16px; touch-action: none; }
 .eslider-label {
   position: absolute; top: 0; left: 0; z-index: 2; width: calc(100% / var(--effort-cols, 4));
@@ -588,7 +591,6 @@ button.compaction-head:hover { color: var(--text-2); }
   width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); opacity: .65;
   transition: opacity .2s;
 }
-.eslider button[aria-checked="true"] .eslider-dot { opacity: 0; }
 .eslider button:focus-visible { outline: none; }
 .eslider button:focus-visible .eslider-dot { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
@@ -755,6 +757,8 @@ textarea.field-input { resize: vertical; min-height: 64px; line-height: 1.5; }
   transition: margin-right .2s ease, visibility .2s;
 }
 body.files-open .files { margin-right: 0; visibility: visible; }
+/* ファイルペインを出さない間（layout.ts の FILES_PANE_HIDDEN）はペインも右端のレールも置かない */
+body.files-hidden .files, body.files-hidden .rail-right { display: none; }
 @media (prefers-reduced-motion: reduce) { .files { transition: none; } }
 .files-head {
   display: flex; align-items: center; gap: 8px; padding: 16px 12px 10px 16px; min-height: 60px;

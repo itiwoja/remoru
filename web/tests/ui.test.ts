@@ -11,6 +11,7 @@ import type {
 } from "../src/protocol.gen";
 import { t } from "../src/core";
 import { initUi, isValidRepoUrl, type UiClient, type UiController } from "../src/layout";
+import { FILES_PANE_HIDDEN } from "../src/layout/layout";
 
 function loadBodyFromIndexHtml(): void {
   const match = indexHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
@@ -153,7 +154,20 @@ describe("Web UI (#9)", () => {
       expect(railChat.getAttribute("aria-pressed")).toBe("true");
     });
 
-    it("Ctrl+E でファイルペインを開閉し、ブラウザ既定動作を止める", () => {
+    it.runIf(FILES_PANE_HIDDEN)("ファイルペインを出さない間は Ctrl+E で開かず、ペインとレールも隠す", () => {
+      ui = initUi({});
+      expect(document.body.classList.contains("files-hidden")).toBe(true);
+
+      const ev = new KeyboardEvent("keydown", { key: "e", ctrlKey: true, bubbles: true, cancelable: true });
+      document.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+      expect(document.body.classList.contains("files-open")).toBe(false);
+
+      ui.setFilesOpen(true);
+      expect(document.body.classList.contains("files-open")).toBe(false);
+    });
+
+    it.skipIf(FILES_PANE_HIDDEN)("Ctrl+E でファイルペインを開閉し、ブラウザ既定動作を止める", () => {
       ui = initUi({});
       const railFiles = document.getElementById("railFiles")!;
 
