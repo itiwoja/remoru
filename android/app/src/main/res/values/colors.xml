@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- web の --bg と同じ色 -->
+    <!-- web の背景色と同じ色 -->
     <color name="paper">#f6efe4</color>
     <color name="ink">#2a1f19</color>
     <color name="accent">#c9401a</color>
