@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- web の brand-mark と同じ色 -->
+    <color name="paper">#f3e9d8</color>
+    <color name="ink">#2a1f19</color>
+    <color name="accent">#c9401a</color>
+</resources>

@@ -18,6 +18,7 @@ UI の見た目の正は `ui/mock/client.html`（モック）。
 - **クライアント**：表示と操作だけを行う。初版は Web だけ
   - Web：ホストが配信する。ブラウザで `https://<マシン名>.<tailnet>.ts.net/` を開く
   - exe `remoru-client`（Slint 製、Windows / Linux）は後の版で出す。Web と同じ機能にする。exe の項はそのときのための記録として残す
+  - Android アプリ（APK）：ホストの Web を `WebView` で開く殻。接続先の URL を覚え、起動したらそれを開く（[03](03_architecture.md#android-アプリapk)）
 - **接続**：Tailscale
 - **AI**：ハーネスは Pi・Claude Code・Antigravity。ホストに入っている `pi`・`claude`・`agy` の CLI を、ホストのユーザーの設定と認証のまま動かす。モデルの欄でハーネスごとにモデルを選ぶ。OpenCode は載せない（2026-12-13 に決定。Claude Code・Antigravity は同じ日に足すと決めた）
 - **利用者**：1ホスト1ユーザー。友人は自分のホストを立てて使う

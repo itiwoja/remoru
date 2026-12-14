@@ -6,6 +6,7 @@
 flowchart LR
   web["Web クライアント\nTypeScript・ブラウザ"]
   exe["exe remoru-client（後の版）\nSlint・Windows / Linux"]
+  apk["Android アプリ（APK）\nWebView・Kotlin"]
   subgraph host["remoru（Go・Linux / WSL2・systemd）"]
     webui[webui 静的配信]
     gw[gateway]
@@ -19,6 +20,7 @@ flowchart LR
   exe -.->|"ws://host:4649/remoru"| gw
   web <-->|"wss（tailscale serve）"| gw
   web -->|"GET /"| webui
+  apk -->|"Web を開く（https）"| webui
   gw --> sess --> har & sh & git & st
   fs -.変更通知.-> sess
   har --> pi[Pi CLI] & cc[Claude Code CLI] & ag[Antigravity CLI]
@@ -51,6 +53,7 @@ flowchart LR
 | ログ | `log/slog` で標準エラーに出し、journald に任せる |
 | CLI | 標準の `flag`。サブコマンドは自前で振り分ける |
 | exe（後の版） | Slint 1.19 以降、Rust。下の「exe（後の版）」 |
+| Android アプリ | Kotlin・Android Gradle Plugin。AndroidX などのライブラリは使わず、標準の `WebView` だけで作る。下の「Android アプリ（APK）」 |
 
 ## コードの構成
 
@@ -77,6 +80,7 @@ flowchart LR
 | `host/internal/install` | `install` と実行者側ステップ |
 | `host/internal/cli` | `serve` / `token` / `dump` / `export` / `verify` |
 | `web/` | Web クライアント。保存先はブラウザ。`web/embed.go` が `dist` を `embed` する。`web/src` の分け方は下の表 |
+| `android/` | Android アプリ（Gradle のプロジェクト）。ホストの Web を開く殻だけで、`web/` のソースも `internal/protocol` も参照しない。下の「Android アプリ（APK）」 |
 
 - Rust 版（ホスト・exe・protocol の crate）は main から外し、`v0.1.0-rc.2` のタグに残す。exe を作るときはそこから持ってくる
 
@@ -177,6 +181,23 @@ effort = "medium"    # 無ければ省く
 - localStorage に `remoru.token`・`remoru.ui`・`remoru.hosts`（他のホストのリンク）・`remoru.chat` を置く。「記憶しない」を選んだらトークンは sessionStorage に置く
 - `remoru.chat` は `{ [sessionId]: { harness, model, effort } }`。SCR-006 で選んだ内容をスレッドごとに覚える。ブラウザ単位で、別端末・exe とは共有しない
 - トークン付きリンク `…/#t=<token>` を開いたら、トークンを保存して `history.replaceState` で `#` 以降を消す
+
+### Android アプリ（APK）
+
+ホストが配信する Web を `WebView` で開く殻。画面・接続・再接続・トークンの保存は Web のものをそのまま使い、APK は Web の機能を持たない。Web の資産を APK に同梱しないのは、同梱すると Origin がホストと違い gateway の Origin 検査を緩めることになり、ホストを更新するたびに APK も作り直すことになるため。
+
+- 対象は Android 11（API 30）以上で、Android System WebView 111 以上（Web を Vite の既定の `build.target`＝`baseline-widely-available`、chrome111 で書き出すため。古い WebView では構文の誤りで何も出ない）。WebView が古ければ開かずに、そう告げて Google Play の WebView のページを開くボタンを出す（Vite を上げて既定が変わったら `MIN_WEBVIEW_MAJOR` も直す）。スマートフォンでも開けるが、Web はモバイル幅（800px 以下）の UI を持たないので、タブレットか横向きを前提にする（[README](README.md)「初版に入れないもの」）。端末に Tailscale のアプリを入れ、同じ tailnet にログインしておく
+- 起動すると、保存した接続先の URL を開く。無ければ接続先の画面を出す：URL の欄（`https://<マシン名>.<tailnet>.ts.net/`。スキームを省いたら `https://` を付ける）と「開く」。`https` 以外は受け付けない（ホストは `127.0.0.1` で待ち、tailnet へは `tailscale serve` の HTTPS で出すため）。`remoru host token --link` のリンク（`…/#t=<token>`）を貼ってもよい。`#` 以降は保存せず、最初の読み込みにだけ付けて Web にトークンを保存させる。最初の読み込みが失敗したときは、ページが読めるまで「再試行」も `#` 以降を付けて開く
+- 接続先はアプリの `SharedPreferences` に置く（`#` 以降を除いた URL）。トークン・`remoru.ui` などは Web が `WebView` の localStorage に置く
+- 接続先と同じオリジン（スキーム・ホスト・ポート）の移動だけ `WebView` の中で開く。それ以外（AI の本文のリンク・プロバイダーのログインの URL・他のホストのリンク）は `ACTION_VIEW` で外のブラウザに渡す。`target="_blank"` も同じ（`setSupportMultipleWindows(false)`）
+- 本体のページが読めない（名前が引けない・つながらない・TLS の誤り）ときは、`WebView` を隠して理由と「再試行」「接続先を変える」を出す。TLS の誤りは通さない（`onReceivedSslError` は既定のまま取り消す）
+- 接続先を変えるのは、上の画面とランチャーのショートカット「接続先を変える」から
+- 画像の添付（`<input type="file">`）は `onShowFileChooser` で端末のファイル選択を開く。複数選んだ結果は `ClipData` に入る（`FileChooserParams.parseResult` は `data` しか見ない）ので、両方から取る
+- `WebView` の設定：JavaScript・DOM Storage を有効、ファイル・content の URL は読ませない、混在コンテンツは止める。画面の回転・キーボードで Activity を作り直さない（`configChanges`）。Android 15 以降の edge-to-edge に合わせ、システムバーとキーボードの分だけ余白を空ける（14 以前はバーを紙の色に塗る）。ライト・ダークの切り替え（`uiMode`）でも作り直さないので、アプリが描く部分の色は自分で塗り直す
+- 通知（Web の `Notification`）は `WebView` に無いので出ない。必要になったら JavaScript のブリッジで足す
+- 文言は `i18n/ja.json`・`i18n/en.json` の `android.` で始まるキーから、ビルドの前に `values/strings.xml`（en）と `values-ja/strings.xml` を生成する（生成物はコミットしない）
+- アイコンは Web の `brand-mark` と同じ形（紙の色の地・「る」・赤い点）。「る」は `fonts/YujiSyuku-ru.ttf` の字形を path にしたもの
+- ビルド：JDK 17 以上と Android SDK で `(cd android && ./gradlew assembleRelease)`。署名の鍵は `android/keystore.properties`（コミットしない）に置く。無ければ debug の鍵で署名する（手元で入れて試す用）
 
 ## CLI
 

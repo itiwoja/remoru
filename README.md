@@ -3,7 +3,7 @@
 自宅のホストで AI コーディング・シェル・git をまとめて動かし、Web クライアントから Tailscale 経由で操作するツールです。
 
 - **ホスト**：Linux または WSL2（systemd 有効）で常駐する単一の静的バイナリ `remoru`（Go 製）。リポジトリ・ワークツリー・AI・シェル・履歴をすべて持ちます
-- **クライアント**：ホストが配信する Web 画面（TypeScript + Vite）。ブラウザで `https://<マシン名>.<tailnet>.ts.net/` を開きます
+- **クライアント**：ホストが配信する Web 画面（TypeScript + Vite）。ブラウザで `https://<マシン名>.<tailnet>.ts.net/` を開きます。Android ではその Web をアプリ（APK）の中で開けます
 - **接続**：Tailscale
 - **AI**：Pi・Claude Code・Antigravity の CLI（`pi`・`claude`・`agy`）を、ホストのユーザーの設定と認証のまま動かします
 - **利用者**：1 ホスト 1 ユーザー。友人は自分のホストを立てて使います
@@ -36,6 +36,7 @@ node scripts/check-i18n.mjs
 |---|---|
 | `host/` | Go のホスト |
 | `web/` | Web クライアント |
+| `android/` | Android アプリ（ホストの Web を開く殻） |
 | `internal/protocol` | WebSocket のメッセージ型（Go が正） |
 | `i18n/` | 日本語・英語の文言辞書 |
 | `fonts/` | 同梱フォント（OFL） |

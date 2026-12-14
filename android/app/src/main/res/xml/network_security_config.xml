@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 接続先は tailscale serve の HTTPS だけ。平文は通さない -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

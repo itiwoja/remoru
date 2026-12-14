@@ -420,7 +420,38 @@ export function initUi(options: UiOptions = {}): UiController {
     },
     onOpenExisting: (sessionId) => void openSession(sessionId),
   });
-  const deleteConfirmModal = mountDeleteConfirmModal({ signal, client, modals, msg, isConnected });
+  const deleteConfirmModal = mountDeleteConfirmModal({
+    signal,
+    client,
+    modals,
+    msg,
+    isConnected,
+    onDeleted: async (deleted) => {
+      clearSelectionIfDeleted(deleted);
+      if (deleted.kind === "repo") {
+        worktreesByRepo.delete(deleted.repoId);
+        openRepos.delete(deleted.repoId);
+        if (client.listRepos) {
+          repos = await client.listRepos();
+        } else {
+          repos = repos.filter((r) => r.repoId !== deleted.repoId);
+        }
+        renderProjects();
+        return;
+      }
+      if (!client.listWorktrees) return;
+      const owners = [...worktreesByRepo.entries()]
+        .filter(([, list]) => list.some((w) => w.sessionId === deleted.sessionId))
+        .map(([repoId]) => repoId);
+      const targets = owners.length > 0 ? owners : [...worktreesByRepo.keys()];
+      await Promise.all(
+        targets.map(async (repoId) => {
+          worktreesByRepo.set(repoId, await client.listWorktrees!(repoId));
+        }),
+      );
+      renderProjects();
+    },
+  });
   modals.bindOverlays([settingsModal, repoAddModal, treeCreateModal, deleteConfirmModal]);
 
   // ---------- SCR-018 Issue のページ ----------
@@ -824,6 +855,29 @@ export function initUi(options: UiOptions = {}): UiController {
     } else {
       renderProjects();
     }
+  }
+
+  /** 開いていたワークツリー（かリポジトリ）が消えたら、選択を外して空の表示に戻す */
+  function clearSelectionIfDeleted(deleted: DeleteTarget): void {
+    const sel = activeSelection;
+    if (!sel) return;
+    const hit = deleted.kind === "repo" ? sel.repoId === deleted.repoId : sel.sessionId === deleted.sessionId;
+    if (!hit) return;
+    selectionSeq++;
+    fileReadSeq++;
+    activeSelection = null;
+    currentMessages = null;
+    loadingThread = false;
+    if (manageFiles) {
+      currentOpenFile = null;
+      currentFileEntries = [];
+      currentFileDir = "";
+      filesBodyEl.replaceChildren();
+    }
+    filesWhereEl.textContent = "";
+    shellWhereEl.textContent = "";
+    if (manageThread) renderEmptyThread();
+    options.onSelectSession?.(null, sel.repoId, sel.branch);
   }
 
   // ---------- ワークツリー選択（古い応答を破棄） ----------
