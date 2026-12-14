@@ -1606,6 +1606,28 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       expect(document.activeElement).toBe(ctx.dom.effortBtn);
     });
 
+    it("モデルを選んでメニューを描き直しても、モデルの段のスクロール位置は先頭へ戻らない", async () => {
+      const many: AiModel[] = Array.from({ length: 40 }, (_, i) => ({
+        id: `provider/model-${i}`,
+        name: `Model ${i}`,
+        efforts: i === 30 ? ["low", "high"] : [],
+        defaultEffort: i === 30 ? "high" : null,
+      }));
+      const ctx = setupChat({ repoHarness: "pi", modelsByHarness: { pi: many } });
+      activeController = ctx.controller;
+      await flushMicrotasks();
+
+      ctx.dom.effortBtn.click();
+      const before = ctx.dom.effortMenu.querySelector<HTMLElement>(".effort-models")!;
+      before.scrollTop = 600;
+      ctx.dom.effortMenu.querySelector<HTMLButtonElement>('[data-model="provider/model-30"]')!.click();
+
+      expect(ctx.controller.getSelection().model).toBe("provider/model-30");
+      const after = ctx.dom.effortMenu.querySelector<HTMLElement>(".effort-models")!;
+      expect(after).not.toBe(before);
+      expect(after.scrollTop).toBe(600);
+    });
+
     it("Pi の off / minimal / xhigh も辞書の文言で出し、知らない段階はそのまま出す", async () => {
       const ctx = setupChat({
         repoHarness: "pi",
