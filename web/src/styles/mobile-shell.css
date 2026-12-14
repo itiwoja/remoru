@@ -34,8 +34,9 @@
   .files {
     position: fixed; top: var(--mobile-topbar-h); bottom: 0; right: 0; margin-right: 0;
     z-index: 42; visibility: hidden; transform: translateX(100%);
-    padding-right: env(safe-area-inset-right);
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-top: 0;
+    padding-right: var(--safe-right);
+    padding-bottom: var(--safe-bottom);
     box-shadow: none;
     transition: transform .2s ease, visibility .2s, box-shadow .2s;
   }
@@ -48,7 +49,7 @@
   /* 本文の側 */
   /* 下のセーフエリアは入力欄（mobile-content.css）が持つ。Issue のページはここで持つ */
   .main, .issues-page { flex: 1; min-height: 0; }
-  .issues-page { padding-bottom: env(safe-area-inset-bottom); }
+  .issues-page { padding-top: 0; padding-bottom: var(--safe-bottom); }
 }
 
 /* ---------- ドロワーにする画面（縦向き、幅 800px 未満の横向き） ---------- */
@@ -58,8 +59,8 @@
     position: fixed; top: 0; bottom: 0; left: var(--mobile-rail-w);
     width: var(--mobile-drawer-w);
     margin-left: 0; z-index: 46;
-    padding-top: max(12px, env(safe-area-inset-top));
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    padding-top: max(12px, var(--safe-top));
+    padding-bottom: max(12px, var(--safe-bottom));
     visibility: hidden; transform: translateX(calc(-100% - var(--mobile-rail-w)));
     box-shadow: none;
     transition: transform .2s ease, visibility .2s, box-shadow .2s;
@@ -81,7 +82,7 @@
 /* ---------- 縦向きのスマホ ---------- */
 @media (max-width: 720px) {
   :root {
-    --mobile-topbar-h: calc(60px + env(safe-area-inset-top));
+    --mobile-topbar-h: calc(60px + var(--safe-top));
     --mobile-rail-w: 0px;
     --mobile-drawer-w: min(320px, 85vw);
   }
@@ -89,7 +90,7 @@
   .topbar {
     display: flex; align-items: center; gap: 8px; flex: none; z-index: 43;
     height: var(--mobile-topbar-h);
-    padding: calc(8px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+    padding: calc(8px + var(--safe-top)) max(12px, var(--safe-right)) 8px max(12px, var(--safe-left));
     background: transparent; border-bottom: 0;
   }
   .topbar-btn, .topbar-title {
@@ -140,7 +141,7 @@
 
   /* ドロワー：左端から。左のセーフエリアぶん内側へ */
   body.nav-collapsed .sidebar, body:not(.nav-collapsed) .sidebar {
-    padding-left: max(12px, env(safe-area-inset-left));
+    padding-left: max(12px, var(--safe-left));
   }
 
   .files { width: 100%; }
@@ -150,7 +151,7 @@
 @media (max-height: 500px) and (orientation: landscape) {
   /* 縦向きの条件にも当たる小さな横向き（幅 720px 以下）では、縦向きの設定を打ち消す */
   :root {
-    --mobile-rail-w: calc(52px + env(safe-area-inset-left)); --mobile-topbar-h: 0px;
+    --mobile-rail-w: calc(52px + var(--safe-left)); --mobile-topbar-h: 0px;
     --mobile-drawer-w: min(320px, calc(100vw - var(--mobile-rail-w) - 40px));
   }
   body { flex-direction: row; }
@@ -165,12 +166,13 @@
   /* 細い左のレールはそのまま残す（縦に並ぶので横向きに向く） */
   .rail:not(.rail-right) {
     width: var(--mobile-rail-w); flex: none; gap: 4px;
-    padding: max(6px, env(safe-area-inset-top)) 0 max(6px, env(safe-area-inset-bottom)) env(safe-area-inset-left);
+    padding: max(6px, var(--safe-top)) 0 max(6px, var(--safe-bottom)) var(--safe-left);
   }
   .rail-right {
-    width: calc(52px + env(safe-area-inset-right)); padding-right: env(safe-area-inset-right);
+    width: calc(52px + var(--safe-right)); padding-right: var(--safe-right);
   }
-  .files { top: 0; width: min(60vw, 480px); }
+  .files { top: 0; width: min(60vw, 480px); padding-top: var(--safe-top); }
+  .issues-page { padding-top: var(--safe-top); }
   /* ファイルを開いている間も、背景を押して閉じられる */
   body.files-open .drawer-backdrop { opacity: 1; visibility: visible; z-index: 41; }
 }

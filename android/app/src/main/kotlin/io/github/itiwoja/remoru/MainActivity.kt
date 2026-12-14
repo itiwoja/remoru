@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.net.http.SslError
@@ -42,6 +43,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import java.util.Locale
 
 /**
  * ホストが配信する Web を WebView で開く殻。
@@ -78,10 +80,21 @@ class MainActivity : Activity() {
     private var backCallback: Any? = null
     private var backCallbackRegistered = false
 
+    // システムバーとカットアウトの大きさ（CSS px）。Web の --android-inset-* に渡す
+    private var insetTopCss = 0f
+    private var insetRightCss = 0f
+    private var insetBottomCss = 0f
+    private var insetLeftCss = 0f
+
     private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            // Android 15 以降は既定で edge-to-edge。14 以下も同じように画面端まで広げる
+            @Suppress("DEPRECATION")
+            window.setDecorFitsSystemWindows(false)
+        }
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             WebView.setWebContentsDebuggingEnabled(true)
         }
@@ -153,7 +166,10 @@ class MainActivity : Activity() {
     // --- 画面 ---
 
     private fun buildContent(): View {
-        webView = WebView(this).apply { configure(this) }
+        webView = WebView(this).apply {
+            paperViews += this
+            configure(this)
+        }
         setupPanel = buildSetupPanel()
         errorPanel = buildErrorPanel()
 
@@ -162,15 +178,47 @@ class MainActivity : Activity() {
             addView(webView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(setupPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(errorPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            // edge-to-edge（targetSdk 35 以降は常に）なので、システムバーとキーボードの分だけ空ける
-            setOnApplyWindowInsetsListener { v, insets ->
-                val i = insets.getInsets(
+            // WebView はシステムバーの裏まで広げて余白は CSS 変数で渡し、IME の分だけ下マージンを空ける。
+            // ネイティブのパネルはシステムバーと IME の分だけパディングを空ける
+            setOnApplyWindowInsetsListener { _, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                val ime = insets.getInsets(WindowInsets.Type.ime())
+                val all = insets.getInsets(
                     WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout(),
                 )
-                v.setPadding(i.left, i.top, i.right, i.bottom)
+                setupPanel.setPadding(all.left, all.top, all.right, all.bottom)
+                errorPanel.setPadding(all.left, all.top, all.right, all.bottom)
+
+                val lp = webView.layoutParams as FrameLayout.LayoutParams
+                if (lp.bottomMargin != ime.bottom) {
+                    lp.bottomMargin = ime.bottom
+                    webView.layoutParams = lp
+                }
+                val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                insetTopCss = bars.top / density
+                insetRightCss = bars.right / density
+                insetBottomCss = if (ime.bottom > 0) 0f else bars.bottom / density
+                insetLeftCss = bars.left / density
+                applyWebInsets()
                 WindowInsets.CONSUMED
             }
         }
+    }
+
+    private fun applyWebInsets() {
+        val js = String.format(
+            Locale.US,
+            "(()=>{const r=document.documentElement;if(!r)return;const s=r.style;" +
+                "s.setProperty('--android-inset-top','%.2fpx');" +
+                "s.setProperty('--android-inset-right','%.2fpx');" +
+                "s.setProperty('--android-inset-bottom','%.2fpx');" +
+                "s.setProperty('--android-inset-left','%.2fpx');})()",
+            insetTopCss,
+            insetRightCss,
+            insetBottomCss,
+            insetLeftCss,
+        )
+        webView.evaluateJavascript(js, null)
     }
 
     private fun buildSetupPanel(): View {
@@ -369,12 +417,14 @@ class MainActivity : Activity() {
         urlInput.setTextColor(ink)
         urlInput.setHintTextColor(ink and 0x00ffffff or 0x80000000.toInt())
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            // Android 14 までは edge-to-edge を強いられず、バーに既定の色が付く。紙の色にそろえる（15 以降は無視される）
+            // Android 14 以下もシステムバーを透明にして、Web の背景をそのまま端まで見せる
             @Suppress("DEPRECATION")
-            window.statusBarColor = paper
+            window.statusBarColor = Color.TRANSPARENT
             @Suppress("DEPRECATION")
-            window.navigationBarColor = paper
+            window.navigationBarColor = Color.TRANSPARENT
         }
+        window.isStatusBarContrastEnforced = false
+        window.isNavigationBarContrastEnforced = false
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (night) 0 else light, light)
@@ -406,7 +456,12 @@ class MainActivity : Activity() {
                 syncBack()
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                applyWebInsets()
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
+                applyWebInsets()
                 // 読めたら Web がトークンを保存しているので、再試行は # 以降なしでよい
                 if (!mainFrameFailed) retryUrl = hostUrl
             }

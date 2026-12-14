@@ -194,7 +194,7 @@ effort = "medium"    # 無ければ省く
 - 本体のページが読めない（名前が引けない・つながらない・TLS の誤り）ときは、`WebView` を隠して理由と「再試行」「接続先を変える」を出す。TLS の誤りは通さない（`onReceivedSslError` は既定のまま取り消す）
 - 接続先を変えるのは、上の画面とランチャーのショートカット「接続先を変える」から
 - 画像の添付（`<input type="file">`）は `onShowFileChooser` で端末のファイル選択を開く。複数選んだ結果は `ClipData` に入る（`FileChooserParams.parseResult` は `data` しか見ない）ので、両方から取る
-- `WebView` の設定：JavaScript・DOM Storage を有効、ファイル・content の URL は読ませない、混在コンテンツは止める。画面の回転・キーボードで Activity を作り直さない（`configChanges`）。Android 15 以降の edge-to-edge に合わせ、システムバーとキーボードの分だけ余白を空ける（14 以前はバーを紙の色に塗る）。ライト・ダークの切り替え（`uiMode`）でも作り直さないので、アプリが描く部分の色は自分で塗り直す
+- `WebView` の設定：JavaScript・DOM Storage を有効、ファイル・content の URL は読ませない、混在コンテンツは止める。画面の回転・キーボードで Activity を作り直さない（`configChanges`）。全バージョンで edge-to-edge（システムバーを透明）にして `WebView` を画面いっぱいに広げ、上下にアプリ側の帯を出さない。システムバーとディスプレイカットアウトの余白は CSS カスタムプロパティ（`--android-inset-*`）として Web に渡し、キーボード（IME）が出ているあいだは `WebView` の下マージンをキーボードの高さにして `--android-inset-bottom` を `0px` にする（接続先設定・エラー画面のネイティブパネルはシステムバーとキーボードの分だけ余白を空ける）。ライト・ダークの切り替え（`uiMode`）でも作り直さないので、アプリが描く部分の色とシステムバーのアイコン色は自分で塗り直す
 - 通知（Web の `Notification`）は `WebView` に無いので出ない。必要になったら JavaScript のブリッジで足す
 - 文言は `i18n/ja.json`・`i18n/en.json` の `android.` で始まるキーから、ビルドの前に `values/strings.xml`（en）と `values-ja/strings.xml` を生成する（生成物はコミットしない）
 - アイコンは Web の `brand-mark` と同じ形（紙の色の地・「る」・赤い点）。「る」は `fonts/YujiSyuku-ru.ttf` の字形を path にしたもの

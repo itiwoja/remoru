@@ -3,7 +3,7 @@
 /* ===== 縦向きのスマホ ===== */
 @media (max-width: 720px) {
   .thread-inner {
-    padding: 16px max(12px, env(safe-area-inset-right)) 16px max(12px, env(safe-area-inset-left));
+    padding: 16px max(12px, var(--safe-right)) 16px max(12px, var(--safe-left));
     gap: 18px;
   }
   .empty { padding: 16px 12px; }
@@ -31,7 +31,7 @@
   /* 入力欄：上段にモデルのチップ（とシェルのバッジ）、画像、本段は [添付][入力][送信]。下端をそろえる */
   .composer-wrap {
     position: relative;
-    padding: 0 max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    padding: 0 max(12px, var(--safe-right)) max(10px, var(--safe-bottom)) max(12px, var(--safe-left));
   }
   .composer {
     display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end;
@@ -80,7 +80,7 @@
 /* ===== 横向きのスマホ（高さが極端に短い） ===== */
 @media (max-height: 500px) and (orientation: landscape) {
   .thread-inner {
-    padding: 10px max(16px, env(safe-area-inset-right)) 10px 16px; /* 左のセーフエリアはレールが持つ */
+    padding: calc(10px + var(--safe-top)) max(16px, var(--safe-right)) 10px 16px; /* 左のセーフエリアはレールが持つ */
     gap: 12px;
   }
   .empty { padding: 8px 16px; gap: 4px; }
@@ -99,7 +99,7 @@
   /* 横向き：1 行に [添付][モデル][入力][送信]。画像は上の段 */
   .composer-wrap {
     position: relative;
-    padding: 0 max(16px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) 16px;
+    padding: 0 max(16px, var(--safe-right)) max(6px, var(--safe-bottom)) 16px;
   }
   .composer {
     display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: end;
@@ -133,7 +133,7 @@
   .slash-item { padding: 5px 10px; }
   .effort-menu {
     max-height: calc(100dvh - 90px); overflow-y: auto; overscroll-behavior: contain;
-    max-width: min(420px, calc(100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+    max-width: min(420px, calc(100vw - 32px - var(--safe-left) - var(--safe-right)));
   }
   .effort-models { max-height: 28dvh; min-height: 64px; }
   .effort-item { padding: 5px 10px; }
@@ -143,7 +143,7 @@
 .jump-latest { display: none; }
 @media (max-width: 720px), (max-height: 500px) and (orientation: landscape) {
   .jump-latest:not([hidden]) {
-    position: absolute; right: max(12px, env(safe-area-inset-right)); bottom: calc(100% + 8px); z-index: 5;
+    position: absolute; right: max(12px, var(--safe-right)); bottom: calc(100% + 8px); z-index: 5;
     display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%;
     background: var(--panel); color: var(--text); border: 1px solid var(--border-strong);
     box-shadow: var(--shadow);

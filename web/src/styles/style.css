@@ -43,6 +43,10 @@
   --files-w: 400px;
   --sans: "M PLUS 2", "Hiragino Sans", "Noto Sans JP", sans-serif;
   --mono: "M PLUS 1 Code", ui-monospace, Menlo, Consolas, monospace;
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--android-inset-top, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--android-inset-right, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-inset-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--android-inset-left, 0px));
 }
 
 /* ダーク：紙色→墨色に入れ替える。アクセントの朱だけ残す */
@@ -118,8 +122,10 @@ svg { width: 16px; height: 16px; flex: none; }
   width: 44px; flex: none; z-index: 45;
   background: var(--sidebar);
   display: flex; flex-direction: column; align-items: center; gap: 6px;
-  padding: 10px 0;
+  padding: calc(10px + var(--safe-top)) 0 calc(10px + var(--safe-bottom));
 }
+.rail:not(.rail-right) { width: calc(44px + var(--safe-left)); padding-left: var(--safe-left); }
+.rail-right { width: calc(44px + var(--safe-right)); padding-right: var(--safe-right); }
 .rail-tab {
   position: relative; width: 34px; height: 34px;
   display: grid; place-items: center; border-radius: 10px; color: var(--text-3);
@@ -145,7 +151,7 @@ svg { width: 16px; height: 16px; flex: none; }
   background: var(--sidebar);
   display: flex;
   flex-direction: column;
-  padding: 12px;
+  padding: calc(12px + var(--safe-top)) 12px calc(12px + var(--safe-bottom));
   gap: 4px;
   transition: margin-left .2s ease, visibility .2s;
 }
@@ -286,7 +292,7 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .thread { flex: 1; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; }
 .thread::-webkit-scrollbar { display: none; width: 0; height: 0; }
-.thread-inner { max-width: 760px; margin: 0 auto; padding: 32px 24px 24px; display: flex; flex-direction: column; gap: 24px; }
+.thread-inner { max-width: 760px; margin: 0 auto; padding: calc(32px + var(--safe-top)) 24px 24px; display: flex; flex-direction: column; gap: 24px; }
 
 .empty {
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -445,7 +451,7 @@ button.compaction-head:hover { color: var(--text-2); }
 }
 
 /* ---------- 入力欄 ---------- */
-.composer-wrap { flex: none; padding: 0 24px 20px; }
+.composer-wrap { flex: none; padding: 0 24px calc(20px + var(--safe-bottom)); }
 .composer {
   position: relative;
   max-width: 760px; margin: 0 auto;
@@ -830,7 +836,7 @@ textarea.field-input { resize: vertical; min-height: 64px; line-height: 1.5; }
 
 /* ---------- SCR-018 Issue のページ（チャットとファイルの場所に出す） ---------- */
 body.issues-open .main, body.issues-open .files, body.issues-open .rail-right { display: none; }
-.issues-page { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+.issues-page { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
 .issues-page[hidden] { display: none; }
 .issues-head { display: flex; align-items: center; gap: 12px; padding: 16px 20px 10px; }
 .issues-head h1 { margin: 0; font-size: 20px; font-weight: 600; }
@@ -899,6 +905,7 @@ body.issues-open .main, body.issues-open .files, body.issues-open .rail-right { 
   width: var(--files-w); flex: none; margin-right: calc(-1 * var(--files-w)); visibility: hidden; position: relative;
   background: var(--panel);
   display: flex; flex-direction: column; min-height: 0;
+  padding-top: var(--safe-top); padding-bottom: var(--safe-bottom);
   transition: margin-right .2s ease, visibility .2s;
 }
 body.files-open .files { margin-right: 0; visibility: visible; }

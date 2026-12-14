@@ -4,13 +4,13 @@
 @media (max-width: 720px), (max-height: 500px) and (orientation: landscape) {
   /* モーダル：画面内に収め、中身だけスクロールする */
   .overlay {
-    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
-      max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    padding: max(8px, var(--safe-top)) max(8px, var(--safe-right))
+      max(8px, var(--safe-bottom)) max(8px, var(--safe-left));
     overscroll-behavior: contain;
   }
   .modal {
     display: flex; flex-direction: column;
-    max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 16px - var(--safe-top) - var(--safe-bottom));
   }
   .modal-head { flex: none; }
   .modal-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -25,7 +25,7 @@
   .settings-modal { max-width: none; }
   .settings-wrap {
     display: flex; flex-direction: column; flex: 1; min-height: 0;
-    height: auto; max-height: calc(100dvh - 16px - 61px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    height: auto; max-height: calc(100dvh - 16px - 61px - var(--safe-top) - var(--safe-bottom));
   }
   .settings-nav {
     flex: none; flex-direction: row; gap: 4px; padding: 6px 8px; overflow-x: auto;
@@ -45,26 +45,26 @@
   .provider-pane, .usage-pane { min-width: 0; overflow-x: hidden; }
 
   /* ファイルペインの中身 */
-  .files-head { padding-right: max(12px, env(safe-area-inset-right)); }
+  .files-head { padding-right: max(12px, var(--safe-right)); }
   .files-head .icon-btn, .fview-bar .icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
   .files-head .btn, .fview-bar .btn { min-height: 44px; }
   .fnode { min-height: 44px; padding: 6px 10px; }
-  .fview-bar { height: auto; min-height: 48px; padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); }
+  .fview-bar { height: auto; min-height: 48px; padding: 0 max(12px, var(--safe-right)) 0 max(12px, var(--safe-left)); }
   .fview-back { min-height: 44px; padding: 6px 10px 6px 6px; }
   .fview-bar .btn { white-space: nowrap; }
-  .files-body { overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); }
+  .files-body { overscroll-behavior: contain; padding-bottom: var(--safe-bottom); }
   .ed-text { -webkit-overflow-scrolling: touch; }
 
   /* 課題ページ：1 カラム */
   .issues-page { min-width: 0; max-width: 100%; overflow-x: hidden; }
-  .issues-head { padding: 12px max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left)); }
+  .issues-head { padding: 12px max(14px, var(--safe-right)) 8px max(14px, var(--safe-left)); }
   .issues-refresh, .issue-link { min-height: 44px; }
-  .issues-filters { padding: 0 max(14px, env(safe-area-inset-right)) 12px max(14px, env(safe-area-inset-left)); }
+  .issues-filters { padding: 0 max(14px, var(--safe-right)) 12px max(14px, var(--safe-left)); }
   .issues-repo, .issues-state { width: 100%; min-width: 0; max-width: none; flex: 1 1 100%; }
   .issues-mine { min-height: 44px; }
   .issues-body { display: flex; flex-direction: column; overflow-y: auto; }
   .issues-list-col, .issues-detail-col {
-    overflow-y: visible; flex: none; padding: 12px max(14px, env(safe-area-inset-right)) 16px max(14px, env(safe-area-inset-left));
+    overflow-y: visible; flex: none; padding: 12px max(14px, var(--safe-right)) 16px max(14px, var(--safe-left));
   }
   .issues-list-col { border-right: 0; border-bottom: 1px solid var(--border); }
   .issue-row { min-height: 44px; }
@@ -80,12 +80,12 @@
   .overlay { align-items: flex-end; padding-bottom: 0; }
   .modal {
     max-width: none; border-radius: 16px 16px 0 0; border-bottom: 0;
-    max-height: calc(100dvh - 24px - env(safe-area-inset-top));
+    max-height: calc(100dvh - 24px - var(--safe-top));
     animation: sheet-up .2s ease-out;
   }
-  .modal-body { padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
-  .settings-modal { height: calc(100dvh - 24px - env(safe-area-inset-top)); }
-  .settings-wrap { max-height: none; padding-bottom: env(safe-area-inset-bottom); }
+  .modal-body { padding-bottom: calc(18px + var(--safe-bottom)); }
+  .settings-modal { height: calc(100dvh - 24px - var(--safe-top)); }
+  .settings-wrap { max-height: none; padding-bottom: var(--safe-bottom); }
   .modal-actions { flex-direction: column-reverse; align-items: stretch; }
   .modal-actions .btn { width: 100%; }
   .files-title b { font-size: 16px; }
@@ -97,7 +97,7 @@
 @media (max-height: 500px) and (orientation: landscape) {
   .overlay { align-items: center; }
   .modal { max-width: min(560px, 100%); }
-  .settings-modal { max-width: min(720px, 100%); height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  .settings-modal { max-width: min(720px, 100%); height: calc(100dvh - 16px - var(--safe-top) - var(--safe-bottom)); }
   .settings-wrap { flex-direction: row; max-height: none; }
   .settings-nav { flex-direction: column; overflow-x: visible; overflow-y: auto; border-bottom: 0; border-right: 1px solid var(--border); width: 150px; }
   .settings-nav button[aria-selected="true"] { box-shadow: inset 2px 0 0 var(--accent); }
@@ -111,15 +111,15 @@
   .connect-screen {
     display: flex; flex-direction: column; justify-content: center; align-items: center;
     min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
-      max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    padding: max(16px, var(--safe-top)) max(16px, var(--safe-right))
+      max(16px, var(--safe-bottom)) max(16px, var(--safe-left));
   }
   .connect-screen > .connect-card { margin: auto; }
   .connect-card { padding: 20px; }
   .connect-input, .connect-submit { min-height: 44px; }
   .connect-lang-btn { min-height: 36px; padding: 3px 12px; }
   .connect-check { min-height: 44px; }
-  .conn-banner { flex-wrap: wrap; padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .conn-banner { flex-wrap: wrap; padding-left: max(16px, var(--safe-left)); padding-right: max(16px, var(--safe-right)); }
   .conn-banner .btn, .conn-reconnect-btn { min-height: 44px; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
