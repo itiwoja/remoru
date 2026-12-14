@@ -35,6 +35,9 @@ import type { DeleteTarget, UiClient, UiController, UiOptions, UiSettings } from
  * モーダルは各 `*-modal.ts`、設定の保存は `settings.ts`、入力欄の `/` コマンドは `slash-commands.ts` が持つ。
  */
 
+/** 右のファイルペインと右端のレールを出さない（docs/design/02_ui.md SCR-001）。戻すときは false にする */
+export const FILES_PANE_HIDDEN = true;
+
 export function initUi(options: UiOptions = {}): UiController {
   const client: UiClient = options.client ?? {};
   const manageThread = options.manageThread ?? true;
@@ -124,6 +127,7 @@ export function initUi(options: UiOptions = {}): UiController {
   }
 
   function setFilesOpen(open: boolean): void {
+    if (FILES_PANE_HIDDEN) open = false;
     settings.filesOpen = open;
     document.body.classList.toggle("files-open", open);
     saveSettings(settings);
@@ -1010,7 +1014,7 @@ export function initUi(options: UiOptions = {}): UiController {
         if (lower === "b") {
           e.preventDefault();
           setSidebarCollapsed(!document.body.classList.contains("nav-collapsed"));
-        } else if (lower === "e") {
+        } else if (lower === "e" && !FILES_PANE_HIDDEN) {
           e.preventDefault();
           setFilesOpen(!document.body.classList.contains("files-open"));
         }
@@ -1021,6 +1025,8 @@ export function initUi(options: UiOptions = {}): UiController {
 
   // 初期状態反映
   document.body.classList.toggle("nav-collapsed", settings.sidebarCollapsed);
+  if (FILES_PANE_HIDDEN) settings.filesOpen = false;
+  document.body.classList.toggle("files-hidden", FILES_PANE_HIDDEN);
   document.body.classList.toggle("files-open", settings.filesOpen);
   applyI18n();
   autosize();
@@ -1041,6 +1047,7 @@ export function initUi(options: UiOptions = {}): UiController {
     setSettings: (patch) => {
       const prevLang = settings.lang;
       Object.assign(settings, patch);
+      if (FILES_PANE_HIDDEN) settings.filesOpen = false;
       saveSettings(settings);
       document.body.classList.toggle("nav-collapsed", settings.sidebarCollapsed);
       document.body.classList.toggle("files-open", settings.filesOpen);
