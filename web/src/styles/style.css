@@ -202,7 +202,7 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 .row-action-btn svg { width: 13px; height: 13px; }
 .row-action-btn:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
 .row-action-btn:disabled { opacity: .4; cursor: default; }
-/* client.html の行には操作ボタンが無いので、マウスのある端末ではホバー・フォーカスのときだけ出す。
+/* client.html の行の操作ボタン（Issue）と同じく、マウスのある端末ではホバー・フォーカスのときだけ出す。
    隠れている間も幅を取ると名前が早く「…」になるので、行の右端に重ねて出し、名前には幅を全部使わせる */
 @media (hover: hover) {
   .project-row, .worktree-row { --row-bg: var(--panel-2); }
@@ -827,6 +827,72 @@ textarea.field-input { resize: vertical; min-height: 64px; line-height: 1.5; }
 .usage-balance-label { flex: none; min-width: 4em; color: var(--text-3); font-size: 14px; }
 .usage-balance-value { min-width: 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .usage-balance-note { font-size: 13.5px; color: var(--text-3); }
+
+/* ---------- SCR-018 Issue のページ（チャットとファイルの場所に出す） ---------- */
+body.issues-open .main, body.issues-open .files, body.issues-open .rail-right { display: none; }
+.issues-page { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+.issues-page[hidden] { display: none; }
+.issues-head { display: flex; align-items: center; gap: 12px; padding: 16px 20px 10px; }
+.issues-head h1 { margin: 0; font-size: 20px; font-weight: 600; }
+.issues-count { font-size: 14px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.issues-refresh { margin-left: auto; padding: 4px 12px; font-size: 14.5px; }
+.issues-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 20px 14px; border-bottom: 1px solid var(--border); }
+.issues-repo { width: auto; min-width: 200px; max-width: 320px; }
+.issues-state { width: 200px; }
+.issues-mine {
+  padding: 7px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel);
+  color: var(--text-2); font-size: 15px;
+}
+.issues-mine:hover { background: var(--panel-2); color: var(--text); }
+.issues-mine[aria-pressed="true"] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-hover); font-weight: 600; }
+.issues-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); }
+.issues-list-col, .issues-detail-col { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 20px; }
+.issues-list-col { border-right: 1px solid var(--border); }
+.issues-detail-col { padding: 14px 24px 24px; }
+.issue-list { display: flex; flex-direction: column; gap: 6px; }
+.issue-row {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left;
+  padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
+}
+.issue-row:hover { background: var(--panel-2); }
+.issue-row[aria-current="true"] { border-color: var(--accent-line); background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.issue-row > svg { flex: none; width: 15px; height: 15px; margin-top: 4px; color: var(--add); }
+.issue-row[data-state="closed"] > svg { color: var(--text-3); }
+.issue-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.issue-row-title { font-size: 15.5px; color: var(--text); overflow-wrap: anywhere; }
+.issue-num { color: var(--text-3); font-variant-numeric: tabular-nums; margin-right: 6px; }
+.issue-row-meta, .issue-assignees { font-size: 13.5px; color: var(--text-3); overflow-wrap: anywhere; }
+.issue-comments { flex: none; display: flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 13.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.issue-comments svg { width: 13px; height: 13px; }
+.issue-labels { display: flex; flex-wrap: wrap; gap: 4px; }
+.issue-label {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+  border: 1px solid var(--border); font-size: 13px; color: var(--text-2); max-width: 100%;
+}
+.issue-label-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+.issue-status { padding: 12px; border-radius: 10px; border: 1px dashed var(--border); color: var(--text-3); font-size: 15px; text-align: center; }
+.issue-status[hidden] { display: none; }
+.issue-status[data-error="true"] { color: var(--del); border-style: solid; }
+.issue-more { align-self: center; }
+.issue-more[hidden] { display: none; }
+.issue-detail-top { display: flex; justify-content: flex-end; }
+.issue-detail-top:has(> [hidden]) { display: none; }
+.issue-link { padding: 4px 12px; font-size: 14.5px; text-decoration: none; }
+.issue-link[hidden] { display: none; }
+.issue-detail { display: flex; flex-direction: column; gap: 12px; }
+.issue-detail:empty { display: none; }
+.issue-detail-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.issue-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--text-3); }
+.issue-detail-repo { font-weight: 600; color: var(--text-2); }
+.issue-badge { flex: none; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; border: 1px solid currentColor; color: var(--add); }
+.issue-badge[data-state="closed"] { color: var(--text-3); }
+.issue-post { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+.issue-post-head { padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--panel-2); border-radius: 10px 10px 0 0; font-size: 14px; color: var(--text-3); }
+.issue-post-head strong { color: var(--text-2); font-weight: 600; }
+.issue-post .md { padding: 10px 12px; }
+.issue-post .md p { white-space: normal; }
+.issue-empty-body { padding: 10px 12px; color: var(--text-3); font-style: italic; }
+.issue-note { font-size: 14px; color: var(--text-3); }
 
 /* ---------- 右：ファイル ---------- */
 .files {

@@ -69,6 +69,16 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `tree.create` | C→H | `repoId`、`branch`、`baseBranch`。応答：`tree.list` の `worktrees[]` の1件（`branch`・`isMain: false`・`sessionId`）。同じブランチがあれば `SESSION_EXISTS`（`details.sessionId`） |
 | `tree.delete` | C→H | `sessionId` |
 
+### Issue
+
+| type | 向き | data |
+|---|---|---|
+| `issue.list` | C→H | `repoIds[]`（空なら GitHub の登録済みリポジトリすべて）、`state`（`open` / `closed`）、`assignedToMe`（true ならホストの GitHub のアカウントに割り当てられたものだけ）、`page`（1 から。最大 34）。応答：`issues[]`（`repoId`・`number`・`title`・`state`（`open` / `closed`）・`author`（ログイン名。消えたアカウントは `ghost`）・`assignees[]`（ログイン名）・`labels[]`（`name`・`color`（6 桁の 16 進。`#` なし））・`comments`（コメント数）・`createdAt`・`updatedAt`・`url`（GitHub のページ））、`totalCount`（条件に合う件数）、`hasMore`（続きのページがあるか）。GitHub の検索 API（`is:issue state:… repo:… assignee:@me`）で更新の新しい順に 1 ページ 30 件を読む |
+| `issue.get` | C→H | `repoId`、`number`。応答：`issue`（`issue.list` の 1 件に `body` を足したもの）、`comments[]`（`author`・`body`・`createdAt`。古い順に最大 100 件）、`commentsTruncated`（100 件を超えて省いたとき true）。番号がプルリクエストなら `NOT_FOUND` |
+
+- clone 済みでない・存在しない `repoId` は `NOT_FOUND`。remote URL が `github.com` でなければ `INVALID_PARAM`（`repoIds[]` が空で GitHub のリポジトリが 1 つも無いときも）。認証が無いのに `assignedToMe` なら `INVALID_PARAM`。GitHub が 404 を返したら `NOT_FOUND`（private を認証なしで読んだときも）、利用上限（403・429）とそのほかの失敗は `INTERNAL`。message は固定の文言（HTTP のステータスは足してよい）で、トークンを含めない
+- その場で処理する（`repo.*` の専用キューに並べない）。GitHub への 1 回の要求の期限は 20 秒
+
 ### AI・チャット・シェル
 
 | type | 向き | data |

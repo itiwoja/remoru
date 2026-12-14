@@ -5,6 +5,7 @@ import {
   iconChev,
   iconFile,
   iconFolder,
+  iconIssue,
   iconPlus,
   iconRepo,
   iconTrash,
@@ -24,6 +25,7 @@ import type {
 } from "../protocol.gen";
 import { mountDeleteConfirmModal } from "./delete-confirm-modal";
 import { getEl, glide, setText, setTitle } from "./dom";
+import { mountIssuesPage } from "./issues-page";
 import { createModalHost } from "./modal";
 import { mountRepoAddModal } from "./repo-add-modal";
 import { CLOSE_GAP, DEFAULT_FILES_W, DEFAULT_SIDEBAR_W, loadSettings, MAIN_MIN, saveSettings } from "./settings";
@@ -69,6 +71,7 @@ export function initUi(options: UiOptions = {}): UiController {
   // DOM 参照
   const railChat = getEl<HTMLButtonElement>("railChat");
   const railFiles = getEl<HTMLButtonElement>("railFiles");
+  const railIssues = getEl<HTMLButtonElement>("railIssues");
   const railSettings = getEl<HTMLButtonElement>("railSettings");
   const sidebarEl = getEl<HTMLElement>("sidebar");
   const addProjectBtn = getEl<HTMLButtonElement>("addProject");
@@ -118,6 +121,11 @@ export function initUi(options: UiOptions = {}): UiController {
     railFiles.title = msg(filesOn ? "pane.closeFiles" : "pane.openFiles");
     railFiles.setAttribute("aria-label", railFiles.title);
     railSettings.title = msg("rail.settings");
+    // syncRail は Issue のページを組み立てる前にも呼ばれる
+    const issuesOn = document.body.classList.contains("issues-open");
+    railIssues.setAttribute("aria-pressed", String(issuesOn));
+    railIssues.title = msg(issuesOn ? "issue.closePage" : "issue.openPage");
+    railIssues.setAttribute("aria-label", railIssues.title);
     railSettings.setAttribute("aria-label", railSettings.title);
   }
 
@@ -332,6 +340,7 @@ export function initUi(options: UiOptions = {}): UiController {
     repoAddModal.applyI18n();
     treeCreateModal.applyI18n();
     deleteConfirmModal.applyI18n();
+    issuesPage.applyI18n();
 
     syncRail();
     settingsModal.applyTheme();
@@ -445,6 +454,17 @@ export function initUi(options: UiOptions = {}): UiController {
   });
   modals.bindOverlays([settingsModal, repoAddModal, treeCreateModal, deleteConfirmModal]);
 
+  // ---------- SCR-018 Issue のページ ----------
+  const issuesPage = mountIssuesPage({
+    signal,
+    client,
+    msg,
+    getLang: () => settings.lang,
+    isConnected,
+    onToggle: () => syncRail(),
+  });
+  railIssues.hidden = !client.listIssues;
+
   const openSettingsModal = (opener?: HTMLElement | null, tab?: "general" | "providers" | "usage"): void =>
     settingsModal.open(opener, tab);
 
@@ -453,6 +473,7 @@ export function initUi(options: UiOptions = {}): UiController {
     treeCreateModal.open(repoId, opener);
   const openDeleteConfirmModal = (target: DeleteTarget, opener?: HTMLElement | null): void =>
     deleteConfirmModal.open(target, opener);
+  const openIssuesPage = (repoId?: string | null): void => issuesPage.open(repoId);
 
   function handleCloneProgress(progress: RepoCloneProgress): void {
     repoAddModal.handleCloneProgress(progress);
@@ -461,6 +482,7 @@ export function initUi(options: UiOptions = {}): UiController {
   function handleRepoChanged(nextRepos: RepoInfo[]): void {
     repos = nextRepos.slice();
     repoAddModal.handleReposChanged(repos);
+    issuesPage.setRepos(repos);
     renderProjects();
   }
 
@@ -511,6 +533,17 @@ export function initUi(options: UiOptions = {}): UiController {
 
       const actions = document.createElement("div");
       actions.className = "project-actions";
+
+      if (repo.status === "ready" && client.listIssues) {
+        const issuesBtn = document.createElement("button");
+        issuesBtn.type = "button";
+        issuesBtn.className = "row-action-btn";
+        issuesBtn.dataset.issues = repo.repoId;
+        issuesBtn.title = msg("issue.view");
+        issuesBtn.setAttribute("aria-label", msg("issue.view"));
+        issuesBtn.appendChild(iconIssue());
+        actions.appendChild(issuesBtn);
+      }
 
       if (repo.status === "ready") {
         const addTreeBtn = document.createElement("button");
@@ -855,6 +888,8 @@ export function initUi(options: UiOptions = {}): UiController {
   ): Promise<void> {
     const token = ++selectionSeq;
     fileReadSeq++;
+    // ワークツリーを選んだらチャットに戻る
+    issuesPage.close();
     activeSelection = { repoId, branch, sessionId };
     openRepos.add(repoId);
 
@@ -929,6 +964,12 @@ export function initUi(options: UiOptions = {}): UiController {
     (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
+
+      const issuesBtn = target.closest<HTMLButtonElement>("[data-issues]");
+      if (issuesBtn?.dataset.issues) {
+        openIssuesPage(issuesBtn.dataset.issues);
+        return;
+      }
 
       const addTreeBtn = target.closest<HTMLButtonElement>("[data-add-tree]");
       if (addTreeBtn?.dataset.addTree) {
@@ -1078,6 +1119,11 @@ export function initUi(options: UiOptions = {}): UiController {
     () => setSidebarCollapsed(!document.body.classList.contains("nav-collapsed")),
     { signal },
   );
+  railIssues.addEventListener(
+    "click",
+    () => (issuesPage.isOpen() ? issuesPage.close() : issuesPage.open()),
+    { signal },
+  );
   railFiles.addEventListener(
     "click",
     () => setFilesOpen(!document.body.classList.contains("files-open")),
@@ -1149,9 +1195,11 @@ export function initUi(options: UiOptions = {}): UiController {
       if (nextHostLabel !== undefined) hostLabel = nextHostLabel;
       renderConn();
       settingsModal.setConnected(nextConnected);
+      issuesPage.setConnected(nextConnected);
     },
     setRepos: (nextRepos, nextWorktrees) => {
       repos = nextRepos.slice();
+      issuesPage.setRepos(repos);
       if (nextWorktrees) {
         worktreesByRepo.clear();
         for (const [repoId, list] of Object.entries(nextWorktrees)) {
@@ -1171,6 +1219,8 @@ export function initUi(options: UiOptions = {}): UiController {
     openRepoAddModal,
     openTreeCreateModal,
     openDeleteConfirmModal,
+    openIssuesPage,
+    closeIssuesPage: () => issuesPage.close(),
     openSettingsModal,
     handleSlashCommand: slashCommand,
     getSlashSuggestions: slashSuggestions,

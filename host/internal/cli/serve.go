@@ -25,6 +25,7 @@ import (
 	"github.com/itiwoja/remoru/host/internal/harness/antigravity"
 	"github.com/itiwoja/remoru/host/internal/harness/claudecode"
 	"github.com/itiwoja/remoru/host/internal/harness/pi"
+	"github.com/itiwoja/remoru/host/internal/issues"
 	"github.com/itiwoja/remoru/host/internal/session"
 	"github.com/itiwoja/remoru/host/internal/shell"
 	"github.com/itiwoja/remoru/host/internal/store"
@@ -101,6 +102,8 @@ func serve(ctx context.Context, env Env, version string) error {
 	d.Parallel("shell", shells)
 	d.Parallel("file", filesvc.New(dc, watcher))
 	d.Parallel("ai", ai)
+	// GitHub を待つので repo.* の列には並べない
+	d.Parallel("issue", issues.New(dc))
 	// chat.send は履歴の作成から実行の登録までを削除と順に並べる。chat.abort はその場で処理する
 	d.SerialType("chat.send", chat)
 	d.SerialType("chat.compact", chat)

@@ -161,7 +161,20 @@
   .project { padding: 7px 8px; gap: 8px; }
   .project-icon svg { width: 14px; height: 14px; }
   .chev { width: 14px; height: 14px; color: var(--text-3); transition: transform .15s ease; }
-  .tree-group.open > .project .chev { transform: rotate(90deg); }
+  .tree-group.open > .project .chev, .tree-group.open > .project-row > .project .chev { transform: rotate(90deg); }
+  /* プロジェクトの行の操作（Issue）。ホバー・フォーカスのときだけ、行の右端に重ねて出す */
+  .project-row { position: relative; }
+  .project-actions {
+    position: absolute; top: 0; right: 0; bottom: 0; z-index: 2;
+    display: flex; align-items: center; gap: 2px; padding: 0 4px 0 18px; border-radius: 0 8px 8px 0;
+    background: linear-gradient(to right, transparent, var(--panel-2) 16px);
+    opacity: 0; pointer-events: none; transition: opacity .12s;
+  }
+  .project-row:hover > .project { background: var(--panel-2); }
+  .project-row:hover > .project-actions, .project-row:focus-within > .project-actions { opacity: 1; pointer-events: auto; }
+  .row-action-btn { padding: 4px; border-radius: 6px; color: var(--text-3); display: grid; place-items: center; }
+  .row-action-btn svg { width: 13px; height: 13px; }
+  .row-action-btn:hover { color: var(--text); }
   .worktrees { display: none; flex-direction: column; gap: 2px; margin: 2px 0 6px 21px; padding-left: 10px; border-left: 1px solid var(--border); }
   .tree-group.open > .worktrees { display: flex; }
   .worktree {
@@ -667,6 +680,71 @@
   .usage-balance-label { flex: none; min-width: 4em; color: var(--text-3); font-size: 14px; }
   .usage-balance-value { min-width: 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .usage-balance-note { font-size: 13.5px; color: var(--text-3); }
+  /* ---------- SCR-018 Issue のページ（チャットとファイルの場所に出す） ---------- */
+  body.issues-open .main, body.issues-open .files, body.issues-open .rail-right, body.issues-open .files-btn { display: none; }
+  .issues-page { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .issues-page[hidden] { display: none; }
+  .issues-head { display: flex; align-items: center; gap: 12px; padding: 16px 20px 10px; }
+  .issues-head h1 { margin: 0; font-size: 20px; font-weight: 600; }
+  .issues-count { font-size: 14px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .issues-refresh { margin-left: auto; padding: 4px 12px; font-size: 14.5px; }
+  .issues-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 20px 14px; border-bottom: 1px solid var(--border); }
+  .issues-repo { width: auto; min-width: 200px; max-width: 320px; }
+  .issues-state { width: 200px; }
+  .issues-mine {
+    padding: 7px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel);
+    color: var(--text-2); font-size: 15px;
+  }
+  .issues-mine:hover { background: var(--panel-2); color: var(--text); }
+  .issues-mine[aria-pressed="true"] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-hover); font-weight: 600; }
+  .issues-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); }
+  .issues-list-col, .issues-detail-col { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 20px; }
+  .issues-list-col { border-right: 1px solid var(--border); }
+  .issues-detail-col { padding: 14px 24px 24px; }
+  .issue-list { display: flex; flex-direction: column; gap: 6px; }
+  .issue-row {
+    display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left;
+    padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
+  }
+  .issue-row:hover { background: var(--panel-2); }
+  .issue-row[aria-current="true"] { border-color: var(--accent-line); background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+  .issue-row > svg { flex: none; width: 15px; height: 15px; margin-top: 4px; color: var(--add); }
+  .issue-row[data-state="closed"] > svg { color: var(--text-3); }
+  .issue-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .issue-row-title { font-size: 15.5px; color: var(--text); overflow-wrap: anywhere; }
+  .issue-num { color: var(--text-3); font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .issue-row-meta, .issue-assignees { font-size: 13.5px; color: var(--text-3); overflow-wrap: anywhere; }
+  .issue-comments { flex: none; display: flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 13.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .issue-comments svg { width: 13px; height: 13px; }
+  .issue-labels { display: flex; flex-wrap: wrap; gap: 4px; }
+  .issue-label {
+    display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+    border: 1px solid var(--border); font-size: 13px; color: var(--text-2); max-width: 100%;
+  }
+  .issue-label-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+  .issue-status { padding: 12px; border-radius: 10px; border: 1px dashed var(--border); color: var(--text-3); font-size: 15px; text-align: center; }
+  .issue-status[hidden] { display: none; }
+  .issue-status[data-error="true"] { color: var(--del); border-style: solid; }
+  .issue-more { align-self: center; }
+  .issue-more[hidden] { display: none; }
+  .issue-detail-top { display: flex; justify-content: flex-end; }
+  .issue-detail-top:has(> [hidden]) { display: none; }
+  .issue-link { padding: 4px 12px; font-size: 14.5px; text-decoration: none; }
+  .issue-link[hidden] { display: none; }
+  .issue-detail { display: flex; flex-direction: column; gap: 12px; }
+  .issue-detail:empty { display: none; }
+  .issue-detail-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+  .issue-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--text-3); }
+  .issue-detail-repo { font-weight: 600; color: var(--text-2); }
+  .issue-badge { flex: none; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; border: 1px solid currentColor; color: var(--add); }
+  .issue-badge[data-state="closed"] { color: var(--text-3); }
+  .issue-post { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+  .issue-post-head { padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--panel-2); border-radius: 10px 10px 0 0; font-size: 14px; color: var(--text-3); }
+  .issue-post-head strong { color: var(--text-2); font-weight: 600; }
+  .issue-post .md { padding: 10px 12px; }
+  .issue-post .md p { white-space: normal; }
+  .issue-empty-body { padding: 10px 12px; color: var(--text-3); font-style: italic; }
+  .issue-note { font-size: 14px; color: var(--text-3); }
   .settings-pane { min-width: 0; overflow-y: auto; }
   #pane-extensions { display: flex; flex-direction: column; }
   #pane-extensions[hidden] { display: none; }
@@ -971,6 +1049,9 @@
   <button class="rail-tab" id="railChat" aria-pressed="true" data-i18n-title="closeSidebar">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
   </button>
+  <button class="rail-tab" id="railIssues" aria-pressed="false" data-i18n-title="issueOpenPage">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5"/></svg>
+  </button>
   <span class="rail-space" aria-hidden="true"></span>
   <button class="rail-tab" id="railSettings" data-i18n-title="settings">
     <svg viewBox="0 0 24 24" fill="currentColor"><path transform="translate(1.5 1.5) scale(0.875)" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94L14.4 2.81c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
@@ -1050,6 +1131,38 @@
     </div>
   </div>
 </main>
+
+<!-- SCR-018 Issue：レールのアイコン（サイドバーのリポジトリの行のボタンはそのリポジトリに絞って）で、チャットとファイルの場所に出すページ。
+     絞り込み（リポジトリ・Open / Closed・自分にアサイン）で issue.list を読み、左の一覧の行を押すと右に issue.get の本文とコメントを出す -->
+<section class="issues-page" id="issuesPage" aria-labelledby="issuesHeading" hidden>
+  <header class="issues-head">
+    <h1 id="issuesHeading" data-i18n="issuePageTitle"></h1>
+    <span class="issues-count" id="issuesCount"></span>
+    <button type="button" class="btn btn-ghost issues-refresh" data-i18n="issueRefresh"></button>
+  </header>
+  <div class="issues-filters">
+    <select class="field-select issues-repo" id="issuesRepoSelect"></select>
+    <div class="segmented issues-state" id="issuesStateSwitch" role="group">
+      <button type="button" data-state="open" aria-pressed="true" data-i18n="issueStateOpen"></button>
+      <button type="button" data-state="closed" aria-pressed="false" data-i18n="issueStateClosed"></button>
+    </div>
+    <button type="button" class="issues-mine" id="issuesMineBtn" aria-pressed="false" data-i18n="issueMine"></button>
+  </div>
+  <div class="issues-body">
+    <div class="issues-list-col">
+      <div class="issue-list" id="issueList" role="list"></div>
+      <div class="issue-status" id="issueListStatus" hidden></div>
+      <button type="button" class="btn btn-ghost issue-more" id="issueMoreBtn" data-i18n="issueMore"></button>
+    </div>
+    <div class="issues-detail-col">
+      <div class="issue-detail-top">
+        <a class="btn btn-ghost issue-link" id="issueLink" target="_blank" rel="noopener noreferrer" data-i18n="issueOpenOnGitHub" hidden></a>
+      </div>
+      <div class="issue-detail" id="issueDetail"></div>
+      <div class="issue-status" id="issueDetailStatus" data-i18n="issueSelectHint"></div>
+    </div>
+  </div>
+</section>
 
 <!-- 右：ファイル（モック。表示中のワークツリーのファイルを見る） -->
 <button class="files-btn" id="filesBtn" data-i18n-title="openFiles"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
@@ -1250,6 +1363,23 @@ const I18N = {
     tabExtensions: "拡張機能",
     tabProviders: "プロバイダー",
     tabUsage: "使用量",
+    issueView: "このリポジトリの Issue を見る",
+    issuePageTitle: "Issue",
+    issueOpenPage: "Issue を開く",
+    issueAllRepos: "すべてのリポジトリ",
+    issueStateOpen: "Open",
+    issueStateClosed: "Closed",
+    issueMine: "自分にアサイン",
+    issueRefresh: "更新",
+    issueCount: "{count} 件",
+    issueEmpty: "条件に合う Issue はありません",
+    issueMore: "さらに読み込む",
+    issueSelectHint: "Issue を選ぶと、ここに本文を出します",
+    issueOpenOnGitHub: "GitHub で開く",
+    issueUpdated: "{repo} · {author} · {time} に更新",
+    issueOpened: "{author} が {time} に作成",
+    issueAssignees: "担当 {names}",
+    issueNoBody: "本文はありません",
     usageTitle: "プロバイダーの使用量",
     usageDesc: "登録しているプロバイダーのクォータとクレジット残高です。ホストが取得し、1 分ほど同じ結果を使います",
     usageRefresh: "更新",
@@ -1402,6 +1532,23 @@ const I18N = {
     tabExtensions: "Extensions",
     tabProviders: "Providers",
     tabUsage: "Usage",
+    issueView: "View this repository's issues",
+    issuePageTitle: "Issues",
+    issueOpenPage: "Open issues",
+    issueAllRepos: "All repositories",
+    issueStateOpen: "Open",
+    issueStateClosed: "Closed",
+    issueMine: "Assigned to me",
+    issueRefresh: "Refresh",
+    issueCount: "{count} issues",
+    issueEmpty: "No issues match the filters",
+    issueMore: "Load more",
+    issueSelectHint: "Select an issue to read it here",
+    issueOpenOnGitHub: "Open on GitHub",
+    issueUpdated: "{repo} · {author} · updated {time}",
+    issueOpened: "{author} opened on {time}",
+    issueAssignees: "Assigned to {names}",
+    issueNoBody: "No description provided.",
     usageTitle: "Provider usage",
     usageDesc: "Quotas and credit balances of the providers you registered. The host fetches them and reuses the result for about a minute",
     usageRefresh: "Refresh",
@@ -1547,6 +1694,8 @@ const state = {
 
 const ICON_CHEV = `<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>`;
 const ICON_REPO = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/><path d="M9 7h6"/></svg>`;
+const ICON_ISSUE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5"/></svg>`;
+const ICON_COMMENT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>`;
 const ICON_BRANCH = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10 7"/></svg>`;
 
 function load(k) { try { return localStorage.getItem("remotechat." + k); } catch { return null; } }
@@ -1673,6 +1822,7 @@ function applyI18n() {
   renderThread();
   if (state.providers) renderProviders();
   if (state.usageReady) renderUsage();
+  if (state.issuesReady && !$("issuesPage").hidden) renderIssues();
   if (state.files) renderFiles();
   if (state.ext) renderExtensions();
 }
@@ -1683,13 +1833,18 @@ function renderProjects() {
     const open = state.open.has(p.id);
     return `
     <div class="tree-group ${open ? "open" : ""}">
-      <button class="project" data-toggle="${p.id}" aria-expanded="${open}" title="${esc(p.host)}">
-        ${ICON_CHEV}
-        <span class="project-icon">${ICON_REPO}</span>
-        <span class="project-meta">
-          <div class="project-name">${esc(p.name)}</div>
-        </span>
-      </button>
+      <div class="project-row">
+        <button class="project" data-toggle="${p.id}" aria-expanded="${open}" title="${esc(p.host)}">
+          ${ICON_CHEV}
+          <span class="project-icon">${ICON_REPO}</span>
+          <span class="project-meta">
+            <div class="project-name">${esc(p.name)}</div>
+          </span>
+        </button>
+        <div class="project-actions">
+          <button class="row-action-btn" data-issues="${p.id}" title="${esc(t("issueView"))}" aria-label="${esc(t("issueView"))}">${ICON_ISSUE}</button>
+        </div>
+      </div>
       <div class="worktrees">
         ${p.worktrees.map((w) => `
         <button class="worktree ${p.id === state.current.p && w.id === state.current.w ? "active" : ""}" data-p="${p.id}" data-w="${w.id}" title="${esc(p.host)}:${esc(w.path)}">
@@ -2085,6 +2240,8 @@ function autosize() {
 
 /* ---- イベント ---- */
 $("projects").addEventListener("click", (e) => {
+  const issuesBtn = e.target.closest("[data-issues]");
+  if (issuesBtn) { openIssues(issuesBtn.dataset.issues); return; }
   const toggle = e.target.closest("[data-toggle]");
   if (toggle) {
     const id = toggle.dataset.toggle;
@@ -2094,6 +2251,7 @@ $("projects").addEventListener("click", (e) => {
   }
   const wt = e.target.closest(".worktree");
   if (!wt) return;
+  setIssuesOpen(false); // ワークツリーを選んだらチャットに戻る
   const same = state.current.p === wt.dataset.p && state.current.w === wt.dataset.w;
   state.current = { p: wt.dataset.p, w: wt.dataset.w };
   state.editing = null;
@@ -3361,6 +3519,101 @@ $("providerCustomForm").addEventListener("submit", (e) => {
   state.providers = old ? state.providers.map((x) => (x === old ? next : x)) : [...state.providers, next];
   providerDone("providerSaved", name);
 });
+
+/* ---- SCR-018 Issue のページ（モック） ----
+   issue.list / issue.get の応答の形の見本。本文は実機では Markdown を要素に組み立てて描く（ここでは組み立て済みの見本） */
+const ME = "itiwoja";
+const ISSUES = [
+  { repo: "web", number: 128, title: "ログイン画面で空欄のまま送るとエラーが出ない", state: "open", author: "hanako", assignees: ["itiwoja"],
+    labels: [{ name: "bug", color: "d73a4a" }, { name: "web", color: "1d76db" }], comments: 2,
+    createdAt: "2026-12-10T02:00:00Z", updatedAt: "2026-12-13T08:30:00Z", url: "https://github.com/example/web-frontend/issues/128",
+    body: "<h2>手順</h2><ol><li>ログイン画面を開く</li><li>何も入れずに「ログイン」を押す</li></ol><p>エラーが出ずに何も起きない。<code>onSubmit</code> で空欄を見ていないように見える。</p>",
+    commentList: [
+      { author: "hanako", createdAt: "2026-12-11T01:12:00Z", body: "<p>再現しました。パスワードだけ空のときも同じです。</p>" },
+      { author: "itiwoja", createdAt: "2026-12-13T08:30:00Z", body: "<p><code>fix/login-validation</code> で直しています。</p>" },
+    ] },
+  { repo: "api", number: 54, title: "トークンの期限切れで 500 が返る", state: "open", author: "taro", assignees: ["itiwoja", "taro"],
+    labels: [{ name: "bug", color: "d73a4a" }], comments: 0, createdAt: "2026-12-09T00:00:00Z", updatedAt: "2026-12-12T09:00:00Z",
+    url: "https://github.com/example/api-server/issues/54", body: "<p>401 を返すべき。</p>", commentList: [] },
+  { repo: "web", number: 121, title: "設定に使用量タブを足す", state: "open", author: "hanako", assignees: [], labels: [{ name: "enhancement", color: "a2eeef" }],
+    comments: 0, createdAt: "2026-12-08T00:00:00Z", updatedAt: "2026-12-12T00:00:00Z", url: "https://github.com/example/web-frontend/issues/121",
+    body: "", commentList: [] },
+  { repo: "ml", number: 7, title: "学習のログを TensorBoard に出す", state: "open", author: "jiro", assignees: ["jiro"], labels: [],
+    comments: 3, createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-05T00:00:00Z", url: "https://github.com/example/ml-pipeline/issues/7",
+    body: "<p>いまは標準出力だけ。</p>", commentList: [] },
+  { repo: "web", number: 97, title: "ダークテーマでコードブロックの文字が読みにくい", state: "closed", author: "taro", assignees: ["itiwoja"], labels: [],
+    comments: 1, createdAt: "2026-11-20T00:00:00Z", updatedAt: "2026-11-22T00:00:00Z", url: "https://github.com/example/web-frontend/issues/97",
+    body: "<p>背景と文字の色が近い。</p>", commentList: [{ author: "itiwoja", createdAt: "2026-11-22T00:00:00Z", body: "<p>色を見直しました。</p>" }] },
+];
+const issueState = { repo: "", state: "open", mine: false, selected: null };
+const fillT = (tpl, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, v), tpl);
+const issueDate = (iso, withTime) => new Date(iso).toLocaleString(state.lang, { year: "numeric", month: "short", day: "numeric", ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}) });
+const issueLabels = (labels) => labels.length ? `<span class="issue-labels">${labels.map((l) => `<span class="issue-label"><span class="issue-label-dot" style="background:#${l.color}"></span>${esc(l.name)}</span>`).join("")}</span>` : "";
+const issueAssignees = (names) => names.length ? `<span class="issue-assignees">${esc(fillT(t("issueAssignees"), { names: names.join(", ") }))}</span>` : "";
+const issueRepoName = (id) => (projects.find((p) => p.id === id) || {}).name || id;
+const issueKey = (i) => `${i.repo}#${i.number}`;
+function renderIssues() {
+  $("issuesRepoSelect").innerHTML = `<option value="">${esc(t("issueAllRepos"))}</option>` +
+    projects.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+  $("issuesRepoSelect").value = issueState.repo;
+  document.querySelectorAll("#issuesStateSwitch button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.state === issueState.state));
+  $("issuesMineBtn").setAttribute("aria-pressed", issueState.mine);
+  const items = ISSUES.filter((i) => i.state === issueState.state && (!issueState.repo || i.repo === issueState.repo) && (!issueState.mine || i.assignees.includes(ME)));
+  $("issuesCount").textContent = fillT(t("issueCount"), { count: items.length });
+  $("issueList").innerHTML = items.map((i) => `
+    <div role="listitem"><button class="issue-row" data-key="${issueKey(i)}" data-state="${i.state}" ${issueState.selected === issueKey(i) ? 'aria-current="true"' : ""}>${ICON_ISSUE}
+      <span class="issue-row-main">
+        <span class="issue-row-title"><span class="issue-num">#${i.number}</span>${esc(i.title)}</span>
+        ${issueLabels(i.labels)}
+        <span class="issue-row-meta">${esc(fillT(t("issueUpdated"), { repo: issueRepoName(i.repo), author: i.author, time: issueDate(i.updatedAt) }))}</span>
+        ${issueAssignees(i.assignees)}
+      </span>
+      ${i.comments ? `<span class="issue-comments">${ICON_COMMENT}${i.comments}</span>` : ""}
+    </button></div>`).join("");
+  $("issueListStatus").hidden = items.length > 0;
+  $("issueListStatus").textContent = t("issueEmpty");
+  $("issueMoreBtn").hidden = items.length < 3;
+
+  const d = ISSUES.find((i) => issueKey(i) === issueState.selected);
+  $("issueDetailStatus").hidden = Boolean(d);
+  $("issueLink").hidden = !d;
+  if (!d) { $("issueDetail").innerHTML = ""; return; }
+  const post = (author, at, body) => `<article class="issue-post"><div class="issue-post-head"><strong>${esc(author)}</strong> · ${esc(issueDate(at, true))}</div>${body ? `<div class="md">${body}</div>` : `<div class="issue-empty-body">${esc(t("issueNoBody"))}</div>`}</article>`;
+  $("issueLink").href = d.url;
+  $("issueDetail").innerHTML = `
+    <h2 class="issue-detail-title"><span class="issue-num">#${d.number}</span>${esc(d.title)}</h2>
+    <div class="issue-detail-meta"><span class="issue-badge" data-state="${d.state}">${esc(t(d.state === "open" ? "issueStateOpen" : "issueStateClosed"))}</span><span class="issue-detail-repo">${esc(issueRepoName(d.repo))}</span><span>${esc(fillT(t("issueOpened"), { author: d.author, time: issueDate(d.createdAt) }))}</span>${issueLabels(d.labels)}${issueAssignees(d.assignees)}</div>
+    ${post(d.author, d.createdAt, d.body)}
+    ${d.commentList.map((c) => post(c.author, c.createdAt, c.body)).join("")}`;
+}
+function setIssuesOpen(on) {
+  $("issuesPage").hidden = !on;
+  document.body.classList.toggle("issues-open", on);
+  $("railIssues").setAttribute("aria-pressed", on);
+  if (on) renderIssues();
+}
+// repo を渡すとそのリポジトリに絞って開く
+function openIssues(repo) {
+  if (repo !== undefined) Object.assign(issueState, { repo, selected: null });
+  setIssuesOpen(true);
+}
+$("railIssues").addEventListener("click", () => ($("issuesPage").hidden ? openIssues() : setIssuesOpen(false)));
+$("issuesRepoSelect").addEventListener("change", (e) => { Object.assign(issueState, { repo: e.target.value, selected: null }); renderIssues(); });
+$("issuesStateSwitch").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-state]");
+  if (!b) return;
+  Object.assign(issueState, { state: b.dataset.state, selected: null });
+  renderIssues();
+});
+$("issuesMineBtn").addEventListener("click", () => { Object.assign(issueState, { mine: !issueState.mine, selected: null }); renderIssues(); });
+$("issueList").addEventListener("click", (e) => {
+  const row = e.target.closest(".issue-row");
+  if (!row) return;
+  issueState.selected = row.dataset.key;
+  renderIssues();
+});
+$("issueMoreBtn").addEventListener("click", () => ($("issueMoreBtn").hidden = true)); // モック：実際は次のページを読んで足す
+state.issuesReady = true;
 
 const openSettings = () => {
   $("settings").classList.add("open");
