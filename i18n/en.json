@@ -270,5 +270,18 @@
   "hosts.current": "Current host",
   "hosts.remove": "Remove this host",
   "hosts.deleteTitle": "Remove host",
-  "hosts.deleteWarning": "This removes the saved connection for {name} (including its token) from this device. Nothing on the host is deleted."
+  "hosts.deleteWarning": "This removes the saved connection for {name} (including its token) from this device. Nothing on the host is deleted.",
+  "android.hostTitle": "Host",
+  "android.hostHint": "Enter the web address of your host. You can also paste a link from remoru host token --link. Make sure Tailscale is on for this device.",
+  "android.hostUrl": "https://<machine>.<tailnet>.ts.net/",
+  "android.open": "Open",
+  "android.invalidUrl": "Enter an address that starts with https://",
+  "android.loadFailed": "Couldn't open the host",
+  "android.loadFailedHint": "Check that Tailscale is connected and that remoru is running on the host.",
+  "android.retry": "Retry",
+  "android.changeHost": "Change host",
+  "android.noBrowser": "No app can open this link",
+  "android.webViewTooOld": "Android System WebView is too old",
+  "android.webViewTooOldHint": "Remoru needs Android System WebView 111 or later. Update it on Google Play, then retry.",
+  "android.updateWebView": "Update WebView"
 }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="change_host"
+        android:shortcutShortLabel="@string/android_changeHost">
+        <intent
+            android:action="io.github.itiwoja.remoru.CHANGE_HOST"
+            android:targetClass="io.github.itiwoja.remoru.MainActivity"
+            android:targetPackage="io.github.itiwoja.remoru" />
+    </shortcut>
+</shortcuts>

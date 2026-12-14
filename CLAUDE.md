@@ -12,6 +12,7 @@
 - `internal/protocol`：WebSocket のメッセージ型（Go。型の正）。tygo で `web/src/protocol.gen.ts` を生成する
 - `host/`（`host/cmd/remoru`・`host/internal/*`）：Go のホスト（`docs/design/03_architecture.md`「コードの構成」）
 - `web/`：Web クライアント（TypeScript ＋ Vite、UI フレームワークなし）。`web/src` は機能ごとのフォルダに分ける。ホストは `web/dist` を埋め込む
+- `android/`：Android アプリ（Kotlin、ライブラリなし）。ホストの Web を WebView で開く殻だけ。文言は `i18n/*.json` の `android.*` からビルド時に作る
 - `fonts/`：Web（と後の exe）が使う OFL のフォント（入手元は `fonts/README.md`）
 - `i18n/ja.json`・`i18n/en.json`：Web（と後の exe）で共有する文言辞書
 - 依存は host・web → protocol の一方向だけ。host と web は互いのソースを参照しない
@@ -25,6 +26,7 @@ gofmt -l . && go vet ./... && go test ./...
 (cd web && npm ci && npm run build)  # ホストは web/dist を埋め込むので先に作る
 (cd web && npm test)
 node scripts/check-i18n.mjs          # ja / en のキーがそろっているか
+(cd android && ./gradlew testDebugUnitTest lintDebug assembleRelease)  # JDK 17 以上と Android SDK（ANDROID_HOME）が要る
 CGO_ENABLED=0 go build -o remoru ./host/cmd/remoru  # 配布と同じ静的なビルド
 ```
 
