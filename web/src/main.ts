@@ -2,7 +2,14 @@ import "./styles/style.css";
 import "./styles/connect.css";
 import { initUi } from "./layout";
 import { type ChatUiController, mountChatUi, mountHistoryView } from "./chat";
-import { ConnClient, isPlainHttp, loadSavedLang, mountConnectView } from "./conn";
+import {
+  ConnClient,
+  fetchIndexHtml,
+  isPlainHttp,
+  loadSavedLang,
+  mountConnectView,
+  watchWebUpdate,
+} from "./conn";
 import { mountFilesUi, type FilesUiController } from "./files";
 import { createConnStore } from "./core";
 import { mountShellUi, type ShellUiController } from "./shell";
@@ -187,6 +194,15 @@ export const bridge: UiBridgeController = bindUiBridge({
   sessionStorage: window.sessionStorage,
 });
 bridgeRef = bridge;
+
+// ホストを更新したら、送っていない入力・保存していないファイルが無いときに新しい Web へ読み直す
+watchWebUpdate({
+  store,
+  doc: document,
+  fetchIndex: fetchIndexHtml,
+  canReload: () => (inputEl?.value.trim() ?? "") === "" && !(filesUiRef?.hasUnsaved() ?? false),
+  reload: () => window.location.reload(),
+});
 
 export const connectView = mountConnectView({
   root,

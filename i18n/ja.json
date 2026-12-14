@@ -312,5 +312,12 @@
   "android.noBrowser": "リンクを開けるアプリがありません",
   "android.webViewTooOld": "Android System WebView が古すぎます",
   "android.webViewTooOldHint": "Remoru の画面には Android System WebView 111 以降が要ります。Google Play で更新してから、再試行してください。",
-  "android.updateWebView": "WebView を更新"
+  "android.updateWebView": "WebView を更新",
+  "android.updateTitle": "新しい版があります",
+  "android.updateMessage": "Remoru {version} を入れますか？ ダウンロードしたあと、確認の画面で「更新」を押してください。",
+  "android.update": "更新",
+  "android.later": "あとで",
+  "android.updateDownloading": "新しい版をダウンロードしています…",
+  "android.updateAllowInstall": "更新するには、この画面で Remoru からのインストールを許可して戻ってください。",
+  "android.updateFailed": "更新できませんでした"
 }
