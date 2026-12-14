@@ -96,7 +96,6 @@
   "files.conflictResultCancel": "{path} の衝突確認をキャンセルしました",
   "repo.addTitle": "リポジトリを登録",
   "repo.url": "リポジトリの URL",
-  "repo.harness": "ハーネス",
   "repo.add": "登録する",
   "repo.progress": "clone しています…",
   "repo.progressConnecting": "接続中",

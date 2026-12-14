@@ -60,7 +60,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | type | 向き | data |
 |---|---|---|
 | `repo.list` | C→H | 応答：`repos[]`（`repoId`・`name`・`defaultBranch`・`harness`・`status`） |
-| `repo.add` | C→H | `url`、`harness`。応答：`repoId`、`status: cloning` |
+| `repo.add` | C→H | `url`（リポジトリのハーネスは Pi で始まる）。応答：`repoId`、`status: cloning` |
 | `repo.cloneProgress` | H→C | `repoId`、`phase`（`connecting` / `receiving` / `checkout` / `done`）、`receivedBytes`、`message`（なければ null） |
 | `repo.changed` ★ | H→C | `repos[]`（`repo.list` の応答と同じ形。`status` は `cloning` / `ready` / `failed`） |
 | `repo.setHarness` | C→H | `repoId`、`harness` |

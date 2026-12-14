@@ -96,7 +96,6 @@
   "files.conflictResultCancel": "Cancelled conflict resolution for {path}",
   "repo.addTitle": "Add repository",
   "repo.url": "Repository URL",
-  "repo.harness": "Harness",
   "repo.add": "Add",
   "repo.progress": "Cloning…",
   "repo.progressConnecting": "Connecting",

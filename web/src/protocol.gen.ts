@@ -717,11 +717,10 @@ export interface RepoListResponse {
   repos: RepoInfo[];
 }
 /**
- * RepoAdd は `repo.add` の data。
+ * RepoAdd は `repo.add` の data。リポジトリのハーネスは Pi で始まる。
  */
 export interface RepoAdd {
   url: string;
-  harness: HarnessKind;
 }
 /**
  * RepoAddResponse は `repo.add` の応答の data。
