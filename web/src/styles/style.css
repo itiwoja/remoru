@@ -436,7 +436,9 @@ button.compaction-head:hover { color: var(--text-2); }
 .composer textarea {
   width: 100%; resize: none; border: 0; outline: 0; background: none; color: var(--text);
   font: inherit; min-height: 44px; max-height: 200px; padding: 2px 4px;
+  scrollbar-width: none;
 }
+.composer textarea::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .composer textarea::placeholder { color: var(--text-3); }
 .composer-bar { display: flex; align-items: center; gap: 6px; }
 
