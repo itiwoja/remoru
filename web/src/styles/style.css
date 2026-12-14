@@ -88,6 +88,9 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
+/* スクロールバーは縦横ともすべて隠す（スクロール自体はできる） */
+* { scrollbar-width: none; -ms-overflow-style: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }
 /* 閉じたファイルペインは右の外へ逃がしている（margin-right が負）。body を clip にして
    スクロールの入れ物にせず、html も hidden にして viewport へ引き継がせない。
    hidden のままだと、リストの項目へ送るスクロールなどで画面全体が横にずれる */
