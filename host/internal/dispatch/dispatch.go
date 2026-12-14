@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"github.com/itiwoja/remoru/host/internal/attach"
 	"log/slog"
 	"sync"
 	"time"
@@ -53,6 +54,8 @@ type Context struct {
 	Out     Out
 	Gate    *SessionGate
 	Watcher FileWatcher
+	// チャットに添えた画像の置き場所（ゼロ値なら画像を受け付けない）
+	Attach attach.Dir
 
 	mu       sync.Mutex
 	controls []RunControl

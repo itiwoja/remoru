@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itiwoja/remoru/host/internal/attach"
 	"github.com/itiwoja/remoru/host/internal/dispatch"
 	"github.com/itiwoja/remoru/host/internal/harness"
 	"github.com/itiwoja/remoru/host/internal/id"
@@ -212,7 +213,7 @@ func (c *Chat) send(ctx context.Context, req protocol.Envelope) {
 	if !c.dc.Decode(req, &p) {
 		return
 	}
-	if strings.TrimSpace(p.Text) == "" {
+	if strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 {
 		c.dc.ReplyError(req, protocol.ErrorCodeInvalidParam, "送信する本文が空です", nil)
 		return
 	}
@@ -237,6 +238,24 @@ func (c *Chat) send(ctx context.Context, req protocol.Envelope) {
 		c.dc.ReplyError(req, protocol.ErrorCodeHarnessUnavailable, "指定されたハーネスは利用できません", nil)
 		return
 	}
+	// 画像はファイルにして、本文の後ろにパスの行を足す（履歴にもこのまま残す）
+	paths, err := c.dc.Attach.Save(sess.ID, p.Images)
+	if errors.Is(err, attach.ErrInvalid) {
+		c.dc.ReplyError(req, protocol.ErrorCodeInvalidParam, err.Error(), nil)
+		return
+	} else if err != nil {
+		c.dc.ReplyError(req, protocol.ErrorCodeInternal, err.Error(), nil)
+		return
+	}
+	started := false
+	defer func() {
+		if !started {
+			for _, path := range paths {
+				_ = os.Remove(path)
+			}
+		}
+	}()
+	text := attach.Prompt(p.Text, paths)
 	harnessKind := p.Harness
 	model := p.Model
 	newMsg := func(role protocol.HistRole, content string, status protocol.HistStatus) store.NewMessage {
@@ -246,7 +265,7 @@ func (c *Chat) send(ctx context.Context, req protocol.Envelope) {
 			Status: status, CreatedAt: time.Now().UnixMilli(),
 		}
 	}
-	user := newMsg(protocol.HistRoleUser, p.Text, protocol.HistStatusComplete)
+	user := newMsg(protocol.HistRoleUser, text, protocol.HistStatusComplete)
 	assistant := newMsg(protocol.HistRoleAssistant, "", protocol.HistStatusRunning)
 
 	var (
@@ -296,12 +315,13 @@ func (c *Chat) send(ctx context.Context, req protocol.Envelope) {
 	if p.Effort != nil {
 		effort = *p.Effort
 	}
-	runReq := harness.RunRequest{Cwd: sess.WorktreePath, Model: p.Model, Effort: effort, Text: p.Text, SessionID: harnessSessionID}
+	runReq := harness.RunRequest{Cwd: sess.WorktreePath, Model: p.Model, Effort: effort, Text: text, SessionID: harnessSessionID}
 	runID := id.New()
 	entry := &chatRun{sessionID: sess.ID, done: make(chan struct{})}
 	c.mu.Lock()
 	c.runs[runID] = entry
 	c.mu.Unlock()
+	started = true
 	c.dc.Out.NotifyStatusChanged()
 	c.dc.ReplyOK(req, protocol.ChatSendResponse{RunID: runID, HarnessContextFresh: fresh})
 

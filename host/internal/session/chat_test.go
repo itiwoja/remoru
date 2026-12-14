@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"encoding/base64"
+	"github.com/itiwoja/remoru/host/internal/attach"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -697,5 +699,41 @@ func TestChatCompactCanBeAborted(t *testing.T) {
 	f.finished(res.RunID)
 	if m := f.histLoad().Messages[0]; m.Kind != protocol.HistKindCompact || m.Status != protocol.HistStatusInterrupted {
 		t.Fatalf("%+v", m)
+	}
+}
+
+func TestChatSendSavesImagesAndPassesPaths(t *testing.T) {
+	h := newFake(pi)
+	f := newFixture(t, h)
+	f.dc.Attach = attach.Dir{Root: t.TempDir()}
+	png := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nx"))
+	p := f.sendReq(pi, "")
+	p.Images = []protocol.ChatImage{{MimeType: "image/png", Data: png}}
+	res := f.sendWith(p)
+	f.finished(res.RunID)
+	reqs := h.requests()
+	if len(reqs) != 1 || !strings.HasPrefix(reqs[0].Text, attach.LinePrefix) {
+		t.Fatalf("%+v", reqs)
+	}
+	path := strings.TrimSuffix(strings.TrimPrefix(reqs[0].Text, attach.LinePrefix), "]")
+	if filepath.Dir(path) != filepath.Join(f.dc.Attach.Root, f.sid) {
+		t.Fatalf("path = %s", path)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	// 履歴の自分の発言にも同じ本文が残る
+	hist := f.histLoad()
+	if got := hist.Messages[len(hist.Messages)-1]; got.Role != protocol.HistRoleUser || got.Content != reqs[0].Text {
+		t.Fatalf("%+v", got)
+	}
+
+	// 不正な画像は INVALID_PARAM で、ハーネスも履歴も動かない
+	p.Images = []protocol.ChatImage{{MimeType: "image/png", Data: base64.StdEncoding.EncodeToString([]byte("nope"))}}
+	if r := f.do("chat.send", p); r.Error == nil || r.Error.Code != protocol.ErrorCodeInvalidParam {
+		t.Fatalf("%+v", r.Error)
+	}
+	if len(h.requests()) != 1 {
+		t.Fatal("harness must not start")
 	}
 }
