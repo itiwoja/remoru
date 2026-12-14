@@ -812,3 +812,150 @@ export interface TreeCreate {
 export interface TreeDelete {
   sessionId: string;
 }
+
+//////////
+// source: usage.go
+
+/**
+ * AiUsage は `ai.usage` の data。
+ */
+export interface AiUsage {
+  /**
+   * 取得するハーネス。省略・null なら利用可能なすべてのハーネス
+   */
+  harness?: HarnessKind | null;
+  /**
+   * true ならホスト側のキャッシュを使わず取り直す
+   */
+  force?: boolean;
+}
+/**
+ * AiUsageStatus はプロバイダーの使用量取得の状態。
+ */
+/**
+ * 使用量を取得できた
+ */
+export const AiUsageStatusOK = "ok";
+/**
+ * このプロバイダー／認証方式は使用量の取得に対応していない
+ */
+export const AiUsageStatusUnsupported = "unsupported";
+/**
+ * 取得に失敗した（期限切れ・レート制限・通信失敗など）
+ */
+export const AiUsageStatusError = "error";
+export type AiUsageStatus = typeof AiUsageStatusOK | typeof AiUsageStatusUnsupported | typeof AiUsageStatusError;
+/**
+ * AiUsageWindow は時間枠ベースのクォータ（5時間枠・週間枠・月間枠など）。
+ */
+export interface AiUsageWindow {
+  /**
+   * 枠の識別子（例: "5h", "weekly", "monthly", "gemini-5h", "premium_interactions"）
+   */
+  id: string;
+  /**
+   * 画面に出す枠の名前
+   */
+  label: string;
+  /**
+   * グループ名（Antigravity のモデルグループなど）。無ければ null
+   */
+  group: string | null;
+  /**
+   * 使用率（0〜100）。計算できなければ null
+   */
+  usedPercent: number | null;
+  /**
+   * 残量率（0〜100）。計算できなければ null
+   */
+  remainingPercent: number | null;
+  /**
+   * リセット時刻（RFC3339 UTC）。無ければ null
+   */
+  resetsAt: string | null;
+  /**
+   * 枠の上限数（Copilot の entitlement など）。無ければ null
+   */
+  limit: number | null;
+  /**
+   * 枠の残数（Copilot の remaining など）。無ければ null
+   */
+  remaining: number | null;
+  /**
+   * 制限に達しているか
+   */
+  limitReached: boolean;
+}
+/**
+ * AiUsageBalance はクレジット残高・利用額（OpenRouter・DeepSeek・Moonshot・Claude extra_usage など）。
+ */
+export interface AiUsageBalance {
+  /**
+   * 通貨コード（例: "USD", "CNY"）。不明なら空
+   */
+  currency: string;
+  /**
+   * 残高。取れなければ null
+   */
+  remaining: number | null;
+  /**
+   * 上限。無制限・不明なら null
+   */
+  limit: number | null;
+  /**
+   * 使用済み額（累計または期間内）。取れなければ null
+   */
+  used: number | null;
+  /**
+   * 日次使用額。取れなければ null
+   */
+  usedDaily: number | null;
+  /**
+   * 週次使用額。取れなければ null
+   */
+  usedWeekly: number | null;
+  /**
+   * 月次使用額。取れなければ null
+   */
+  usedMonthly: number | null;
+  /**
+   * 上限リセット周期（"daily" / "weekly" / "monthly" など）。無ければ null
+   */
+  resetPeriod: string | null;
+}
+/**
+ * AiProviderUsage は登録済みプロバイダー 1 件の使用量。
+ */
+export interface AiProviderUsage {
+  harness: HarnessKind;
+  providerId: string;
+  name: string;
+  keyStatus: AiKeyStatus;
+  status: AiUsageStatus;
+  /**
+   * プラン名・ティア名（"pro", "plus", "lite" など）。取れなければ null
+   */
+  plan: string | null;
+  /**
+   * クォータ枠の一覧（無ければ空配列）
+   */
+  windows: AiUsageWindow[];
+  /**
+   * クレジット残高・利用額（無ければ null）
+   */
+  balance: AiUsageBalance | null;
+  /**
+   * 取得した時刻（RFC3339 UTC）
+   */
+  fetchedAt: string;
+  /**
+   * エラー時の安全な文言（キーやトークンを含まない）。正常時は null
+   */
+  error: string | null;
+}
+/**
+ * AiUsageResponse は `ai.usage` の応答の data。
+ */
+export interface AiUsageResponse {
+  providers: AiProviderUsage[];
+}
