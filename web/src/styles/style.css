@@ -202,7 +202,7 @@ body.nav-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w)); visibili
 .row-action-btn svg { width: 13px; height: 13px; }
 .row-action-btn:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
 .row-action-btn:disabled { opacity: .4; cursor: default; }
-/* client.html の行には操作ボタンが無いので、マウスのある端末ではホバー・フォーカスのときだけ出す。
+/* client.html の行の操作ボタン（Issue）と同じく、マウスのある端末ではホバー・フォーカスのときだけ出す。
    隠れている間も幅を取ると名前が早く「…」になるので、行の右端に重ねて出し、名前には幅を全部使わせる */
 @media (hover: hover) {
   .project-row, .worktree-row { --row-bg: var(--panel-2); }
