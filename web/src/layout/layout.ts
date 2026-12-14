@@ -26,7 +26,7 @@ import type {
 import { mountDeleteConfirmModal } from "./delete-confirm-modal";
 import { getEl, glide, setText, setTitle } from "./dom";
 import { mountIssuesPage } from "./issues-page";
-import { isMobileLayout, mountDrawerSwipe, onMobileLayoutChange } from "./mobile";
+import { type BackGuard, createBackGuard, isMobileLayout, mountDrawerSwipe, onMobileLayoutChange } from "./mobile";
 import { createModalHost } from "./modal";
 import { mountRepoAddModal } from "./repo-add-modal";
 import { CLOSE_GAP, DEFAULT_FILES_W, DEFAULT_SIDEBAR_W, loadSettings, MAIN_MIN, saveSettings } from "./settings";
@@ -121,6 +121,9 @@ export function initUi(options: UiOptions = {}): UiController {
     saveWidth: (w: number) => void;
   }
 
+  // スマホの「戻る」でドロワーなどを閉じる（下で作る。作る前の syncRail では何もしない）
+  let backGuard: BackGuard | null = null;
+
   function syncRail(): void {
     // スマホではサイドバーはドロワー。開閉は保存する設定（nav-collapsed）とは別に持つ
     const chatOn = isMobileLayout()
@@ -143,6 +146,7 @@ export function initUi(options: UiOptions = {}): UiController {
     sidebarSettings.title = railSettings.title;
     sidebarSettings.setAttribute("aria-label", railSettings.title);
     syncTopbar(chatOn, filesOn, issuesOn);
+    backGuard?.sync();
   }
 
   /** 上のバー（スマホの縦向き）：メニュー・ファイルのボタンと、いま開いているものの名前 */
@@ -436,7 +440,10 @@ export function initUi(options: UiOptions = {}): UiController {
     onDismiss: (overlay) => {
       if (overlay === treeCreateModal.overlay) treeCreateModal.invalidate();
     },
-    onChange: () => settingsModal.syncVisibility(),
+    onChange: () => {
+      settingsModal.syncVisibility();
+      backGuard?.sync();
+    },
   });
   const closeModal = (): void => modals.close();
 
@@ -1236,6 +1243,21 @@ export function initUi(options: UiOptions = {}): UiController {
     syncRail();
   });
   signal.addEventListener("abort", stopMobileWatch);
+  // 戻るで閉じる順：モーダル → ドロワー → ファイル → Issue のページ
+  const drawerIsOpen = (): boolean => document.body.classList.contains("drawer-open");
+  const mobileFilesOpen = (): boolean => isMobileLayout() && document.body.classList.contains("files-open");
+  backGuard = createBackGuard({
+    enabled: isMobileLayout,
+    hasLayer: () => modals.active !== null || drawerIsOpen() || mobileFilesOpen() || issuesPage.isOpen(),
+    closeTop: () => {
+      if (modals.active) closeModal();
+      else if (drawerIsOpen()) setDrawerOpen(false);
+      else if (mobileFilesOpen()) setFilesOpen(false);
+      else if (issuesPage.isOpen()) issuesPage.close();
+    },
+  });
+  backGuard.sync();
+  signal.addEventListener("abort", () => backGuard?.destroy());
   railFiles.addEventListener(
     "click",
     () => setFilesOpen(!document.body.classList.contains("files-open")),

@@ -40,6 +40,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 
 /**
  * ホストが配信する Web を WebView で開く殻。
@@ -71,6 +73,10 @@ class MainActivity : Activity() {
      */
     private val paperViews = mutableListOf<View>()
     private val inkViews = mutableListOf<TextView>()
+
+    // Web がドロワーなどを開いている間だけ、戻るを WebView に渡す（Android 13 以上）
+    private var backCallback: Any? = null
+    private var backCallbackRegistered = false
 
     private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
 
@@ -267,6 +273,7 @@ class MainActivity : Activity() {
         errorPanel.visibility = View.GONE
         setupPanel.visibility = View.VISIBLE
         urlError.visibility = View.GONE
+        syncBack()
         urlInput.setText(prefs.getString(KEY_HOST_URL, null) ?: "")
         urlInput.requestFocus()
     }
@@ -297,6 +304,41 @@ class MainActivity : Activity() {
         errorDetail.visibility = if (detail.isNullOrBlank()) View.GONE else View.VISIBLE
         setupPanel.visibility = View.GONE
         errorPanel.visibility = View.VISIBLE
+        syncBack()
+    }
+
+    /**
+     * 戻るを WebView に渡すか。Web はスマホでドロワー・モーダルなどを開いている間だけ、
+     * 同じ URL の履歴を 1 つ積む（web/src/layout/mobile.ts の createBackGuard）。
+     * 1 つ前と同じ URL のときだけ戻し、それ以外はふつうに閉じる（前のページへは戻らない）
+     */
+    private fun webHasLayer(): Boolean {
+        if (setupPanel.visibility == View.VISIBLE || errorPanel.visibility == View.VISIBLE) return false
+        val list = webView.copyBackForwardList()
+        val i = list.currentIndex
+        if (i < 1) return false
+        return list.getItemAtIndex(i)?.url == list.getItemAtIndex(i - 1)?.url
+    }
+
+    private fun syncBack() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val want = webHasLayer()
+        if (want == backCallbackRegistered) return
+        val cb = (backCallback as? OnBackInvokedCallback)
+            ?: OnBackInvokedCallback { webView.goBack() }.also { backCallback = it }
+        if (want) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+        } else {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+        }
+        backCallbackRegistered = want
+    }
+
+    /** Android 12 以下の戻る（13 以上は呼ばれず、syncBack が受ける） */
+    @SuppressLint("GestureBackNavigation")
+    @Deprecated("Android 13 以上は syncBack の OnBackInvokedCallback で受ける")
+    override fun onBackPressed() {
+        if (webHasLayer()) webView.goBack() else super.onBackPressed()
     }
 
     private fun open(base: String, full: String) {
@@ -358,6 +400,10 @@ class MainActivity : Activity() {
                 if (hostUrl?.let { isSameOrigin(it, url.toString()) } == true) return false
                 openExternal(url)
                 return true
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                syncBack()
             }
 
             override fun onPageFinished(view: WebView, url: String) {

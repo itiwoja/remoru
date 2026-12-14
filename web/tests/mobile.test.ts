@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createBackGuard,
   decideSwipe,
   isLandscapeWide,
   isMobileLayout,
@@ -86,5 +87,85 @@ describe("decideSwipe", () => {
   });
   it("閉じているときの左スワイプは何もしない", () => {
     expect(decideSwipe({ ...base, dx: -90 })).toBeNull();
+  });
+});
+
+describe("createBackGuard", () => {
+  function setup(opts: { enabled?: boolean } = {}) {
+    const target = new EventTarget();
+    const calls: string[] = [];
+    let layers = 0;
+    const history = {
+      pushState: () => calls.push("push"),
+      // 実際のブラウザと同じく、back() は後から popstate を起こす
+      back: () => {
+        calls.push("back");
+        queueMicrotask(() => target.dispatchEvent(new Event("popstate")));
+      },
+    };
+    const guard = createBackGuard({
+      enabled: () => opts.enabled ?? true,
+      hasLayer: () => layers > 0,
+      closeTop: () => {
+        layers--;
+        calls.push("close");
+        guard.sync();
+      },
+      history,
+      target,
+    });
+    return {
+      guard,
+      calls,
+      target,
+      open: () => {
+        layers++;
+        guard.sync();
+      },
+      closeByUi: () => {
+        layers--;
+        guard.sync();
+      },
+      pressBack: () => target.dispatchEvent(new Event("popstate")),
+      layers: () => layers,
+    };
+  }
+
+  it("開いたら履歴を 1 つだけ積む", () => {
+    const t = setup();
+    t.open();
+    t.open();
+    expect(t.calls).toEqual(["push"]);
+  });
+
+  it("戻るでいちばん上を閉じ、まだ開いていれば積み直す", () => {
+    const t = setup();
+    t.open();
+    t.open();
+    t.pressBack();
+    expect(t.layers()).toBe(1);
+    expect(t.calls).toEqual(["push", "close", "push"]);
+    t.pressBack();
+    expect(t.layers()).toBe(0);
+    expect(t.calls).toEqual(["push", "close", "push", "close"]);
+  });
+
+  it("画面の操作で閉じたら積んだ履歴を戻し、その popstate では閉じない", async () => {
+    const t = setup();
+    t.open();
+    t.closeByUi();
+    await Promise.resolve();
+    expect(t.calls).toEqual(["push", "back"]);
+    // 次に開いたときはまた積める
+    t.open();
+    expect(t.calls).toEqual(["push", "back", "push"]);
+  });
+
+  it("スマホでないときは何もしない", () => {
+    const t = setup({ enabled: false });
+    t.open();
+    t.pressBack();
+    expect(t.calls).toEqual([]);
+    expect(t.layers()).toBe(1);
   });
 });
