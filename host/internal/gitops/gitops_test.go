@@ -310,6 +310,25 @@ func TestTreeCreateDuplicateAndDelete(t *testing.T) {
 	expectOK(t, f.do("tree.create", protocol.TreeCreate{RepoID: repoID, Branch: "work/one"}))
 }
 
+func TestTreeListDropsWorktreesRemovedOutsideHost(t *testing.T) {
+	f := newFixture(t)
+	repoID := f.cloneReady(bareRepo(t))
+	gone := dispatchtest.Decode[protocol.WorktreeInfo](t, f.do("tree.create", protocol.TreeCreate{RepoID: repoID, Branch: "gone"}))
+	stay := dispatchtest.Decode[protocol.WorktreeInfo](t, f.do("tree.create", protocol.TreeCreate{RepoID: repoID, Branch: "stay"}))
+	repo, _ := f.dc.Store.GetRepo(context.Background(), repoID)
+	gs, _ := f.dc.Store.GetSession(context.Background(), *gone.SessionID)
+	// ホストの外で git worktree remove + ブランチ削除（マージ済みの片付け）
+	gitOK(t, repo.Path, "worktree", "remove", "--force", gs.WorktreePath)
+	gitOK(t, repo.Path, "branch", "-D", "gone")
+	tl := dispatchtest.Decode[protocol.TreeListResponse](t, f.do("tree.list", protocol.TreeList{RepoID: repoID}))
+	if len(tl.Worktrees) != 2 || tl.Worktrees[1].Branch != "stay" || *tl.Worktrees[1].SessionID != *stay.SessionID {
+		t.Fatalf("tree.list = %+v", tl.Worktrees)
+	}
+	if _, err := f.dc.Store.GetSession(context.Background(), *gone.SessionID); err != store.ErrNotFound {
+		t.Fatal("session of removed worktree should be gone")
+	}
+}
+
 type abortRecorder struct {
 	mu    sync.Mutex
 	calls [][]string
