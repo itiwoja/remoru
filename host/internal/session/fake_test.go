@@ -82,6 +82,9 @@ func (f *fakeHarness) DeleteProvider(context.Context, string) error             
 func (f *fakeHarness) Login(context.Context, string, harness.LoginIO) error {
 	return harness.Errorf(harness.KindInvalidParam, "unused")
 }
+func (f *fakeHarness) Usage(context.Context) ([]protocol.AiProviderUsage, error) {
+	return []protocol.AiProviderUsage{}, nil
+}
 func (f *fakeHarness) Start(req harness.RunRequest) (*harness.Run, error) {
 	f.mu.Lock()
 	f.reqs = append(f.reqs, req)

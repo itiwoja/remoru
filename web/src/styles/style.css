@@ -789,6 +789,45 @@ button.compaction-head:hover { color: var(--text-2); }
 .field-input.mono { font-family: var(--mono); font-size: 15px; }
 textarea.field-input { resize: vertical; min-height: 64px; line-height: 1.5; }
 
+/* ---------- 設定：使用量 ---------- */
+.usage-top { display: flex; align-items: flex-start; gap: 12px; }
+.usage-top-text { flex: 1; min-width: 0; }
+.usage-top .btn { flex: none; padding: 4px 12px; font-size: 14.5px; }
+.usage-top .btn[hidden] { display: none; }
+.usage-fetched { margin: -4px 0 12px; font-size: 14px; color: var(--text-3); }
+.usage-fetched[hidden] { display: none; }
+.provider-status[data-error="true"] { color: var(--del); }
+.usage-list { display: flex; flex-direction: column; gap: 18px; }
+.usage-group { display: flex; flex-direction: column; gap: 8px; }
+.usage-harness { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; }
+.usage-cards { display: flex; flex-direction: column; gap: 8px; }
+.usage-card { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.usage-badge {
+  flex: none; padding: 2px 8px; border-radius: 999px; font-size: 13px; white-space: nowrap;
+  border: 1px solid var(--accent-line); color: var(--accent-hover); background: var(--accent-soft);
+}
+.usage-badge[data-status="unsupported"] { border-color: var(--border); color: var(--text-3); background: none; }
+.usage-badge[data-status="error"] { border-color: currentColor; color: var(--del); background: none; }
+.usage-body { display: flex; flex-direction: column; gap: 12px; padding: 2px 12px 12px; }
+.usage-note { font-size: 14.5px; color: var(--text-3); line-height: 1.5; }
+.usage-note[data-error="true"] { color: var(--del); }
+.usage-window { display: flex; flex-direction: column; gap: 5px; }
+.usage-window-head { display: flex; align-items: baseline; gap: 8px; font-size: 15px; }
+.usage-window-label { flex: 1; min-width: 0; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usage-window-value { flex: none; font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; }
+.usage-bar { height: 6px; border-radius: 999px; background: var(--panel-2); overflow: hidden; }
+.usage-bar-fill { display: block; height: 100%; border-radius: inherit; background: var(--ok); transition: width .3s ease; }
+.usage-window[data-level="warn"] .usage-bar-fill { background: var(--accent); }
+.usage-window[data-level="full"] .usage-bar-fill { background: var(--del); }
+.usage-window[data-level="full"] .usage-window-value { color: var(--del); }
+.usage-window-foot { display: flex; gap: 12px; font-size: 13.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.usage-window-reset { margin-left: auto; }
+.usage-balance { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 8px; background: var(--code-bg); }
+.usage-balance-line { display: flex; align-items: baseline; gap: 10px; font-size: 15px; }
+.usage-balance-label { flex: none; min-width: 4em; color: var(--text-3); font-size: 14px; }
+.usage-balance-value { min-width: 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.usage-balance-note { font-size: 13.5px; color: var(--text-3); }
+
 /* ---------- 右：ファイル ---------- */
 .files {
   width: var(--files-w); flex: none; margin-right: calc(-1 * var(--files-w)); visibility: hidden; position: relative;

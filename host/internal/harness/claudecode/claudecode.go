@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,6 +43,10 @@ type ClaudeCode struct {
 	StatusTimeout time.Duration
 	// モデルの一覧（`initialize`）の期限
 	ModelsTimeout time.Duration
+	// 使用量 API のベース URL（テスト用。空なら https://api.anthropic.com）
+	UsageBaseURL string
+	// 使用量 API に使う HTTP クライアント（テスト用）
+	HTTPClient *http.Client
 }
 
 // New は PATH の claude を使う ClaudeCode を作る。
