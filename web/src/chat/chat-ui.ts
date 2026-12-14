@@ -384,6 +384,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     const lang = currentLang();
     const modelObj = findSelectedModelObj();
     const efforts = modelObj?.efforts ?? [];
+    // 作り直してもモデルの段のスクロール位置は保つ（選んだら先頭へ戻らないように）
+    const prevScrollTop = effortMenu.querySelector<HTMLElement>(".effort-models")?.scrollTop ?? 0;
 
     effortMenu.replaceChildren();
 
@@ -427,6 +429,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       list.appendChild(group);
     }
     effortMenu.appendChild(list);
+    list.scrollTop = prevScrollTop;
 
     // 2 段目：effort（efforts[] が空なら隠す）
     const effortSection = document.createElement("div");
