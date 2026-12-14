@@ -353,6 +353,7 @@ func (g *GitOps) treeList(ctx context.Context, req protocol.Envelope) {
 		g.internal(req, err)
 		return
 	}
+	sessions = g.pruneGoneWorktrees(ctx, repo, sessions)
 	var main *protocol.WorktreeInfo
 	var linked []protocol.WorktreeInfo
 	for _, s := range sessions {
@@ -374,6 +375,35 @@ func (g *GitOps) treeList(ctx context.Context, req protocol.Envelope) {
 	}
 	worktrees = append(worktrees, linked...)
 	g.dc.ReplyOK(req, protocol.TreeListResponse{Worktrees: worktrees})
+}
+
+// pruneGoneWorktrees はホストの外で実体が無くなったワークツリーのセッションを消し、残りを返す。
+// git が答えられないとき（clone 中・メインが無い・タイムアウト）は何も消さない。
+func (g *GitOps) pruneGoneWorktrees(ctx context.Context, repo store.Repo, sessions []store.Session) []store.Session {
+	if repo.CloneState != protocol.RepoStatusReady {
+		return sessions
+	}
+	live, ok := listWorktreePaths(ctx, g.GitBin, repo.Path, g.OpTimeout)
+	if !ok {
+		return sessions
+	}
+	kept := make([]store.Session, 0, len(sessions))
+	for _, s := range sessions {
+		if s.WorktreePath == repo.Path || !worktreeGone(s.WorktreePath, live) {
+			kept = append(kept, s)
+			continue
+		}
+		g.dc.AbortRunsAndWait([]string{s.ID}, RunAbortWaitTimeout)
+		if _, err := g.dc.Store.DeleteSession(ctx, s.ID); err != nil {
+			slog.Warn("無くなったワークツリーのセッションを消せません", "session", s.ID, "error", err)
+			kept = append(kept, s)
+			continue
+		}
+		if err := g.dc.Attach.RemoveSession(s.ID); err != nil {
+			slog.Warn("スレッドの添付画像を消せません", "session", s.ID, "error", err)
+		}
+	}
+	return kept
 }
 
 func (g *GitOps) sessionExists(req protocol.Envelope, sessionID string) {

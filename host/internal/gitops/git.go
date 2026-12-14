@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -234,3 +235,38 @@ func removePath(p string) error {
 }
 
 var _ io.Writer = (*cappedBuffer)(nil)
+
+// listWorktreePaths は `git worktree list --porcelain` のパス（実パス）の集合を返す。取れなければ ok=false。
+func listWorktreePaths(ctx context.Context, gitBin, repoPath string, timeout time.Duration) (map[string]bool, bool) {
+	if fi, err := os.Stat(repoPath); err != nil || !fi.IsDir() {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	r, err := runGit(ctx, gitBin, repoPath, "worktree", "list", "--porcelain")
+	if err != nil || r.exitCode != 0 {
+		return nil, false
+	}
+	live := map[string]bool{}
+	for _, line := range strings.Split(string(r.stdout), "\n") {
+		p, found := strings.CutPrefix(line, "worktree ")
+		if !found {
+			continue
+		}
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			p = real
+		}
+		live[filepath.Clean(p)] = true
+	}
+	return live, true
+}
+
+// worktreeGone はワークツリーのディレクトリが無い、または git が知らないとき true。
+// ディレクトリの状態が ENOENT 以外で読めないときは、消さないよう false にする。
+func worktreeGone(path string, live map[string]bool) bool {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	return !live[filepath.Clean(real)]
+}
