@@ -948,9 +948,30 @@ export function initUi(options: UiOptions = {}): UiController {
   }
 
   // 入力欄（自動リサイズ・シェルモード切替・送信キー）
-  function autosize(): void {
+  function fitHeight(): void {
     inputEl.style.height = "auto";
     inputEl.style.height = `${Math.min(inputEl.scrollHeight, 200)}px`;
+  }
+
+  // 送信後に空にする・下書きを戻す・候補を入れるなど、コードで value を変えても input は起きない。
+  // そのままだと長文を送ったあとも高さが残るので、value を書き換えたら高さだけ合わせ直す
+  const valueDesc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  if (valueDesc?.get && valueDesc.set) {
+    const { get, set } = valueDesc;
+    Object.defineProperty(inputEl, "value", {
+      configurable: true,
+      get(this: HTMLTextAreaElement) {
+        return get.call(this);
+      },
+      set(this: HTMLTextAreaElement, v: string) {
+        set.call(this, v);
+        fitHeight();
+      },
+    });
+  }
+
+  function autosize(): void {
+    fitHeight();
     const isShell = inputEl.value.startsWith("!");
     composerEl.classList.toggle("shell-mode", isShell);
     effortEl.hidden = isShell;

@@ -196,3 +196,20 @@ describe("render-message: 会話の要約", () => {
     expect(Array.from(el.children).map((c) => (c as HTMLElement).dataset.partKind)).toEqual(["text", "compaction", "text"]);
   });
 });
+
+describe("render-message: 区切って保存された本文", () => {
+  it("続けて並んだ本文のパートは 1 つの Markdown として描く（コードブロック・表が途中で割れない）", () => {
+    const parts: Part[] = [
+      { kind: "text", text: "例です。\n\n```ts\nconst a" },
+      { kind: "text", text: " = 1;\n```\n\n| a | b |\n|---|" },
+      { kind: "text", text: "---|\n| 1 | 2 |\n" },
+      { kind: "tool", toolId: "t1", name: "bash", summary: "ls", state: "done" },
+      { kind: "text", text: "おわり" },
+    ];
+    const el = buildMessageElement(aiMessage("", parts), { msg });
+    expect(Array.from(el.children).map((c) => (c as HTMLElement).dataset.partKind)).toEqual(["text", "tool", "text"]);
+    const first = el.children[0] as HTMLElement;
+    expect(first.querySelector("pre code")?.textContent).toBe("const a = 1;");
+    expect(first.querySelectorAll("table td").length).toBe(2);
+  });
+});

@@ -97,7 +97,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 
 - `chat.abort` / `shell.abort` は、終わっている・知らない `runId` でも成功を返す
 - `shell.output` は指定セッションの終了済みシェル履歴だけを対象にする。`offset` は保持された出力の先頭からのバイト位置で、1 回に最大 256 KiB の元データを読む。UTF-8 がページ境界にまたがる場合は次のページへ回し、不正なバイト列は置換文字にする。対象がなければ `NOT_FOUND`、実行中なら `INVALID_PARAM` を返す
-- `chat.chunk` の `text` は本文の追加分（ストアへは 500ms ごとにまとめて書く）。`tool` は同じ `toolId` を上書き、`file_edit` は追記。`chat.chunk` はジャーナルに残さない
+- `chat.chunk` の `text` は本文の追加分（ストアへは 500ms ごとにまとめて書く）。ハーネスの本文のブロック（応答・content block・step）が変わったところでは、追加分の先頭に空行を足し、前の段落とくっつけない。`tool` は同じ `toolId` を上書き、`file_edit` は追記。`chat.chunk` はジャーナルに残さない
 - `chat.done` は ★ なので `conn.resync` で元の `type`・`seq`・`data` のまま再送される。クライアントはそのページで開始した `runId` だけを通知対象にし、再送分は通知しない。表示は `hist.load` を正とする
 - `chat.done.truncated` が true なら、再同期用のチャンク貯めが欠けているので `hist.load` で取り直す。本体はストアに永続化済み
 - `chat.send` は応答を返す前に user と `status: running` の assistant を履歴へ追記する。クライアントはライブカードと履歴が重複しないよう抑える

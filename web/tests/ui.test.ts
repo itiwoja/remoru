@@ -54,6 +54,20 @@ describe("Web UI (#9)", () => {
     document.body.className = "";
   });
 
+  describe("入力欄の高さ", () => {
+    it("コードで value を変えたとき（送信後に空にするなど）も高さを合わせ直す", () => {
+      ui = initUi({});
+      const input = document.getElementById("input") as HTMLTextAreaElement;
+      const scroll = vi.spyOn(input, "scrollHeight", "get").mockReturnValue(600);
+      input.value = "長文\n".repeat(40);
+      expect(input.style.height).toBe("200px");
+      scroll.mockReturnValue(44);
+      input.value = "";
+      expect(input.value).toBe("");
+      expect(input.style.height).toBe("44px");
+    });
+  });
+
   describe("1. 3ペインの幅変更・リセット・矢印キー", () => {
     it("サイドバーとファイルペインの幅をドラッグで変更し、ダブルクリック / Enter で既定値へ戻す", () => {
       ui = initUi({});
@@ -731,7 +745,7 @@ describe("Web UI (#9)", () => {
       expect(document.getElementById("extSearch")).toBeNull();
     });
 
-    it("主要 CSS 変数と文字の大きさ（15.5px）が style.css に定義されている", async () => {
+    it("主要 CSS 変数と文字の大きさ（18.5px）が style.css に定義されている", async () => {
       const fsMod = "node:fs";
       const urlMod = "node:url";
       const pathMod = "node:path";
@@ -780,7 +794,7 @@ describe("Web UI (#9)", () => {
 
       expect(css).toContain('data-theme="dark"');
       expect(css).toContain('data-theme="system"');
-      expect(css).toContain("font: 15.5px/1.6 var(--sans)");
+      expect(css).toContain("font: 18.5px/1.6 var(--sans)");
       expect(css).not.toContain("data-fs");
     });
   });
