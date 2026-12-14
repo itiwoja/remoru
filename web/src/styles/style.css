@@ -112,27 +112,27 @@ svg { width: 16px; height: 16px; flex: none; }
 
 /* ---------- 左端：縦のタブレール ---------- */
 .rail {
-  width: 64px; flex: none; z-index: 45;
+  width: 44px; flex: none; z-index: 45;
   background: var(--sidebar);
-  display: flex; flex-direction: column; align-items: center; gap: 8px;
-  padding: 12px 0;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 10px 0;
 }
 .rail-tab {
-  position: relative; width: 40px; height: 40px;
-  display: grid; place-items: center; border-radius: 12px; color: var(--text-3);
+  position: relative; width: 34px; height: 34px;
+  display: grid; place-items: center; border-radius: 10px; color: var(--text-3);
 }
 /* 左端の列は画面の端から少し離す */
-.rail:not(.rail-right) .rail-tab { margin-left: 6px; }
+.rail:not(.rail-right) .rail-tab { margin-left: 4px; }
 .rail-tab:hover { color: var(--text); background: var(--panel-2); }
 .rail-tab[aria-pressed="true"] { color: var(--accent-hover); background: var(--accent-soft); }
 .rail-tab[aria-pressed="true"]::before {
-  content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px;
+  content: ""; position: absolute; left: -4px; top: 7px; bottom: 7px;
   width: 3px; border-radius: 2px; background: var(--accent);
 }
-.rail-tab svg { width: 22px; height: 22px; }
+.rail-tab svg { width: 20px; height: 20px; }
 .rail-space { flex: 1; }
 /* 右端のレール：右パネル（ファイル）の開閉だけを置く */
-.rail-right .rail-tab[aria-pressed="true"]::before { left: auto; right: -6px; }
+.rail-right .rail-tab[aria-pressed="true"]::before { left: auto; right: -4px; }
 
 /* ---------- サイドバー ---------- */
 .sidebar {

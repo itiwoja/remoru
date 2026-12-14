@@ -141,6 +141,17 @@ func TestParseModels(t *testing.T) {
 	if got[2].ID != "claude-sonnet-5-5" || *got[2].DefaultEffort != "medium" {
 		t.Fatalf("%+v", got[2])
 	}
+	var names []string
+	for _, m := range got {
+		names = append(names, m.Name)
+	}
+	if !slices.Equal(names, []string{"Gemini 4 Neon", "Orchestrator (Neon)", "Claude Sonnet 5.5"}) {
+		t.Fatal(names)
+	}
+	// 表示名の末尾が effort でなければそのまま
+	if n := parseModels("x-high\tModel X\n")[0].Name; n != "Model X" {
+		t.Fatal(n)
+	}
 }
 
 func TestBuildRunArgsAndInput(t *testing.T) {

@@ -149,16 +149,16 @@ async function flushMicrotasks(count = 6): Promise<void> {
 
 const DEFAULT_MODELS: Record<HarnessKind, AiModel[]> = {
   pi: [
-    { id: "anthropic/claude-sonnet-4", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
-    { id: "openai/gpt-4.1-mini", efforts: [], defaultEffort: null },
+    { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    { id: "openai/gpt-4.1-mini", name: "openai/gpt-4.1-mini", efforts: [], defaultEffort: null },
   ],
   "claude-code": [
-    { id: "opus", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high" },
-    { id: "haiku", efforts: [], defaultEffort: null },
+    { id: "opus", name: "Claude Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high" },
+    { id: "haiku", name: "haiku", efforts: [], defaultEffort: null },
   ],
   antigravity: [
-    { id: "gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
-    { id: "gemini-pro-orchestrator-neon", efforts: [], defaultEffort: null },
+    { id: "gemini-4-neon", name: "gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
+    { id: "gemini-pro-orchestrator-neon", name: "gemini-pro-orchestrator-neon", efforts: [], defaultEffort: null },
   ],
 };
 
@@ -805,7 +805,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
   });
 
   describe("R3: ハーネス・モデル・エフォートの 3 段メニューと永続化", () => {
-    it("ai.models から 2 段メニューを組み立て、efforts が空なら effort 段を隠して effort: null にし、Pi の provider/モデル名 を別段に分けず表示する", async () => {
+    it("ai.models から 2 段メニューを組み立て、efforts が空なら effort 段を隠して effort: null にし、Pi の provider/モデル名 を別段に分けず、正式なモデル名で表示する", async () => {
       const ctx = setupChat({ repoHarness: "pi" });
       activeController = ctx.controller;
       await flushMicrotasks();
@@ -815,7 +815,9 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
         model: "anthropic/claude-sonnet-4",
         effort: "medium",
       });
-      expect(ctx.dom.modelTextEl.textContent).toBe("anthropic/claude-sonnet-4");
+      // 欄には ID ではなく name を出す
+      expect(ctx.dom.modelTextEl.textContent).toBe("Claude Sonnet 4");
+      expect(ctx.dom.effortBtn.title).toContain("Pi · Claude Sonnet 4");
       expect(ctx.dom.effortTextEl.textContent).toBe(t("ja", "chat.effortMedium"));
 
       // メニューを開く
@@ -829,6 +831,10 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
         "openai/gpt-4.1-mini",
       ]);
       expect(ctx.dom.effortMenu.querySelector("[data-provider]")).toBeNull();
+      // メニューの項目は name で並べ、ID は title に出す
+      const names = Array.from(ctx.dom.effortMenu.querySelectorAll<HTMLElement>('[data-harness="pi"] [data-model] .name'));
+      expect(names.map((n) => n.textContent)).toEqual(["Claude Sonnet 4", "openai/gpt-4.1-mini"]);
+      expect(names[0].title).toBe("anthropic/claude-sonnet-4");
 
       // efforts: [] のモデルを選ぶと effort 段が隠れ effort: null
       const miniBtn = ctx.dom.effortMenu.querySelector<HTMLButtonElement>(
@@ -930,13 +936,14 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
         repoHarness: "pi",
         modelsByHarness: {
           pi: [
-            { id: "p/a", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+            { id: "p/a", name: "p/a", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
             {
               id: "p/b",
+              name: "p/b",
               efforts: ["minimal", "low", "medium", "high", "xhigh", "max"],
               defaultEffort: "medium",
             },
-            { id: "p/c", efforts: ["low", "high"], defaultEffort: "high" },
+            { id: "p/c", name: "p/c", efforts: ["low", "high"], defaultEffort: "high" },
           ],
         },
       });
@@ -1579,6 +1586,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
     it("モデルの段は縦に送る入れ物に入り、ボタンにフォーカスがあるまま Esc で閉じる", async () => {
       const many: AiModel[] = Array.from({ length: 40 }, (_, i) => ({
         id: `provider/model-${i}`,
+        name: `provider/model-${i}`,
         efforts: [],
         defaultEffort: null,
       }));
@@ -1605,6 +1613,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
           pi: [
             {
               id: "openai/gpt-x",
+              name: "openai/gpt-x",
               efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "ultra"],
               defaultEffort: "medium",
             },

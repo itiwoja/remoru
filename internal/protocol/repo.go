@@ -25,10 +25,9 @@ type RepoListResponse struct {
 	Repos []RepoInfo `json:"repos"`
 }
 
-// RepoAdd は `repo.add` の data。
+// RepoAdd は `repo.add` の data。リポジトリのハーネスは Pi で始まる。
 type RepoAdd struct {
-	URL     string      `json:"url"`
-	Harness HarnessKind `json:"harness"`
+	URL string `json:"url"`
 }
 
 // RepoAddResponse は `repo.add` の応答の data。

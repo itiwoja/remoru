@@ -250,7 +250,6 @@ describe("bridge.ts: ConnClient と UiClient のアダプタ", () => {
 
     const addPromise = uiClient.addRepo!({
       url: "https://example.com/remoru.git",
-      harness: "pi",
     });
     expect(transport.sent).toHaveLength(1);
     expect(transport.sent[0].type).toBe("repo.add");
@@ -425,7 +424,7 @@ describe("bridge.ts: ConnClient と UiClient のアダプタ", () => {
     expect(uiClient.getPendingCount()).toBe(0);
 
     // 二重応答: 1回目で解決し、2回目は無視される
-    const p1 = uiClient.addRepo!({ url: "https://example.com/a.git", harness: "pi" });
+    const p1 = uiClient.addRepo!({ url: "https://example.com/a.git" });
     const req1 = transport.sent[0].id;
     transport.emit(
       makeEnvelope({
@@ -906,7 +905,7 @@ describe("bridge.ts: ConnClient と UiClient のアダプタ", () => {
     const uiClient = createUiClient(transport, { scheduler, timeoutMs: 30_000 });
 
     const p1 = uiClient.listRepos!();
-    const p2 = uiClient.addRepo!({ url: "https://example.com/disposed.git", harness: "pi" });
+    const p2 = uiClient.addRepo!({ url: "https://example.com/disposed.git" });
     expect(uiClient.getPendingCount()).toBe(2);
     expect(scheduler.activeCount).toBe(2);
 

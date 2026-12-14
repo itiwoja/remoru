@@ -1,11 +1,11 @@
 import { errorMessageKey, extractErrorBody, type Key, setErrorText } from "../core";
-import type { CloneFailedDetails, ErrorBody, HarnessKind, RepoCloneProgress, RepoInfo } from "../protocol.gen";
+import type { CloneFailedDetails, ErrorBody, RepoCloneProgress, RepoInfo } from "../protocol.gen";
 import { getEl, setText } from "./dom";
 import type { ModalHost } from "./modal";
 import { deriveRepoName, isValidRepoUrl } from "./repo-url";
 import type { UiClient } from "./types";
 
-/** SCR-008 リポジトリ登録：URL とハーネスを入れて clone し、進み具合を出す。 */
+/** SCR-008 リポジトリ登録：URL を入れて clone し、進み具合を出す。 */
 
 export interface RepoAddModal {
   readonly overlay: HTMLElement;
@@ -40,7 +40,6 @@ export function mountRepoAddModal(options: RepoAddModalOptions): RepoAddModal {
   const form = getEl<HTMLFormElement>("repoAddForm");
   const urlInput = getEl<HTMLInputElement>("repoUrlInput");
   const derivedName = getEl<HTMLElement>("repoDerivedName");
-  const harnessSelect = getEl<HTMLSelectElement>("repoHarnessSelect");
   const progressEl = getEl<HTMLElement>("repoAddProgress");
   const errorEl = getEl<HTMLElement>("repoAddError");
   const retryBtn = getEl<HTMLButtonElement>("repoAddRetryBtn");
@@ -71,7 +70,6 @@ export function mountRepoAddModal(options: RepoAddModalOptions): RepoAddModal {
   function reset(): void {
     pendingCloneRepoId = null;
     urlInput.value = "";
-    harnessSelect.value = "pi";
     derivedName.hidden = true;
     derivedName.textContent = "";
     progressEl.hidden = true;
@@ -93,7 +91,6 @@ export function mountRepoAddModal(options: RepoAddModalOptions): RepoAddModal {
 
   async function submit(): Promise<void> {
     const url = urlInput.value.trim();
-    const harness = harnessSelect.value as HarnessKind;
     clearError();
 
     if (!isValidRepoUrl(url)) {
@@ -121,7 +118,7 @@ export function mountRepoAddModal(options: RepoAddModalOptions): RepoAddModal {
     progressEl.hidden = false;
 
     try {
-      const res = await client.addRepo({ url, harness });
+      const res = await client.addRepo({ url });
       pendingCloneRepoId = res.repoId;
       if (res.status === "ready") {
         pendingCloneRepoId = null;
@@ -203,7 +200,6 @@ export function mountRepoAddModal(options: RepoAddModalOptions): RepoAddModal {
       setText("repoAddTitle", msg("repo.addTitle"));
       closeBtn.setAttribute("aria-label", msg("common.close"));
       setText("repoUrlLabel", msg("repo.url"));
-      setText("repoHarnessLabel", msg("repo.harness"));
       retryBtn.textContent = msg("repo.retry");
       cancelBtn.textContent = msg("common.cancel");
       submitBtn.textContent = msg("repo.add");

@@ -124,6 +124,7 @@ func parseModels(line string) ([]protocol.AiModel, error) {
 		return nil, err
 	}
 	result := make([]protocol.AiModel, 0, len(models))
+	providers := make([]string, 0, len(models))
 	for _, m := range models {
 		// type が chat 以外（classifier・image など）はチャットに使わない
 		if t, ok := m.str("type"); ok && t != "chat" {
@@ -139,7 +140,22 @@ func parseModels(line string) ([]protocol.AiModel, error) {
 		reasoning, _ := m.boolean("reasoning")
 		levelMap, _ := m["thinkingLevelMap"].(map[string]any)
 		efforts, def := thinkingEfforts(reasoning, levelMap)
-		result = append(result, protocol.AiModel{ID: id, Efforts: efforts, DefaultEffort: def})
+		name := strings.TrimSpace(m.s("name"))
+		if name == "" {
+			name = m.s("id")
+		}
+		result = append(result, protocol.AiModel{ID: id, Name: name, Efforts: efforts, DefaultEffort: def})
+		providers = append(providers, m.s("provider"))
+	}
+	// 同じ名前のモデルが複数のプロバイダーにあれば、名前の後ろにプロバイダーを付けて見分ける
+	count := map[string]int{}
+	for _, r := range result {
+		count[r.Name]++
+	}
+	for i := range result {
+		if count[result[i].Name] > 1 && providers[i] != "" {
+			result[i].Name += " (" + providers[i] + ")"
+		}
 	}
 	return result, nil
 }

@@ -34,7 +34,14 @@ export interface AiModels {
  * AiModel は `ai.models` の応答に入るモデル1件。
  */
 export interface AiModel {
+  /**
+   * 実行でハーネスに渡す値
+   */
   id: string;
+  /**
+   * 画面に出す正式なモデル名
+   */
+  name: string;
   /**
    * ハーネスの段階名そのまま。対応しなければ空
    */
@@ -717,11 +724,10 @@ export interface RepoListResponse {
   repos: RepoInfo[];
 }
 /**
- * RepoAdd は `repo.add` の data。
+ * RepoAdd は `repo.add` の data。リポジトリのハーネスは Pi で始まる。
  */
 export interface RepoAdd {
   url: string;
-  harness: HarnessKind;
 }
 /**
  * RepoAddResponse は `repo.add` の応答の data。

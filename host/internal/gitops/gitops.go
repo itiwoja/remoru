@@ -190,7 +190,7 @@ func (g *GitOps) repoAdd(ctx context.Context, req protocol.Envelope) {
 	g.setCloning(repoID, true)
 	err = g.dc.Store.PutRepo(ctx, store.Repo{
 		ID: repoID, Name: name, RemoteURL: url, Path: mainPath,
-		DefaultHarness: p.Harness, CloneState: protocol.RepoStatusCloning, CreatedAt: time.Now().UnixMilli(),
+		DefaultHarness: protocol.HarnessKindPi, CloneState: protocol.RepoStatusCloning, CreatedAt: time.Now().UnixMilli(),
 	})
 	if err != nil {
 		g.setCloning(repoID, false)

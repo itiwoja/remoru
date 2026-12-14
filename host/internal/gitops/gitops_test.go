@@ -90,7 +90,7 @@ func expectOK(t *testing.T, env protocol.Envelope) {
 // cloneReady は clone して ready になるまで待ち、repoId を返す。
 func (f *fixture) cloneReady(url string) string {
 	f.t.Helper()
-	r := f.do("repo.add", protocol.RepoAdd{URL: url, Harness: protocol.HarnessKindPi})
+	r := f.do("repo.add", protocol.RepoAdd{URL: url})
 	expectOK(f.t, r)
 	resp := dispatchtest.Decode[protocol.RepoAddResponse](f.t, r)
 	f.g.Wait()
@@ -143,7 +143,7 @@ func TestCloneSucceedsWithProgressOrderAndJournal(t *testing.T) {
 
 func TestCloneFailureReportsCloneFailedAndCleansUp(t *testing.T) {
 	f := newFixture(t)
-	r := f.do("repo.add", protocol.RepoAdd{URL: filepath.Join(t.TempDir(), "missing.git"), Harness: protocol.HarnessKindPi})
+	r := f.do("repo.add", protocol.RepoAdd{URL: filepath.Join(t.TempDir(), "missing.git")})
 	resp := dispatchtest.Decode[protocol.RepoAddResponse](t, r)
 	f.g.Wait()
 	progress := f.rec.OfType("repo.cloneProgress")
@@ -219,7 +219,7 @@ func TestDeleteRejectedWhileCloning(t *testing.T) {
 	f := newFixture(t)
 	f.g.GitBin, _ = slowGit(t)
 	f.g.CloneTimeout = 500 * time.Millisecond
-	resp := dispatchtest.Decode[protocol.RepoAddResponse](t, f.do("repo.add", protocol.RepoAdd{URL: bareRepo(t), Harness: protocol.HarnessKindPi}))
+	resp := dispatchtest.Decode[protocol.RepoAddResponse](t, f.do("repo.add", protocol.RepoAdd{URL: bareRepo(t)}))
 	expectErr(t, f.do("repo.delete", protocol.RepoDelete{RepoID: resp.RepoID}), protocol.ErrorCodeInvalidParam)
 	f.g.Wait()
 }
@@ -237,7 +237,7 @@ func TestCloneTimeoutKillsChildAndDescendants(t *testing.T) {
 	f.g.GitBin, pidFile = slowGit(t)
 	f.g.CloneTimeout = 300 * time.Millisecond
 	start := time.Now()
-	resp := dispatchtest.Decode[protocol.RepoAddResponse](t, f.do("repo.add", protocol.RepoAdd{URL: bareRepo(t), Harness: protocol.HarnessKindPi}))
+	resp := dispatchtest.Decode[protocol.RepoAddResponse](t, f.do("repo.add", protocol.RepoAdd{URL: bareRepo(t)}))
 	f.g.Wait()
 	if time.Since(start) > 5*time.Second {
 		t.Fatal("clone did not stop at the timeout")

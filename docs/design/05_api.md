@@ -60,7 +60,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | type | 向き | data |
 |---|---|---|
 | `repo.list` | C→H | 応答：`repos[]`（`repoId`・`name`・`defaultBranch`・`harness`・`status`） |
-| `repo.add` | C→H | `url`、`harness`。応答：`repoId`、`status: cloning` |
+| `repo.add` | C→H | `url`（リポジトリのハーネスは Pi で始まる）。応答：`repoId`、`status: cloning` |
 | `repo.cloneProgress` | H→C | `repoId`、`phase`（`connecting` / `receiving` / `checkout` / `done`）、`receivedBytes`、`message`（なければ null） |
 | `repo.changed` ★ | H→C | `repos[]`（`repo.list` の応答と同じ形。`status` は `cloning` / `ready` / `failed`） |
 | `repo.setHarness` | C→H | `repoId`、`harness` |
@@ -73,7 +73,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 
 | type | 向き | data |
 |---|---|---|
-| `ai.models` | C→H | `harness`（`pi` / `claude-code` / `antigravity`）。応答：`models[]`（`id`・`efforts[]`・`defaultEffort`）。`efforts[]` はハーネスの段階名そのまま（対応しなければ空） |
+| `ai.models` | C→H | `harness`（`pi` / `claude-code` / `antigravity`）。応答：`models[]`（`id`・`name`・`efforts[]`・`defaultEffort`）。ハーネスにログインしているアカウント（Pi は登録したプロバイダー）で使えるモデルだけを返す。`name` は画面に出す正式なモデル名（Claude Opus 5.5・Gemini 4 Neon など）で、`id` は実行で渡す値。`efforts[]` はハーネスの段階名そのまま（対応しなければ空） |
 | `ai.providers` | C→H | `harness`。応答：`providers[]`（`id`・`name`・`custom`・`keyStatus`（`api_key` / `oauth` / `env` / `none`）・`baseUrl`・`api`（カスタムのときだけ。ほかは null）・`models[]`（カスタムのモデル ID。ほかは空）・`apiKey`（組み込みで API キーを登録できるなら true）・`loginLabel`（アカウントでログインできるときのハーネスの表記。できなければ null））、`customApis[]`（カスタムで選べる API の形式）。キーそのものは返さない |
 | `ai.provider.save` | C→H | `harness`、`id`、`apiKey`（組み込みでは必須。カスタムで null なら登録済みのキーを残し、空文字なら消す）、`custom`（null なら組み込みのキーの登録。カスタムは `name`・`baseUrl`・`api`・`models[]`）。応答は `ai.providers` と同じ形。ID・URL・API の形式・モデルが不正、組み込みと同じ ID のカスタム、`!` で始まるキーは `INVALID_PARAM` |
 | `ai.provider.delete` | C→H | `harness`、`id`。組み込みは登録したキー（ログインを含む）を、カスタムは項目ごと消す。Claude Code・Antigravity はログアウトする（`claude auth logout`・`agy logout`）。登録が無ければ `NOT_FOUND`。応答は `ai.providers` と同じ形 |
