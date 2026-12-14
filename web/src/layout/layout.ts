@@ -9,6 +9,8 @@ import {
   iconRepo,
   iconTrash,
   type Key,
+  isSessionRunning,
+  onRunningSessionsChange,
   t,
 } from "../core";
 import type {
@@ -519,6 +521,7 @@ export function initUi(options: UiOptions = {}): UiController {
         const wtBtn = document.createElement("button");
         wtBtn.type = "button";
         wtBtn.className = isActive ? "worktree active" : "worktree";
+        if (isSessionRunning(wt.sessionId)) wtBtn.classList.add("running");
         wtBtn.dataset.repo = repo.repoId;
         wtBtn.dataset.branch = wt.branch;
         if (wt.sessionId) {
@@ -566,6 +569,14 @@ export function initUi(options: UiOptions = {}): UiController {
     projectsEl.prepend(worktreeHl);
     glide(worktreeHl, projectsEl.querySelector<HTMLElement>(".worktree.active"));
   }
+
+  /** 実行中の session のタブだけ `running` を付け直す（DOM を作り直さない） */
+  function markRunningRows(): void {
+    projectsEl.querySelectorAll<HTMLElement>(".worktree").forEach((el) => {
+      el.classList.toggle("running", isSessionRunning(el.dataset.session));
+    });
+  }
+  onRunningSessionsChange(markRunningRows);
 
   // ---------- スレッド・ファイル描画（すべて textContent） ----------
   function renderEmptyThread(): void {
