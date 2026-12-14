@@ -1,0 +1,416 @@
+package io.github.itiwoja.remoru
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
+import android.graphics.Typeface
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
+import android.os.Bundle
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+
+/**
+ * ホストが配信する Web を WebView で開く殻。
+ * 設計：docs/design/03_architecture.md「Android アプリ（APK）」
+ */
+class MainActivity : Activity() {
+
+    private lateinit var webView: WebView
+    private lateinit var setupPanel: View
+    private lateinit var urlInput: EditText
+    private lateinit var urlError: TextView
+    private lateinit var errorPanel: View
+    private lateinit var errorTitle: TextView
+    private lateinit var errorHint: TextView
+    private lateinit var errorDetail: TextView
+    private lateinit var updateWebView: Button
+
+    /** 開いている接続先（`#` 以降を除いた URL）。同じオリジンかの判定に使う */
+    private var hostUrl: String? = null
+
+    /** 「再試行」で開く URL。トークン付きリンクの読み込みに失敗しても #t=… を失わないよう、ページが読めるまでは full のまま */
+    private var retryUrl: String? = null
+    private var mainFrameFailed = false
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+
+    /**
+     * 色を付けた View。uiMode を configChanges で受けて Activity を作り直さないので、
+     * ライト・ダークが変わったら applyTheme で塗り直す
+     */
+    private val paperViews = mutableListOf<View>()
+    private val inkViews = mutableListOf<TextView>()
+
+    private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+        setContentView(buildContent())
+        applyTheme()
+
+        val saved = prefs.getString(KEY_HOST_URL, null)?.let { parseHostUrl(it) }
+        if (saved == null || intent?.action == ACTION_CHANGE_HOST) {
+            showSetup()
+        } else {
+            open(saved.base, saved.full)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_CHANGE_HOST) showSetup()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyTheme()
+    }
+
+    override fun onDestroy() {
+        fileCallback?.onReceiveValue(null)
+        fileCallback = null
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    @Deprecated("Activity の結果は WebView のファイル選択にだけ使う")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_FILE) {
+            fileCallback?.onReceiveValue(chosenFiles(resultCode, data))
+            fileCallback = null
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    /**
+     * ファイル選択の結果。複数選ぶ（Web の添付は multiple）と選んだものは ClipData に入り、
+     * FileChooserParams.parseResult は data しか見ないので取りこぼす。両方を見る
+     */
+    private fun chosenFiles(resultCode: Int, data: Intent?): Array<Uri>? {
+        if (resultCode != RESULT_OK || data == null) return null
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) {
+            return Array(clip.itemCount) { clip.getItemAt(it).uri }.filterNotNull().toTypedArray().takeIf { it.isNotEmpty() }
+        }
+        return WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+    }
+
+    // --- 画面 ---
+
+    private fun buildContent(): View {
+        webView = WebView(this).apply { configure(this) }
+        setupPanel = buildSetupPanel()
+        errorPanel = buildErrorPanel()
+
+        return FrameLayout(this).apply {
+            paperViews += this
+            addView(webView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(setupPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(errorPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            // edge-to-edge（targetSdk 35 以降は常に）なので、システムバーとキーボードの分だけ空ける
+            setOnApplyWindowInsetsListener { v, insets ->
+                val i = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout(),
+                )
+                v.setPadding(i.left, i.top, i.right, i.bottom)
+                WindowInsets.CONSUMED
+            }
+        }
+    }
+
+    private fun buildSetupPanel(): View {
+        urlInput = EditText(this).apply {
+            hint = getString(R.string.android_hostUrl)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            isSingleLine = true
+            setOnEditorActionListener { _, actionId, event ->
+                val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
+                if (actionId == EditorInfo.IME_ACTION_GO || enter) {
+                    submitSetup()
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        urlError = TextView(this).apply {
+            setTextColor(getColor(R.color.accent))
+            visibility = View.GONE
+        }
+        val open = Button(this).apply {
+            text = getString(R.string.android_open)
+            setOnClickListener { submitSetup() }
+        }
+        return panel(
+            title(R.string.android_hostTitle),
+            body(getString(R.string.android_hostHint)),
+            urlInput,
+            urlError,
+            buttonRow(open),
+        )
+    }
+
+    private fun buildErrorPanel(): View {
+        errorDetail = body("")
+        val retry = Button(this).apply {
+            text = getString(R.string.android_retry)
+            setOnClickListener { val h = hostUrl; val r = retryUrl; if (h != null && r != null) open(h, r) }
+        }
+        val change = Button(this).apply {
+            text = getString(R.string.android_changeHost)
+            setOnClickListener { showSetup() }
+        }
+        updateWebView = Button(this).apply {
+            text = getString(R.string.android_updateWebView)
+            visibility = View.GONE
+            setOnClickListener {
+                val pkg = WebView.getCurrentWebViewPackage()?.packageName ?: "com.google.android.webview"
+                openExternal(Uri.parse("https://play.google.com/store/apps/details?id=$pkg"))
+            }
+        }
+        errorTitle = title(R.string.android_loadFailed)
+        errorHint = body("")
+        return panel(errorTitle, errorHint, errorDetail, buttonRow(updateWebView, retry, change))
+    }
+
+    private fun panel(vararg children: View): View {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = dp(24)
+            setPadding(pad, pad, pad, pad)
+            for (c in children) {
+                addView(c, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+            }
+        }
+        // 広い画面でも読みやすい幅にして中央に置く
+        val holder = FrameLayout(this).apply {
+            addView(column, FrameLayout.LayoutParams(minOf(dp(560), resources.displayMetrics.widthPixels), WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+        }
+        return ScrollView(this).apply {
+            isFillViewport = true
+            paperViews += this
+            visibility = View.GONE
+            addView(holder, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+    }
+
+    private fun title(res: Int) = TextView(this).apply {
+        text = getString(res)
+        inkViews += this
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+        typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private fun body(s: String) = TextView(this).apply {
+        text = s
+        inkViews += this
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+    }
+
+    private fun buttonRow(vararg buttons: Button) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.END
+        for (b in buttons) addView(b, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+    }
+
+    private fun showSetup() {
+        errorPanel.visibility = View.GONE
+        setupPanel.visibility = View.VISIBLE
+        urlError.visibility = View.GONE
+        urlInput.setText(prefs.getString(KEY_HOST_URL, null) ?: "")
+        urlInput.requestFocus()
+    }
+
+    private fun submitSetup() {
+        val parsed = parseHostUrl(urlInput.text.toString())
+        if (parsed == null) {
+            urlError.text = getString(R.string.android_invalidUrl)
+            urlError.visibility = View.VISIBLE
+            return
+        }
+        prefs.edit().putString(KEY_HOST_URL, parsed.base).apply()
+        getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(urlInput.windowToken, 0)
+        // トークン付きリンクなら、最初の読み込みにだけ #t=… を付けて Web に保存させる
+        open(parsed.base, parsed.full)
+    }
+
+    private fun showError(
+        detail: CharSequence?,
+        title: Int = R.string.android_loadFailed,
+        hint: Int = R.string.android_loadFailedHint,
+        offerWebViewUpdate: Boolean = false,
+    ) {
+        errorTitle.text = getString(title)
+        errorHint.text = getString(hint)
+        updateWebView.visibility = if (offerWebViewUpdate) View.VISIBLE else View.GONE
+        errorDetail.text = detail ?: ""
+        errorDetail.visibility = if (detail.isNullOrBlank()) View.GONE else View.VISIBLE
+        setupPanel.visibility = View.GONE
+        errorPanel.visibility = View.VISIBLE
+    }
+
+    private fun open(base: String, full: String) {
+        hostUrl = base
+        retryUrl = full
+        mainFrameFailed = false
+        setupPanel.visibility = View.GONE
+        errorPanel.visibility = View.GONE
+        // Web は古い WebView では JavaScript の構文で止まり、何も出ない画面になる。開く前に断る
+        val version = WebView.getCurrentWebViewPackage()?.versionName
+        if (!isWebViewSupported(version)) {
+            showError(
+                "Android System WebView $version",
+                title = R.string.android_webViewTooOld,
+                hint = R.string.android_webViewTooOldHint,
+                offerWebViewUpdate = true,
+            )
+            return
+        }
+        webView.loadUrl(full)
+    }
+
+    private fun applyTheme() {
+        val paper = getColor(R.color.paper)
+        val ink = getColor(R.color.ink)
+        for (v in paperViews) v.setBackgroundColor(paper)
+        for (v in inkViews) v.setTextColor(ink)
+        urlInput.setTextColor(ink)
+        urlInput.setHintTextColor(ink and 0x00ffffff or 0x80000000.toInt())
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            // Android 14 までは edge-to-edge を強いられず、バーに既定の色が付く。紙の色にそろえる（15 以降は無視される）
+            @Suppress("DEPRECATION")
+            window.statusBarColor = paper
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = paper
+        }
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (night) 0 else light, light)
+    }
+
+    // --- WebView ---
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configure(wv: WebView) {
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            // target="_blank" と window.open も shouldOverrideUrlLoading に来させる
+            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
+        }
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val url = request.url
+                if (hostUrl?.let { isSameOrigin(it, url.toString()) } == true) return false
+                openExternal(url)
+                return true
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                // 読めたら Web がトークンを保存しているので、再試行は # 以降なしでよい
+                if (!mainFrameFailed) retryUrl = hostUrl
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) {
+                    mainFrameFailed = true
+                    showError(error.description)
+                }
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                // tailscale serve はホストが止まっていると 502 を返す
+                if (request.isForMainFrame && response.statusCode >= 500) {
+                    mainFrameFailed = true
+                    showError("HTTP ${response.statusCode} ${response.reasonPhrase ?: ""}".trim())
+                }
+            }
+
+            @SuppressLint("WebViewClientOnReceivedSslError")
+            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                // TLS の誤りは通さない。取り消して理由を出す
+                handler.cancel()
+                mainFrameFailed = true
+                showError("TLS: ${error.url}")
+            }
+        }
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams,
+            ): Boolean {
+                fileCallback?.onReceiveValue(null)
+                fileCallback = filePathCallback
+                return try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(fileChooserParams.createIntent(), REQ_FILE)
+                    true
+                } catch (_: ActivityNotFoundException) {
+                    fileCallback = null
+                    false
+                }
+            }
+        }
+    }
+
+    private fun openExternal(url: Uri) {
+        // http(s) と mailto だけ外のアプリに渡す。intent: などは開かない
+        val scheme = url.scheme?.lowercase()
+        if (scheme != "https" && scheme != "http" && scheme != "mailto") return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.android_noBrowser, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val PREFS = "remoru"
+        private const val KEY_HOST_URL = "hostUrl"
+        private const val REQ_FILE = 1
+        const val ACTION_CHANGE_HOST = "io.github.itiwoja.remoru.CHANGE_HOST"
+    }
+}

@@ -237,5 +237,18 @@
   "hosts.current": "今の接続先",
   "hosts.remove": "この接続先を削除",
   "hosts.deleteTitle": "接続先を削除",
-  "hosts.deleteWarning": "{name} の接続情報（トークンを含む）をこの端末から削除します。ホスト側のデータは消えません。"
+  "hosts.deleteWarning": "{name} の接続情報（トークンを含む）をこの端末から削除します。ホスト側のデータは消えません。",
+  "android.hostTitle": "接続先",
+  "android.hostHint": "ホストの Web のアドレスを入れてください。remoru host token --link のリンクも貼れます。端末で Tailscale を有効にしておいてください。",
+  "android.hostUrl": "https://<マシン名>.<tailnet>.ts.net/",
+  "android.open": "開く",
+  "android.invalidUrl": "https:// で始まるアドレスを入れてください",
+  "android.loadFailed": "ホストを開けませんでした",
+  "android.loadFailedHint": "Tailscale がつながっているか、ホストで remoru が動いているかを確かめてください。",
+  "android.retry": "再試行",
+  "android.changeHost": "接続先を変える",
+  "android.noBrowser": "リンクを開けるアプリがありません",
+  "android.webViewTooOld": "Android System WebView が古すぎます",
+  "android.webViewTooOldHint": "Remoru の画面には Android System WebView 111 以降が要ります。Google Play で更新してから、再試行してください。",
+  "android.updateWebView": "WebView を更新"
 }
