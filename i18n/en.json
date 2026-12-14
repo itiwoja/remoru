@@ -5,6 +5,7 @@
   "chat.send": "Send",
   "chat.placeholder": "! for shell, / for commands",
   "chat.attach": "Attach images",
+  "chat.jumpLatest": "Jump to latest",
   "chat.imageLabel": "Image {n}",
   "chat.imageRemove": "Remove image",
   "chat.imageUnsupported": "Only PNG, JPEG, GIF and WebP images can be attached",
@@ -319,5 +320,9 @@
   "android.later": "Later",
   "android.updateDownloading": "Downloading the new version…",
   "android.updateAllowInstall": "To update, allow installs from Remoru on this screen, then come back.",
-  "android.updateFailed": "Could not update"
+  "android.updateFailed": "Could not update",
+  "mobile.openMenu": "Open menu",
+  "mobile.closeMenu": "Close menu",
+  "mobile.openFiles": "Open files",
+  "mobile.closeFiles": "Close files"
 }

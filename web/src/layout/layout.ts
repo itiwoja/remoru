@@ -26,6 +26,7 @@ import type {
 import { mountDeleteConfirmModal } from "./delete-confirm-modal";
 import { getEl, glide, setText, setTitle } from "./dom";
 import { mountIssuesPage } from "./issues-page";
+import { isMobileLayout, mountDrawerSwipe, onMobileLayoutChange } from "./mobile";
 import { createModalHost } from "./modal";
 import { mountRepoAddModal } from "./repo-add-modal";
 import { CLOSE_GAP, DEFAULT_FILES_W, DEFAULT_SIDEBAR_W, loadSettings, MAIN_MIN, saveSettings } from "./settings";
@@ -89,6 +90,15 @@ export function initUi(options: UiOptions = {}): UiController {
   const filesWhereEl = getEl<HTMLElement>("filesWhere");
   const filesBodyEl = getEl<HTMLElement>("filesBody");
   const filesResizer = getEl<HTMLElement>("filesResizer");
+  const topbarMenu = getEl<HTMLButtonElement>("topbarMenu");
+  const topbarTitle = getEl<HTMLButtonElement>("topbarTitle");
+  const topbarConn = getEl<HTMLElement>("topbarConn");
+  const topbarBranch = getEl<HTMLElement>("topbarBranch");
+  const topbarRepo = getEl<HTMLElement>("topbarRepo");
+  const topbarIssues = getEl<HTMLButtonElement>("topbarIssues");
+  const sidebarSettings = getEl<HTMLButtonElement>("sidebarSettings");
+  const topbarFiles = getEl<HTMLButtonElement>("topbarFiles");
+  const drawerBackdrop = getEl<HTMLElement>("drawerBackdrop");
 
   const worktreeHl = document.createElement("span");
   worktreeHl.className = "glide-hl wt-hl";
@@ -112,7 +122,10 @@ export function initUi(options: UiOptions = {}): UiController {
   }
 
   function syncRail(): void {
-    const chatOn = !document.body.classList.contains("nav-collapsed");
+    // スマホではサイドバーはドロワー。開閉は保存する設定（nav-collapsed）とは別に持つ
+    const chatOn = isMobileLayout()
+      ? document.body.classList.contains("drawer-open")
+      : !document.body.classList.contains("nav-collapsed");
     const filesOn = document.body.classList.contains("files-open");
     railChat.setAttribute("aria-pressed", String(chatOn));
     railChat.title = msg(chatOn ? "pane.closeSidebar" : "pane.openSidebar");
@@ -127,9 +140,51 @@ export function initUi(options: UiOptions = {}): UiController {
     railIssues.title = msg(issuesOn ? "issue.closePage" : "issue.openPage");
     railIssues.setAttribute("aria-label", railIssues.title);
     railSettings.setAttribute("aria-label", railSettings.title);
+    sidebarSettings.title = railSettings.title;
+    sidebarSettings.setAttribute("aria-label", railSettings.title);
+    syncTopbar(chatOn, filesOn, issuesOn);
+  }
+
+  /** 上のバー（スマホの縦向き）：メニュー・ファイルのボタンと、いま開いているものの名前 */
+  function syncTopbar(drawerOn: boolean, filesOn: boolean, issuesOn: boolean): void {
+    const menuLabel = msg(drawerOn ? "mobile.closeMenu" : "mobile.openMenu");
+    topbarMenu.setAttribute("aria-label", menuLabel);
+    topbarMenu.title = menuLabel;
+    topbarMenu.setAttribute("aria-expanded", String(drawerOn));
+    const filesLabel = msg(filesOn ? "mobile.closeFiles" : "mobile.openFiles");
+    topbarFiles.setAttribute("aria-label", filesLabel);
+    topbarFiles.title = filesLabel;
+    topbarFiles.setAttribute("aria-pressed", String(filesOn));
+    const issuesLabel = msg(issuesOn ? "issue.closePage" : "issue.openPage");
+    topbarIssues.setAttribute("aria-label", issuesLabel);
+    topbarIssues.title = issuesLabel;
+    topbarIssues.setAttribute("aria-pressed", String(issuesOn));
+    // 1 行目：ブランチ（Issue のページ・未選択のときはその名前）、2 行目：リポジトリ名
+    let branch = msg("app.name");
+    let repoName = "";
+    if (issuesOn) {
+      branch = msg("issue.pageTitle");
+    } else if (activeSelection) {
+      branch = activeSelection.branch;
+      repoName = repos.find((r) => r.repoId === activeSelection?.repoId)?.name ?? "";
+    }
+    topbarBranch.textContent = branch;
+    topbarRepo.textContent = repoName;
+    topbarRepo.hidden = repoName === "";
+    topbarTitle.setAttribute("aria-label", repoName ? `${branch} (${repoName})` : branch);
+  }
+
+  /** スマホのドロワー（サイドバー）を開閉する。保存はしない */
+  function setDrawerOpen(open: boolean): void {
+    document.body.classList.toggle("drawer-open", open && isMobileLayout());
+    syncRail();
   }
 
   function setSidebarCollapsed(collapsed: boolean): void {
+    if (isMobileLayout()) {
+      setDrawerOpen(!collapsed);
+      return;
+    }
     settings.sidebarCollapsed = collapsed;
     document.body.classList.toggle("nav-collapsed", collapsed);
     saveSettings(settings);
@@ -138,6 +193,7 @@ export function initUi(options: UiOptions = {}): UiController {
 
   function setFilesOpen(open: boolean): void {
     if (FILES_PANE_HIDDEN) open = false;
+    if (open && isMobileLayout()) document.body.classList.remove("drawer-open");
     settings.filesOpen = open;
     document.body.classList.toggle("files-open", open);
     saveSettings(settings);
@@ -294,6 +350,8 @@ export function initUi(options: UiOptions = {}): UiController {
   window.addEventListener(
     "resize",
     () => {
+      // スマホのレイアウトはパネルの幅を CSS で決める。ここで幅を触らない
+      if (isMobileLayout()) return;
       for (const name of ["files", "sidebar"] as const) {
         const pn = panels[name];
         if (pn.isOpen() && pn.width > maxWidth(name)) {
@@ -315,6 +373,9 @@ export function initUi(options: UiOptions = {}): UiController {
     connEl.classList.toggle("off", !connected);
     connTextEl.textContent = msg(connected ? "conn.connected" : "conn.offline");
     connEl.title = hostLabel;
+    // 上のバーの点も #conn と同じ状態にする
+    topbarConn.classList.toggle("off", !connected);
+    topbarConn.setAttribute("aria-label", connTextEl.textContent ?? "");
   }
 
   function applyI18n(): void {
@@ -891,6 +952,8 @@ export function initUi(options: UiOptions = {}): UiController {
     // ワークツリーを選んだらチャットに戻る
     issuesPage.close();
     activeSelection = { repoId, branch, sessionId };
+    // スマホ：ワークツリーを選んだらドロワーを閉じる（syncRail が上のバーの名前も直す）
+    setDrawerOpen(false);
     openRepos.add(repoId);
 
     // 選択変更時にファイル・スレッドの状態と表示、読み込み状態を初期化
@@ -1116,21 +1179,94 @@ export function initUi(options: UiOptions = {}): UiController {
   // レール（左端＝サイドバー、右端＝ファイル）の開閉ボタン
   railChat.addEventListener(
     "click",
-    () => setSidebarCollapsed(!document.body.classList.contains("nav-collapsed")),
+    () =>
+      setSidebarCollapsed(
+        isMobileLayout()
+          ? document.body.classList.contains("drawer-open")
+          : !document.body.classList.contains("nav-collapsed"),
+      ),
     { signal },
   );
   railIssues.addEventListener(
     "click",
-    () => (issuesPage.isOpen() ? issuesPage.close() : issuesPage.open()),
+    () => {
+      setDrawerOpen(false);
+      if (issuesPage.isOpen()) issuesPage.close();
+      else issuesPage.open();
+    },
     { signal },
   );
+  topbarMenu.addEventListener(
+    "click",
+    () => setDrawerOpen(!document.body.classList.contains("drawer-open")),
+    { signal },
+  );
+  // タイトルを押してもドロワーが開く
+  topbarTitle.addEventListener("click", () => setDrawerOpen(true), { signal });
+  topbarIssues.addEventListener(
+    "click",
+    () => {
+      setDrawerOpen(false);
+      if (issuesPage.isOpen()) issuesPage.close();
+      else issuesPage.open();
+    },
+    { signal },
+  );
+  topbarFiles.addEventListener(
+    "click",
+    () => setFilesOpen(!document.body.classList.contains("files-open")),
+    { signal },
+  );
+  // 背景（暗い部分）を押すとドロワーもファイルも閉じる
+  drawerBackdrop.addEventListener(
+    "click",
+    () => {
+      setDrawerOpen(false);
+      setFilesOpen(false);
+    },
+    { signal },
+  );
+  // スマホ向けレイアウトを出入りするとき、ドロワーの状態を持ち越さない
+  const stopMobileWatch = onMobileLayoutChange((mobile) => {
+    document.body.classList.remove("drawer-open");
+    if (!mobile) {
+      setWidth("sidebar", settings.sidebarWidth, false);
+      setWidth("files", settings.filePaneWidth, false);
+    }
+    syncRail();
+  });
+  signal.addEventListener("abort", stopMobileWatch);
   railFiles.addEventListener(
     "click",
     () => setFilesOpen(!document.body.classList.contains("files-open")),
     { signal },
   );
   addProjectBtn.addEventListener("click", () => openRepoAddModal(addProjectBtn), { signal });
-  railSettings.addEventListener("click", () => openSettingsModal(railSettings), { signal });
+  railSettings.addEventListener(
+    "click",
+    () => {
+      setDrawerOpen(false);
+      openSettingsModal(railSettings);
+    },
+    { signal },
+  );
+  // スマホ：サイドバー下の設定ボタン（ドロワーを閉じてから同じ設定画面を開く）
+  sidebarSettings.addEventListener(
+    "click",
+    () => {
+      setDrawerOpen(false);
+      openSettingsModal(sidebarSettings);
+    },
+    { signal },
+  );
+  // スマホ：左端からの右スワイプでドロワーを開き、開いているドロワーの左スワイプで閉じる
+  mountDrawerSwipe({
+    enabled: isMobileLayout,
+    isOpen: () => document.body.classList.contains("drawer-open"),
+    setOpen: setDrawerOpen,
+    drawerEls: [sidebarEl, drawerBackdrop],
+    signal,
+  });
 
   // グローバルキー操作
   document.addEventListener(
@@ -1139,6 +1275,17 @@ export function initUi(options: UiOptions = {}): UiController {
       if (e.key === "Escape" && modals.active) {
         e.preventDefault();
         closeModal();
+        return;
+      }
+      // スマホ：Escape でドロワー・ファイルを閉じる
+      if (
+        e.key === "Escape" &&
+        (document.body.classList.contains("drawer-open") ||
+          (isMobileLayout() && document.body.classList.contains("files-open")))
+      ) {
+        e.preventDefault();
+        setDrawerOpen(false);
+        if (isMobileLayout()) setFilesOpen(false);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {

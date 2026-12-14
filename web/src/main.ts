@@ -1,5 +1,8 @@
 import "./styles/style.css";
 import "./styles/connect.css";
+import "./styles/mobile-shell.css";
+import "./styles/mobile-content.css";
+import "./styles/mobile-panels.css";
 import { initUi } from "./layout";
 import { type ChatUiController, mountChatUi, mountHistoryView } from "./chat";
 import {

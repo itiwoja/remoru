@@ -11,6 +11,7 @@ import {
   iconCopy,
   iconEdit,
   iconResend,
+  iconChevDown,
   iconSendArrow,
   isToolSupersededByEdit,
   type Key,
@@ -1953,11 +1954,34 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   function scrollThreadToBottom(): void {
     threadEl.scrollTop = threadEl.scrollHeight;
   }
+  // スマホで 1 画面より上へ戻っているときだけ出す「最新へ」ボタン（見た目は mobile-content.css。デスクトップでは隠れる）
+  const jumpLatestEl = document.createElement("button");
+  jumpLatestEl.type = "button";
+  jumpLatestEl.className = "jump-latest";
+  jumpLatestEl.dataset.role = "chat-jump-latest";
+  jumpLatestEl.hidden = true;
+  jumpLatestEl.appendChild(iconChevDown());
+  (composerEl.parentElement ?? composerEl).appendChild(jumpLatestEl);
+  jumpLatestEl.addEventListener(
+    "click",
+    () => {
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      threadEl.scrollTo({ top: threadEl.scrollHeight, behavior: reduce ? "auto" : "smooth" });
+    },
+    { signal },
+  );
+  function syncJumpLatest(): void {
+    const away = threadEl.scrollHeight - threadEl.scrollTop - threadEl.clientHeight;
+    const show = away > threadEl.clientHeight;
+    if (show) jumpLatestEl.setAttribute("aria-label", msg("chat.jumpLatest"));
+    jumpLatestEl.hidden = !show;
+  }
   threadEl.addEventListener(
     "scroll",
     () => {
       followBottom =
         threadEl.scrollHeight - threadEl.scrollTop - threadEl.clientHeight <= FOLLOW_THRESHOLD_PX;
+      syncJumpLatest();
     },
     { passive: true, signal },
   );
@@ -2450,6 +2474,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       copyTimers.clear();
       noticesEl.remove();
       slashMenuEl.remove();
+      jumpLatestEl.remove();
     },
   };
 }

@@ -5,6 +5,7 @@
   "chat.send": "送信",
   "chat.placeholder": "! でシェル、/ でコマンド",
   "chat.attach": "画像を添付",
+  "chat.jumpLatest": "最新へ移動",
   "chat.imageLabel": "画像 {n}",
   "chat.imageRemove": "画像を外す",
   "chat.imageUnsupported": "添付できるのは PNG・JPEG・GIF・WebP の画像だけです",
@@ -319,5 +320,9 @@
   "android.later": "あとで",
   "android.updateDownloading": "新しい版をダウンロードしています…",
   "android.updateAllowInstall": "更新するには、この画面で Remoru からのインストールを許可して戻ってください。",
-  "android.updateFailed": "更新できませんでした"
+  "android.updateFailed": "更新できませんでした",
+  "mobile.openMenu": "メニューを開く",
+  "mobile.closeMenu": "メニューを閉じる",
+  "mobile.openFiles": "ファイルを開く",
+  "mobile.closeFiles": "ファイルを閉じる"
 }
