@@ -1,4 +1,5 @@
 import { applyHttpFeatureGuard } from "../conn";
+import { setRunningSessions } from "../core/running-sessions";
 import { markdownSource, setMarkdown } from "../markdown";
 import {
   buildPartElement,
@@ -280,8 +281,17 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   function untrackRun(run: LiveChatRun): void {
     if (activeRun === run) activeRun = null;
     if (parkedRuns.get(run.sessionId) === run) parkedRuns.delete(run.sessionId);
+    publishRunningSessions();
   }
   const remoteActiveRunsBySession = new Map<string, ActiveRun>();
+  /** 動いている session をサイドバーへ知らせる（実行の開始・終了・切り替えのたびに呼ぶ） */
+  function publishRunningSessions(): void {
+    const ids = new Set<string>();
+    if (activeRun) ids.add(activeRun.sessionId);
+    for (const sid of parkedRuns.keys()) ids.add(sid);
+    for (const sid of remoteActiveRunsBySession.keys()) ids.add(sid);
+    setRunningSessions(ids);
+  }
   let isComposing = false;
   let isMutatingThread = false;
   const copyTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -954,6 +964,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   }
 
   function syncComposerState(): void {
+    publishRunningSessions();
     syncCompactBtn();
     const shell = isShellMode();
     effortEl.hidden = shell;
@@ -1516,6 +1527,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     // conn.welcome 時点で既に終了している runId は再同期 replay 扱いとして通知対象から外す
     notifier.retainOnly(activeChatRunIds);
     restoreActiveRunForCurrentSession();
+    publishRunningSessions();
   }
 
   function handleEnvelope(env: Envelope): void {
@@ -1576,6 +1588,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       if (remote && remote.runId === done.runId) {
         remoteActiveRunsBySession.delete(done.sessionId);
       }
+      publishRunningSessions();
 
       // 通知判定（notifiableRunIds から消す前に判定する）
       notifier.notifyDone(done);
