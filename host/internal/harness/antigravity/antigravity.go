@@ -90,12 +90,13 @@ func (a *Antigravity) modelsTimeout() time.Duration {
 	return defaultModelsTimeout
 }
 
-// parseModels は `agy models` の出力（`ID<TAB>表示名` の行）をモデルの一覧にする。
+// parseModels は `agy models` の出力（`ID<TAB>表示名` の行）をモデルの一覧にする。名前は表示名から effort を外したもの。
 func parseModels(out string) []protocol.AiModel {
 	var order []string
 	efforts := map[string][]string{}
+	names := map[string]string{}
 	for line := range strings.Lines(out) {
-		id, _, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		id, label, ok := strings.Cut(strings.TrimSpace(line), "\t")
 		id = strings.TrimSpace(id)
 		if !ok || id == "" {
 			continue
@@ -104,6 +105,7 @@ func parseModels(out string) []protocol.AiModel {
 		if _, seen := efforts[base]; !seen {
 			order = append(order, base)
 			efforts[base] = []string{}
+			names[base] = displayName(label, effort, base)
 		}
 		if effort != "" && !slices.Contains(efforts[base], effort) {
 			efforts[base] = append(efforts[base], effort)
@@ -115,13 +117,29 @@ func parseModels(out string) []protocol.AiModel {
 		slices.SortFunc(list, func(x, y string) int {
 			return slices.Index(effortOrder, x) - slices.Index(effortOrder, y)
 		})
-		m := protocol.AiModel{ID: base, Efforts: list}
+		m := protocol.AiModel{ID: base, Name: names[base], Efforts: list}
 		if d := defaultEffort(list); d != "" {
 			m.DefaultEffort = &d
 		}
 		models = append(models, m)
 	}
 	return models
+}
+
+// displayName は `agy models` の表示名から、末尾の effort（`Gemini 4 Neon (High)` の `(High)`）を外す。
+// 表示名が無ければ ID にする。
+func displayName(label, effort, base string) string {
+	label = strings.TrimSpace(label)
+	if effort != "" {
+		if i := strings.LastIndex(label, " ("); i > 0 && strings.HasSuffix(label, ")") &&
+			strings.EqualFold(label[i+2:len(label)-1], effort) {
+			label = strings.TrimSpace(label[:i])
+		}
+	}
+	if label == "" {
+		return base
+	}
+	return label
 }
 
 // splitEffort は末尾の `-<effort>` を切り出す。無ければ effort は空。

@@ -60,15 +60,15 @@ function makeMessage(seq: number, overrides: Partial<HistMessage> = {}): HistMes
 
 const DEFAULT_MODELS: Record<HarnessKind, AiModel[]> = {
   pi: [
-    { id: "anthropic/claude-sonnet-4", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    { id: "anthropic/claude-sonnet-4", name: "anthropic/claude-sonnet-4", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
   ],
   "claude-code": [
-    { id: "opus", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high" },
-    { id: "haiku", efforts: [], defaultEffort: null },
+    { id: "opus", name: "opus", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high" },
+    { id: "haiku", name: "haiku", efforts: [], defaultEffort: null },
   ],
   antigravity: [
-    { id: "gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
-    { id: "gemini-pro-orchestrator-neon", efforts: [], defaultEffort: null },
+    { id: "gemini-4-neon", name: "gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
+    { id: "gemini-pro-orchestrator-neon", name: "gemini-pro-orchestrator-neon", efforts: [], defaultEffort: null },
   ],
 };
 

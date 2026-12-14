@@ -160,14 +160,55 @@ func TestModels(t *testing.T) {
 	if _, err := (&ClaudeCode{Command: "remoru-no-such-claude"}).Models(context.Background()); harness.AsError(err).Kind != harness.KindCLINotFound {
 		t.Fatal(err)
 	}
-	ms, err := fakeClaude(t, "").Models(context.Background())
-	if err != nil || len(ms) == 0 {
-		t.Fatal(ms, err)
+	// 偽の claude は入力の initialize を確かめてから、ほかの行に続けて応答を返す
+	script := `read line
+case "$line" in *'"subtype":"initialize"'*) ;; *) exit 3 ;; esac
+case "$*" in *"--input-format stream-json"*) ;; *) exit 4 ;; esac
+echo '{"type":"system","subtype":"other"}'
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"remoru-models","response":{"commands":[],"models":[` +
+		`{"value":"default","displayName":"Default (recommended)","supportsEffort":true,"supportedEffortLevels":["low","high"]},` +
+		`{"value":"opus","displayName":"Opus 5.5","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]},` +
+		`{"value":"fable","displayName":"Fable 5.2","supportsEffort":true,"supportedEffortLevels":["low","medium"]},` +
+		`{"value":"claude-haiku-4-5","displayName":"Haiku 4.5","overflow":true},` +
+		`{"value":"haiku","displayName":"Haiku 5.5","supportsEffort":false}]}}}'
+`
+	ms, err := fakeClaude(t, script).Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, m := range ms {
-		if len(m.Efforts) > 0 && (m.DefaultEffort == nil || !slices.Contains(m.Efforts, *m.DefaultEffort)) {
-			t.Fatal(m)
+	type m struct{ id, name, efforts, def string }
+	var got []m
+	for _, x := range ms {
+		d := ""
+		if x.DefaultEffort != nil {
+			d = *x.DefaultEffort
 		}
+		got = append(got, m{x.ID, x.Name, strings.Join(x.Efforts, ","), d})
+	}
+	want := []m{
+		{"opus", "Claude Opus 5.5", "low,medium,high,xhigh,max", "high"},
+		{"fable", "Claude Fable 5.2", "low,medium", "medium"},
+		{"haiku", "Claude Haiku 5.5", "", ""},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	if ms[2].Efforts == nil {
+		t.Fatal("efforts must be [] not null")
+	}
+	// 失敗の応答・応答なし・期限切れ
+	failing := `read line; echo '{"type":"control_response","response":{"subtype":"error","request_id":"remoru-models","error":"not logged in"}}'`
+	if _, err := fakeClaude(t, failing).Models(context.Background()); err == nil || !strings.Contains(err.Error(), "not logged in") {
+		t.Fatal(err)
+	}
+	if _, err := fakeClaude(t, "exit 0").Models(context.Background()); err == nil {
+		t.Fatal("応答が無いのに成功しました")
+	}
+	slow := fakeClaude(t, "exec sleep 30")
+	slow.ModelsTimeout = 200 * time.Millisecond
+	start := time.Now()
+	if _, err := slow.Models(context.Background()); err == nil || time.Since(start) > 10*time.Second {
+		t.Fatal(err, time.Since(start))
 	}
 }
 

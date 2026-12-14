@@ -126,7 +126,7 @@ func TestNilSlicesAreEmptyArrays(t *testing.T) {
 	assertSameJSON(t, `{ "hostVersion": "0.1.0", "currentSeq": 0, "capabilities": [], "activeRuns": [] }`,
 		mustMarshal(t, ConnWelcome{HostVersion: "0.1.0"}))
 	assertSameJSON(t, `{ "messages": [], "oldestSeq": null, "hasMore": false }`, mustMarshal(t, HistLoadResponse{}))
-	assertSameJSON(t, `{ "id": "m", "efforts": [], "defaultEffort": null }`, mustMarshal(t, AiModel{ID: "m"}))
+	assertSameJSON(t, `{ "id": "m", "name": "", "efforts": [], "defaultEffort": null }`, mustMarshal(t, AiModel{ID: "m"}))
 }
 
 func TestRepo(t *testing.T) {

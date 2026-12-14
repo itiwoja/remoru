@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -31,23 +30,6 @@ const (
 // stream-json の 1 行の上限（テストで小さくする）
 var maxLineBytes = 32 * 1024 * 1024
 
-// efforts は `--effort` の段階（Claude Code の並び）。
-var efforts = []string{"low", "medium", "high", "xhigh", "max"}
-
-// models はメニューに出すモデル。Claude Code は一覧を返す口を持たないので、最新のモデルを指す別名を並べる。
-var models = []struct {
-	id     string
-	effort bool
-}{
-	{"fable", true},
-	{"opus", true},
-	{"sonnet", true},
-	{"haiku", false},
-}
-
-// 既定の effort
-const defaultEffort = "high"
-
 // ClaudeCode は Claude Code の CLI を使う Harness。
 type ClaudeCode struct {
 	// コマンド名かパス。既定は "claude"
@@ -58,6 +40,8 @@ type ClaudeCode struct {
 	ExtraArgs []string
 	// `claude auth status` の期限
 	StatusTimeout time.Duration
+	// モデルの一覧（`initialize`）の期限
+	ModelsTimeout time.Duration
 }
 
 // New は PATH の claude を使う ClaudeCode を作る。
@@ -65,24 +49,6 @@ func New() *ClaudeCode { return &ClaudeCode{Command: "claude", StatusTimeout: de
 
 // Kind は Claude Code。
 func (*ClaudeCode) Kind() protocol.HarnessKind { return protocol.HarnessKindClaudeCode }
-
-// Models は Claude Code の別名のモデルを返す。CLI が無ければ KindCLINotFound（メニューに出さない）。
-func (c *ClaudeCode) Models(context.Context) ([]protocol.AiModel, error) {
-	if _, err := harness.ResolveBinary(c.Command); err != nil {
-		return nil, err
-	}
-	out := make([]protocol.AiModel, 0, len(models))
-	for _, m := range models {
-		am := protocol.AiModel{ID: m.id, Efforts: []string{}}
-		if m.effort {
-			am.Efforts = slices.Clone(efforts)
-			d := defaultEffort
-			am.DefaultEffort = &d
-		}
-		out = append(out, am)
-	}
-	return out, nil
-}
 
 // configDir は Claude Code の設定ディレクトリ。ホームが取れなければ空。
 func (c *ClaudeCode) configDir() string {

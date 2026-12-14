@@ -362,10 +362,11 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   function renderEffortSummary(): void {
     const lang = currentLang();
     const sepEl = effortBtn.querySelector<HTMLElement>(".sep");
-    modelTextEl.textContent = selectedModel || msg("chat.noModels");
+    const modelName = findSelectedModelObj()?.name || selectedModel;
+    modelTextEl.textContent = modelName || msg("chat.noModels");
     const modelLabel =
       selectedHarness && selectedModel
-        ? `${formatHarnessName(selectedHarness)} · ${selectedModel}`
+        ? `${formatHarnessName(selectedHarness)} · ${modelName}`
         : modelTextEl.textContent;
 
     if (selectedEffort !== null && selectedModel) {
@@ -387,7 +388,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     effortMenu.replaceChildren();
 
     // 1 段目：ハーネスごとの見出し（Pi / Claude Code / Antigravity）の下にそのモデルを並べる。
-    // モデルを選ぶとハーネスも決まる。Pi のモデルは provider/モデル名 をそのまま並べる
+    // モデルを選ぶとハーネスも決まる。モデルは正式なモデル名（name）で並べ、ID は title に出す
     // モデルが多いハーネス（Pi は数十）でもメニューが画面からはみ出さないよう、この段だけ縦に送る
     const list = document.createElement("div");
     list.className = "effort-models";
@@ -418,7 +419,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         item.dataset.model = m.id;
         const nameSpan = document.createElement("span");
         nameSpan.className = "grow name";
-        nameSpan.textContent = m.id;
+        nameSpan.textContent = m.name || m.id;
+        nameSpan.title = m.id;
         item.appendChild(nameSpan);
         group.appendChild(item);
       }

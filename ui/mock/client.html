@@ -3196,17 +3196,17 @@ const HARNESSES = [
   { id: "antigravity", name: "Antigravity" },
 ];
 const MODELS = [
-  { id: "pi:anthropic/claude-opus-5-5", harness: "pi", name: "anthropic/claude-opus-5-5", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "pi:anthropic/claude-sonnet-5-5", harness: "pi", name: "anthropic/claude-sonnet-5-5", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "pi:anthropic/claude-haiku-5-5", harness: "pi", name: "anthropic/claude-haiku-5-5", efforts: ["off", "low", "medium", "high", "xhigh", "max"] },
-  { id: "claude-code:fable", harness: "claude-code", name: "fable", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "claude-code:opus", harness: "claude-code", name: "opus", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "claude-code:sonnet", harness: "claude-code", name: "sonnet", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "claude-code:haiku", harness: "claude-code", name: "haiku", efforts: [] },
-  // Antigravity は agy models の effort 付きの ID（gemini-4-neon-high など）を 1 つのモデルにまとめる
-  { id: "antigravity:gemini-4-neon", harness: "antigravity", name: "gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"] },
-  { id: "antigravity:gemini-4-carbon", harness: "antigravity", name: "gemini-4-carbon", efforts: ["low", "medium", "high"] },
-  { id: "antigravity:gemini-pro-orchestrator-neon", harness: "antigravity", name: "gemini-pro-orchestrator-neon", efforts: [] },
+  { id: "pi:anthropic/claude-opus-5-5", harness: "pi", name: "Claude Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "pi:anthropic/claude-sonnet-5-5", harness: "pi", name: "Claude Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "pi:anthropic/claude-haiku-5-5", harness: "pi", name: "Claude Haiku 5.5", efforts: ["off", "low", "medium", "high", "xhigh", "max"] },
+  { id: "claude-code:fable", harness: "claude-code", name: "Claude Fable 5.2", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "claude-code:opus", harness: "claude-code", name: "Claude Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "claude-code:sonnet", harness: "claude-code", name: "Claude Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "claude-code:haiku", harness: "claude-code", name: "Claude Haiku 5.5", efforts: [] },
+  // 名前は ai.models の name（正式なモデル名）。Antigravity は agy models の effort 付きの ID（gemini-4-neon-high など）を 1 つのモデルにまとめる
+  { id: "antigravity:gemini-4-neon", harness: "antigravity", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
+  { id: "antigravity:gemini-4-carbon", harness: "antigravity", name: "Gemini 4 Carbon", efforts: ["low", "medium", "high"] },
+  { id: "antigravity:gemini-pro-orchestrator-neon", harness: "antigravity", name: "Orchestrator (Neon)", efforts: [] },
 ];
 const EFFORTS = [
   { id: "off", key: "effortOff" },

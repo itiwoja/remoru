@@ -9,7 +9,10 @@ type AiModels struct {
 
 // AiModel は `ai.models` の応答に入るモデル1件。
 type AiModel struct {
+	// 実行でハーネスに渡す値
 	ID string `json:"id"`
+	// 画面に出す正式なモデル名
+	Name string `json:"name"`
 	// ハーネスの段階名そのまま。対応しなければ空
 	Efforts       []string `json:"efforts"`
 	DefaultEffort *string  `json:"defaultEffort" tstype:"string | null,required"`

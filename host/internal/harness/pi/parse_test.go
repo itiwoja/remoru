@@ -93,6 +93,9 @@ func TestParseAvailableModelsFixture(t *testing.T) {
 	for _, x := range models {
 		got = append(got, m{x.ID, strings.Join(x.Efforts, ","), *x.DefaultEffort})
 	}
+	if models[0].Name != "Gemini 2.5 Flash" {
+		t.Fatal(models[0].Name)
+	}
 	want := []m{
 		// thinkingLevelMap なし・reasoning → off〜high
 		{"google/gemini-2.5-flash", "off,minimal,low,medium,high", "medium"},
@@ -118,6 +121,24 @@ func TestParseModelsNonReasoningAndNonChat(t *testing.T) {
 	}
 	if models[0].Efforts == nil {
 		t.Fatal("efforts must be [] not null")
+	}
+	if models[0].Name != "fast-model" {
+		t.Fatal(models[0].Name)
+	}
+	// 同じ名前のモデルが複数のプロバイダーにあれば、プロバイダーを添える
+	dup, err := parseModels(`{"type":"response","command":"get_available_models","success":true,"data":{"models":[
+		{"id":"claude-opus-5-5","name":"Claude Opus 5.5","provider":"anthropic","type":"chat"},
+		{"id":"anthropic/claude-opus-5-5","name":"Claude Opus 5.5","provider":"openrouter","type":"chat"},
+		{"id":"gpt-6","name":"GPT-6","provider":"openai","type":"chat"}]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, x := range dup {
+		names = append(names, x.Name)
+	}
+	if strings.Join(names, "|") != "Claude Opus 5.5 (anthropic)|Claude Opus 5.5 (openrouter)|GPT-6" {
+		t.Fatal(names)
 	}
 	if _, err := parseModels(`{"type":"response","command":"get_available_models","success":false,"error":"no auth"}`); err == nil || !strings.Contains(err.Error(), "no auth") {
 		t.Fatal(err)
