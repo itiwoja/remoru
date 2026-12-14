@@ -96,7 +96,13 @@
     flex: none; width: 44px; height: 44px; display: grid; place-items: center;
     border-radius: 10px; color: var(--text-2);
   }
-  .topbar-btn:hover { color: var(--text); background: var(--panel-2); }
+  /* タッチではホバーの色が押したあとも残るので、マウスのある端末だけにする。押した瞬間は :active で返す */
+  @media (hover: hover) {
+    .topbar-btn:hover, .topbar-title:hover { color: var(--text); background: var(--panel-2); }
+  }
+  .topbar-btn, .topbar-title { transition: background-color .12s ease, transform .12s ease; touch-action: manipulation; }
+  .topbar-btn:active, .topbar-title:active { background: var(--panel-2); }
+  .topbar-btn:active { transform: scale(.94); }
   .topbar-btn[aria-pressed="true"], .topbar-btn[aria-expanded="true"] { color: var(--accent-hover); background: var(--accent-soft); }
   .topbar-btn svg { width: 22px; height: 22px; }
 
@@ -111,6 +117,9 @@
   .topbar-branch { font-weight: 600; font-size: 16px; }
   .topbar-repo { font-size: 12px; color: var(--text-3); }
   .topbar-repo[hidden] { display: none; }
+  /* タイトルを押すとワークツリーを選べる（ドロワーが開く）ことを示す */
+  .topbar-chev { flex: none; width: 16px; height: 16px; color: var(--text-3); transition: transform .15s ease; }
+  body.drawer-open .topbar-chev { transform: rotate(180deg); }
   /* ファイルを出さない間はボタンも出さない */
   body.files-hidden #topbarFiles { display: none; }
 
@@ -163,5 +172,6 @@
 
 /* アニメーションを減らす設定 */
 @media (prefers-reduced-motion: reduce) {
-  .sidebar, .rail, .files, .drawer-backdrop { transition: none !important; }
+  .sidebar, .rail, .files, .drawer-backdrop, .topbar-btn, .topbar-title, .topbar-chev { transition: none !important; }
+  .topbar-btn:active { transform: none; }
 }

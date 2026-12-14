@@ -119,3 +119,67 @@ export function mountDrawerSwipe(opts: {
   document.addEventListener("touchend", onEnd, { passive: true, signal: opts.signal });
   document.addEventListener("touchcancel", onCancel, { passive: true, signal: opts.signal });
 }
+
+/** 戻る操作で閉じるための履歴の操作（テストで差し替える） */
+export interface BackHistory {
+  pushState(data: unknown, unused: string): void;
+  back(): void;
+}
+
+export interface BackGuardOptions {
+  /** 戻るで閉じるもの（ドロワー・モーダルなど）が開いているか */
+  hasLayer: () => boolean;
+  /** いちばん上のものを 1 つ閉じる */
+  closeTop: () => void;
+  /** 戻るを横取りしてよい画面か（スマホのときだけ） */
+  enabled: () => boolean;
+  history?: BackHistory;
+  target?: EventTarget;
+}
+
+export interface BackGuard {
+  /** 開閉が変わったあとに呼ぶ。開いていれば履歴を 1 つ積み、閉じたら積んだぶんを戻す */
+  sync(): void;
+  destroy(): void;
+}
+
+/**
+ * スマホの「戻る」（ブラウザの戻る・Android の戻る）で、ドロワーやモーダルを閉じる。
+ * 何か開いている間だけ履歴に印を 1 つ積み、popstate で上から 1 つ閉じる。
+ */
+export function createBackGuard(options: BackGuardOptions): BackGuard {
+  const hist = options.history ?? window.history;
+  const target = options.target ?? window;
+  let pushed = false;
+  // 自分で back() したときの popstate は閉じる操作に数えない
+  let ignorePops = 0;
+
+  function sync(): void {
+    const want = options.enabled() && options.hasLayer();
+    if (want && !pushed) {
+      hist.pushState({ remoruLayer: true }, "");
+      pushed = true;
+    } else if (!want && pushed) {
+      pushed = false;
+      ignorePops++;
+      hist.back();
+    }
+  }
+
+  function onPop(): void {
+    if (ignorePops > 0) {
+      ignorePops--;
+      return;
+    }
+    if (!pushed) return;
+    pushed = false;
+    if (options.hasLayer()) options.closeTop();
+    sync();
+  }
+
+  target.addEventListener("popstate", onPop);
+  return {
+    sync,
+    destroy: () => target.removeEventListener("popstate", onPop),
+  };
+}
