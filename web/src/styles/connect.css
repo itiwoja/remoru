@@ -49,7 +49,7 @@ body {
 body {
   background: var(--bg);
   color: var(--text);
-  font: 14px / 1.6 var(--sans);
+  font: 17px / 1.6 var(--sans);
 }
 
 .conn-shell {
@@ -79,7 +79,7 @@ body {
   background: var(--accent-soft);
   border-bottom: 1px solid var(--accent-line);
   color: var(--text);
-  font-size: 13px;
+  font-size: 15.5px;
   text-align: center;
 }
 
@@ -93,7 +93,7 @@ body {
   background: var(--panel-2);
   border-bottom: 1px solid var(--border-strong);
   color: var(--text);
-  font-size: 13px;
+  font-size: 15.5px;
 }
 
 .http-warning[hidden],
@@ -115,7 +115,7 @@ body {
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 15px;
   text-align: center;
 }
 
@@ -149,7 +149,7 @@ body {
 
 .connect-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 21.5px;
   font-weight: 600;
 }
 
@@ -168,7 +168,7 @@ body {
   border-radius: 6px;
   background: transparent;
   color: var(--text-2);
-  font: 600 11.5px var(--sans);
+  font: 600 14px var(--sans);
   cursor: pointer;
 }
 
@@ -179,7 +179,7 @@ body {
 
 .connect-hint {
   margin: 0;
-  font-size: 13px;
+  font-size: 15.5px;
   color: var(--text-2);
 }
 
@@ -196,7 +196,7 @@ body {
 }
 
 .connect-label {
-  font-size: 13px;
+  font-size: 15.5px;
   color: var(--text-2);
 }
 
@@ -207,7 +207,7 @@ body {
   border-radius: 8px;
   background: var(--bg);
   color: var(--text);
-  font: 14px var(--mono);
+  font: 17px var(--mono);
   -webkit-user-select: text;
   user-select: text;
 }
@@ -222,7 +222,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 15.5px;
   color: var(--text-2);
   cursor: pointer;
 }
@@ -231,7 +231,7 @@ body {
   padding: 8px 14px;
   border-radius: 8px;
   border: 0;
-  font: 500 13.5px var(--sans);
+  font: 500 16px var(--sans);
   cursor: pointer;
 }
 
@@ -263,7 +263,7 @@ body {
 .connect-status {
   margin: 0;
   min-height: 20px;
-  font-size: 13px;
+  font-size: 15.5px;
   color: var(--text-2);
 }
 
@@ -277,7 +277,7 @@ body {
   align-items: center;
   gap: 10px;
   padding: 8px 14px;
-  font-size: 13px;
+  font-size: 15.5px;
   color: var(--text-2);
 }
 
