@@ -1622,7 +1622,7 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
       before.scrollTop = 600;
       ctx.dom.effortMenu.querySelector<HTMLButtonElement>('[data-model="provider/model-30"]')!.click();
 
-      expect(ctx.controller.getSelection().model).toBe("provider/model-30");
+      expect(ctx.controller.getSelection()?.model).toBe("provider/model-30");
       const after = ctx.dom.effortMenu.querySelector<HTMLElement>(".effort-models")!;
       expect(after).not.toBe(before);
       expect(after.scrollTop).toBe(600);
