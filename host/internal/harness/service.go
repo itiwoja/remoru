@@ -16,13 +16,24 @@ import (
 // LoginTimeout はアカウントでのログインの期限（01「AI のプロバイダー登録」）。テストで短くする。
 var LoginTimeout = 10 * time.Minute
 
-// Service は `ai.models` / `ai.commands` / `ai.providers` / `ai.provider.*` / `ai.login.*` を処理する。
+// UsageCacheTTL は `ai.usage` のホスト側キャッシュの有効期間（01「AI の使用量」）。テストで短くする。
+var UsageCacheTTL = 60 * time.Second
+
+// Service は `ai.models` / `ai.commands` / `ai.providers` / `ai.provider.*` / `ai.login.*` / `ai.usage` を処理する。
 type Service struct {
 	dc        *dispatch.Context
 	harnesses []Harness
 
 	loginMu sync.Mutex
 	login   *loginRun
+
+	usageMu    sync.Mutex
+	usageCache map[protocol.HarnessKind]usageCacheEntry
+}
+
+type usageCacheEntry struct {
+	items   []protocol.AiProviderUsage
+	fetched time.Time
 }
 
 // loginRun は進行中のログイン（同時に 1 つだけ）。
@@ -90,6 +101,8 @@ func (s *Service) Handle(ctx context.Context, req protocol.Envelope) {
 		s.loginAnswer(req)
 	case "ai.login.cancel":
 		s.loginCancel(req)
+	case "ai.usage":
+		s.usage(ctx, req)
 	default:
 		s.dc.ReplyError(req, protocol.ErrorCodeInvalidParam, "未対応のメッセージ種別です: "+req.Type, nil)
 	}
@@ -185,6 +198,7 @@ func (s *Service) replyProviders(ctx context.Context, req protocol.Envelope, kin
 			s.dc.ReplyError(req, he.Code(), msg, nil)
 			return
 		}
+		s.invalidateUsageCache(kind)
 	}
 	res, err := h.Providers(ctx)
 	if err != nil {
@@ -275,6 +289,9 @@ func (s *Service) runLogin(ctx context.Context, h Harness, providerID string, ru
 			done.Error = he.Error()
 		}
 	}
+	if err == nil {
+		s.invalidateUsageCache(h.Kind())
+	}
 	send(done)
 }
 
@@ -313,4 +330,128 @@ func (s *Service) loginCancel(req protocol.Envelope) {
 		run.cancel()
 	}
 	s.dc.ReplyEmpty(req)
+}
+
+func (s *Service) invalidateUsageCache(kind protocol.HarnessKind) {
+	s.usageMu.Lock()
+	delete(s.usageCache, kind)
+	s.usageMu.Unlock()
+}
+
+func (s *Service) usage(ctx context.Context, req protocol.Envelope) {
+	var p protocol.AiUsage
+	if !s.dc.Decode(req, &p) {
+		return
+	}
+	if p.Harness != nil && *p.Harness != "" {
+		h := s.harness(req, *p.Harness)
+		if h == nil {
+			return
+		}
+		items, err := s.usageForHarness(ctx, h, p.Force)
+		if err != nil {
+			he := AsError(err)
+			s.dc.ReplyError(req, he.Code(), he.SafeMessage(), nil)
+			return
+		}
+		s.dc.ReplyOK(req, protocol.AiUsageResponse{Providers: normalizeUsageItems(items)})
+		return
+	}
+
+	type result struct {
+		items []protocol.AiProviderUsage
+		err   error
+	}
+	results := make([]result, len(s.harnesses))
+	var wg sync.WaitGroup
+	for i, h := range s.harnesses {
+		wg.Go(func() {
+			items, err := s.usageForHarness(ctx, h, p.Force)
+			results[i] = result{items: items, err: err}
+		})
+	}
+	wg.Wait()
+
+	out := []protocol.AiProviderUsage{}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for i, r := range results {
+		if r.err != nil {
+			he := AsError(r.err)
+			if he.Kind == KindCLINotFound {
+				continue
+			}
+			msg := he.SafeMessage()
+			kind := s.harnesses[i].Kind()
+			out = append(out, protocol.AiProviderUsage{
+				Harness:   kind,
+				Name:      string(kind),
+				KeyStatus: protocol.AiKeyStatusNone,
+				Status:    protocol.AiUsageStatusError,
+				Windows:   []protocol.AiUsageWindow{},
+				FetchedAt: now,
+				Error:     &msg,
+			})
+			continue
+		}
+		out = append(out, normalizeUsageItems(r.items)...)
+	}
+	s.dc.ReplyOK(req, protocol.AiUsageResponse{Providers: out})
+}
+
+func (s *Service) usageForHarness(ctx context.Context, h Harness, force bool) ([]protocol.AiProviderUsage, error) {
+	kind := h.Kind()
+	if !force && UsageCacheTTL > 0 {
+		s.usageMu.Lock()
+		entry, ok := s.usageCache[kind]
+		s.usageMu.Unlock()
+		if ok && time.Since(entry.fetched) < UsageCacheTTL {
+			return cloneUsageItems(entry.items), nil
+		}
+	}
+	items, err := h.Usage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	norm := normalizeUsageItems(items)
+	if UsageCacheTTL > 0 {
+		s.usageMu.Lock()
+		if s.usageCache == nil {
+			s.usageCache = map[protocol.HarnessKind]usageCacheEntry{}
+		}
+		s.usageCache[kind] = usageCacheEntry{items: cloneUsageItems(norm), fetched: time.Now()}
+		s.usageMu.Unlock()
+	}
+	return norm, nil
+}
+
+func normalizeUsageItems(items []protocol.AiProviderUsage) []protocol.AiProviderUsage {
+	if len(items) == 0 {
+		return []protocol.AiProviderUsage{}
+	}
+	out := make([]protocol.AiProviderUsage, len(items))
+	for i, it := range items {
+		if it.Windows == nil {
+			it.Windows = []protocol.AiUsageWindow{}
+		}
+		out[i] = it
+	}
+	return out
+}
+
+func cloneUsageItems(items []protocol.AiProviderUsage) []protocol.AiProviderUsage {
+	if len(items) == 0 {
+		return []protocol.AiProviderUsage{}
+	}
+	out := make([]protocol.AiProviderUsage, len(items))
+	for i, it := range items {
+		if len(it.Windows) > 0 {
+			w := make([]protocol.AiUsageWindow, len(it.Windows))
+			copy(w, it.Windows)
+			it.Windows = w
+		} else {
+			it.Windows = []protocol.AiUsageWindow{}
+		}
+		out[i] = it
+	}
+	return out
 }

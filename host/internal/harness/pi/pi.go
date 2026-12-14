@@ -10,6 +10,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +48,10 @@ type Pi struct {
 	Node string
 	// Pi のパッケージのディレクトリ。空なら pi の実体から探す
 	PackageDir string
+	// 使用量 API のベース URL 上書き（テスト用。キーはプロバイダー ID）
+	UsageBaseURLs map[string]string
+	// 使用量 API に使う HTTP クライアント（テスト用）
+	HTTPClient *http.Client
 
 	cacheOnce sync.Once
 	logins    *loginCache
