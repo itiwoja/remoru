@@ -68,6 +68,17 @@ val keystoreProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// versionCode は versionName（リリースのタグから v を外したもの）から作る。AppVersion.kt と同じ規則：
+// 正式版は同じ番号の rc より大きくなるよう、rc.N は N、正式版は 99 を下 2 桁に置く。開発のビルドは 1
+fun versionCodeOf(name: String): Int {
+    val m = Regex("""(\d{1,3})\.(\d{1,2})\.(\d{1,2})(?:-rc\.(\d{1,2}))?""").matchEntire(name) ?: return 1
+    val (major, minor, patch, rc) = m.destructured
+    val tail = rc.toIntOrNull()?.also { require(it in 1..98) { "rc は 1〜98: $name" } } ?: 99
+    return major.toInt() * 1_000_000 + minor.toInt() * 10_000 + patch.toInt() * 100 + tail
+}
+
+val appVersionName = (findProperty("versionName") as String?) ?: "0.0.0-dev"
+
 android {
     namespace = "io.github.itiwoja.remoru"
     compileSdk = 37
@@ -76,8 +87,8 @@ android {
         applicationId = "io.github.itiwoja.remoru"
         minSdk = 30
         targetSdk = 37
-        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
-        versionName = (findProperty("versionName") as String?) ?: "0.0.0-dev"
+        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: versionCodeOf(appVersionName)
+        versionName = appVersionName
     }
 
     signingConfigs {

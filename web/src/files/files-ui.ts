@@ -65,6 +65,8 @@ export interface FilesUiController {
   hasDraft(sessionId: string, path: string): boolean;
   getDraft(sessionId: string, path: string): string | null;
   getOpenFilePath(): string | null;
+  /** 保存していない編集か、答えていない衝突の確認があるか（画面を読み直してよいかの判定に使う） */
+  hasUnsaved(): boolean;
   destroy(): void;
 }
 
@@ -1346,6 +1348,13 @@ export function mountFilesUi(options: FilesUiOptions): FilesUiController {
   applyConflictModalI18n();
 
   return {
+    hasUnsaved() {
+      if (pendingConflict) return true;
+      for (const drafts of draftsBySession.values()) {
+        if (drafts.size > 0) return true;
+      }
+      return false;
+    },
     setSession(sessionId: string | null) {
       sessionGen += 1;
       fileReadGen += 1;

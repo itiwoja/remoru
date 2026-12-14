@@ -181,6 +181,7 @@ effort = "medium"    # 無ければ省く
 - localStorage に `remoru.token`・`remoru.ui`・`remoru.hosts`（他のホストのリンク）・`remoru.chat` を置く。「記憶しない」を選んだらトークンは sessionStorage に置く
 - `remoru.chat` は `{ [sessionId]: { harness, model, effort } }`。SCR-006 で選んだ内容をスレッドごとに覚える。ブラウザ単位で、別端末・exe とは共有しない
 - トークン付きリンク `…/#t=<token>` を開いたら、トークンを保存して `history.replaceState` で `#` 以降を消す
+- ホストの更新：ホストが入れ替わるとソケットが切れてつなぎ直すので、つなぎ直したとき（最初の接続では見ない）に `/`（index.html は `no-cache`）を取り直し、入口のスクリプト（`<script type="module" src="/assets/index-<ハッシュ>.js">`）が今の画面と違えば `location.reload()` で新しい Web に読み直す。チャットの入力欄に送っていない文字があるか、保存していないファイルの編集・答えていない保存時の衝突があるあいだは読み直さず、5 秒ごとに確かめて無くなったら読み直す。入口が分からない画面（Vite の開発サーバー）では見ない。ホストの版（`hostVersion`）は開発のビルドで変わらないので使わない。Android アプリもこの Web なので、画面とホストの変更は APK を入れ直さずに届く
 
 ### Android アプリ（APK）
 
@@ -197,7 +198,16 @@ effort = "medium"    # 無ければ省く
 - 通知（Web の `Notification`）は `WebView` に無いので出ない。必要になったら JavaScript のブリッジで足す
 - 文言は `i18n/ja.json`・`i18n/en.json` の `android.` で始まるキーから、ビルドの前に `values/strings.xml`（en）と `values-ja/strings.xml` を生成する（生成物はコミットしない）
 - アイコンは Web の `brand-mark` と同じ形（紙の色の地・「る」・赤い点）。「る」は `fonts/YujiSyuku-ru.ttf` の字形を path にしたもの
-- ビルド：JDK 17 以上と Android SDK で `(cd android && ./gradlew assembleRelease)`。署名の鍵は `android/keystore.properties`（コミットしない）に置く。無ければ debug の鍵で署名する（手元で入れて試す用）
+- ビルド：JDK 17 以上と Android SDK で `(cd android && ./gradlew assembleRelease)`。署名の鍵は `android/keystore.properties`（コミットしない）に置く。無ければ debug の鍵で署名する（手元で入れて試す用）。版は `-PversionName=<版>`（タグから `v` を外したもの）で渡し、versionCode はそこから作る：`major×1000000＋minor×10000＋patch×100＋末尾`（末尾は `-rc.N` なら N（1〜98）、正式版は 99。開発のビルド `0.0.0-dev` は 1）
+
+#### APK の更新
+
+APK 自体（`android/`）の変更は、GitHub Releases の APK からアプリが自分を更新する。Play ストアを通さずに入れたアプリなので、端末によっては毎回の確認の画面で「更新」を押す。
+
+- リリースの CI（上の「配布」）が、Secrets の鍵で署名した `remoru-<版>.apk` をリリースに置く。Secrets は `ANDROID_KEYSTORE_BASE64`（keystore を base64 にしたもの）・`ANDROID_KEYSTORE_PASSWORD`・`ANDROID_KEY_ALIAS`・`ANDROID_KEY_PASSWORD`（無ければ keystore と同じ）。更新は同じ鍵でしか入らないので、タグのビルドで鍵が無ければ CI を止める。鍵を変えたり debug の鍵の APK から移ったりするときは、一度アンインストールして入れ直す
+- アプリは画面に戻るたび（`onResume`）、前に見てから 6 時間たっていれば `https://api.github.com/repos/itiwoja/remoru/releases/latest` を認証なしで見る（API は 1 時間 60 回まで）。`latest` は公開した正式版だけ（下書き・プレリリースは返らない）。`tag_name` を上の版の規則で比べ、入っている版より新しく、名前が `.apk` で終わる資産があれば「新しい版があります」と「更新」「あとで」を出す。入っている版が上の形でない（開発のビルド）ときは見ない
+- 「更新」で、資産の `browser_download_url`（`https://github.com/` で始まるものだけ）を落として `PackageInstaller` のセッションに書き、資産の `digest`（`sha256:…`）があれば照らしてから確定する。Android 12 以上では `USER_ACTION_NOT_REQUIRED` を付ける（自分自身の更新なら確認を省けることがある）。確認が要れば、結果を受ける `InstallReceiver` が確認の画面を出す。署名が入っているものと違う APK は Android が断る
+- 初めての更新では「提供元不明のアプリ」の許可（`REQUEST_INSTALL_PACKAGES`）が要る。無ければ設定の画面を開き、許可して戻ったら続けて入れる
 
 ## CLI
 
@@ -271,6 +281,7 @@ effort = "medium"    # 無ければ省く
 | ファイル | 中身 |
 |---|---|
 | `remoru-<版>-x86_64-linux.tar.gz` | ホスト。実行ファイルは `remoru`。Web を埋め込む |
+| `remoru-<版>.apk` | Android アプリ。Secrets の鍵で署名する（上の「APK の更新」） |
 | `SHA256SUMS` | 上のファイルの SHA-256 |
 
 - exe のファイル（`remoru-client-…`）は exe を出す版で足す

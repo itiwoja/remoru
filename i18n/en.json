@@ -312,5 +312,12 @@
   "android.noBrowser": "No app can open this link",
   "android.webViewTooOld": "Android System WebView is too old",
   "android.webViewTooOldHint": "Remoru needs Android System WebView 111 or later. Update it on Google Play, then retry.",
-  "android.updateWebView": "Update WebView"
+  "android.updateWebView": "Update WebView",
+  "android.updateTitle": "Update available",
+  "android.updateMessage": "Install Remoru {version}? After the download, tap Update on the confirmation screen.",
+  "android.update": "Update",
+  "android.later": "Later",
+  "android.updateDownloading": "Downloading the new version…",
+  "android.updateAllowInstall": "To update, allow installs from Remoru on this screen, then come back.",
+  "android.updateFailed": "Could not update"
 }

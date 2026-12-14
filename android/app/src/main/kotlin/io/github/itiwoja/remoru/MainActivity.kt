@@ -2,6 +2,7 @@ package io.github.itiwoja.remoru
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -11,6 +12,7 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
@@ -85,6 +87,18 @@ class MainActivity : Activity() {
             showSetup()
         } else {
             open(saved.base, saved.full)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 「提供元不明のアプリ」を許可して戻ってきたら、続けて入れる
+        val pending = pendingUpdate
+        if (pending != null && packageManager.canRequestPackageInstalls()) {
+            pendingUpdate = null
+            startUpdate(pending)
+        } else {
+            checkForUpdate()
         }
     }
 
@@ -405,12 +419,72 @@ class MainActivity : Activity() {
         }
     }
 
+    // --- APK の更新（docs/design/03_architecture.md「APK の更新」） ---
+
+    /** 「提供元不明のアプリ」の許可を待っている更新 */
+    private var pendingUpdate: Updater.Release? = null
+    private var updateDialog: AlertDialog? = null
+
+    private fun installedVersion(): String? = packageManager.getPackageInfo(packageName, 0).versionName
+
+    private fun checkForUpdate() {
+        val now = System.currentTimeMillis()
+        if (updateDialog?.isShowing == true || now - prefs.getLong(KEY_UPDATE_CHECKED, 0) < UPDATE_CHECK_INTERVAL_MS) return
+        val installed = installedVersion()
+        if (AppVersion.parse(installed) == null) return // 開発のビルドは見ない
+        prefs.edit().putLong(KEY_UPDATE_CHECKED, now).apply()
+        Thread {
+            val release = Updater.findUpdate(installed) ?: return@Thread
+            runOnUiThread { if (!isFinishing && !isDestroyed) offerUpdate(release) }
+        }.start()
+    }
+
+    private fun offerUpdate(release: Updater.Release) {
+        if (updateDialog?.isShowing == true) return
+        val version = AppVersion.parse(release.tag)?.toString() ?: release.tag
+        updateDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.android_updateTitle)
+            .setMessage(getString(R.string.android_updateMessage).replace("{version}", version))
+            .setPositiveButton(R.string.android_update) { _, _ -> startUpdate(release) }
+            .setNegativeButton(R.string.android_later, null)
+            .show()
+    }
+
+    private fun startUpdate(release: Updater.Release) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            // 初めての更新では「この提供元のアプリを許可」を求める。許可して戻ったら onResume で続ける
+            pendingUpdate = release
+            Toast.makeText(this, R.string.android_updateAllowInstall, Toast.LENGTH_LONG).show()
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            } catch (_: ActivityNotFoundException) {
+                pendingUpdate = null
+            }
+            return
+        }
+        Toast.makeText(this, R.string.android_updateDownloading, Toast.LENGTH_SHORT).show()
+        val app = applicationContext
+        Thread {
+            try {
+                Updater.install(app, release)
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(app, getString(R.string.android_updateFailed) + "\n" + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val PREFS = "remoru"
         private const val KEY_HOST_URL = "hostUrl"
         private const val REQ_FILE = 1
+        private const val KEY_UPDATE_CHECKED = "updateCheckedAt"
+
+        /** 新しい APK を見に行く間隔（GitHub の API は認証なしで 1 時間 60 回まで） */
+        private const val UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
         const val ACTION_CHANGE_HOST = "io.github.itiwoja.remoru.CHANGE_HOST"
     }
 }
