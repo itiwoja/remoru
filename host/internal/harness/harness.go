@@ -34,6 +34,9 @@ type Harness interface {
 	// 終わるまで戻らない。ctx が終わったら取り消して ctx.Err() を返す。
 	// ログインできるプロバイダーは Providers の LoginLabel で示す。
 	Login(ctx context.Context, providerID string, io LoginIO) error
+	// Usage はこのハーネスに登録されているプロバイダーの使用量（クォータ・残高）を返す。
+	// 未登録（KeyStatus == none）のプロバイダーは含めない。
+	Usage(ctx context.Context) ([]protocol.AiProviderUsage, error)
 	// Start は実行を始める。終わり方によらず Run.Done に 1 回だけ結果が届く。
 	Start(req RunRequest) (*Run, error)
 }

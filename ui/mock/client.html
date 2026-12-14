@@ -628,6 +628,45 @@
   .provider-error { padding: 8px 10px; border-radius: 8px; font-size: 15px; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--del); }
   .provider-error[hidden], .provider-add[hidden] { display: none; }
   .provider-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+  /* ---------- 設定：使用量 ---------- */
+  .usage-top { display: flex; align-items: flex-start; gap: 12px; }
+  .usage-top-text { flex: 1; min-width: 0; }
+  .usage-top .btn { flex: none; padding: 4px 12px; font-size: 14.5px; }
+  .usage-top .btn[hidden] { display: none; }
+  .usage-fetched { margin: -4px 0 12px; font-size: 14px; color: var(--text-3); }
+  .usage-fetched[hidden] { display: none; }
+  .provider-status[data-error="true"] { color: var(--del); }
+  .usage-list { display: flex; flex-direction: column; gap: 18px; }
+  .usage-group { display: flex; flex-direction: column; gap: 8px; }
+  .usage-harness { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; }
+  .usage-cards { display: flex; flex-direction: column; gap: 8px; }
+  .usage-card { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+  .usage-badge {
+    flex: none; padding: 2px 8px; border-radius: 999px; font-size: 13px; white-space: nowrap;
+    border: 1px solid var(--accent-line); color: var(--accent-hover); background: var(--accent-soft);
+  }
+  .usage-badge[data-status="unsupported"] { border-color: var(--border); color: var(--text-3); background: none; }
+  .usage-badge[data-status="error"] { border-color: currentColor; color: var(--del); background: none; }
+  .usage-body { display: flex; flex-direction: column; gap: 12px; padding: 2px 12px 12px; }
+  .usage-note { font-size: 14.5px; color: var(--text-3); line-height: 1.5; }
+  .usage-note[data-error="true"] { color: var(--del); }
+  .usage-window { display: flex; flex-direction: column; gap: 5px; }
+  .usage-window-head { display: flex; align-items: baseline; gap: 8px; font-size: 15px; }
+  .usage-window-label { flex: 1; min-width: 0; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .usage-window-value { flex: none; font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; }
+  .usage-bar { height: 6px; border-radius: 999px; background: var(--panel-2); overflow: hidden; }
+  .usage-bar-fill { display: block; height: 100%; border-radius: inherit; background: var(--ok); transition: width .3s ease; }
+  .usage-window[data-level="warn"] .usage-bar-fill { background: var(--accent); }
+  .usage-window[data-level="full"] .usage-bar-fill { background: var(--del); }
+  .usage-window[data-level="full"] .usage-window-value { color: var(--del); }
+  .usage-window-foot { display: flex; gap: 12px; font-size: 13.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .usage-window-reset { margin-left: auto; }
+  .usage-balance { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 8px; background: var(--code-bg); }
+  .usage-balance-line { display: flex; align-items: baseline; gap: 10px; font-size: 15px; }
+  .usage-balance-label { flex: none; min-width: 4em; color: var(--text-3); font-size: 14px; }
+  .usage-balance-value { min-width: 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .usage-balance-note { font-size: 13.5px; color: var(--text-3); }
   .settings-pane { min-width: 0; overflow-y: auto; }
   #pane-extensions { display: flex; flex-direction: column; }
   #pane-extensions[hidden] { display: none; }
@@ -1050,6 +1089,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m10.85 12.15 8.65-8.65M18 5l2 2M15 8l2 2"/></svg>
           <span data-i18n="tabProviders"></span>
         </button>
+        <button role="tab" id="tab-usage" data-tab="usage" aria-controls="pane-usage">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 18a9.5 9.5 0 1 1 17 0"/><path d="m12 14 4-5"/><circle cx="12" cy="14" r="1.2"/></svg>
+          <span data-i18n="tabUsage"></span>
+        </button>
         <button role="tab" id="tab-extensions" data-tab="extensions" aria-controls="pane-extensions">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4a2 2 0 1 1 4 0v2h4a1 1 0 0 1 1 1v4h-2a2 2 0 1 0 0 4h2v4a1 1 0 0 1-1 1h-4v-2a2 2 0 1 0-4 0v2H6a1 1 0 0 1-1-1v-4h2a2 2 0 1 0 0-4H5V7a1 1 0 0 1 1-1h4Z"/></svg>
           <span data-i18n="tabExtensions"></span>
@@ -1116,6 +1159,18 @@
             </div>
           </form>
         </div>
+      </div>
+      <!-- SCR-017 使用量：登録済みプロバイダーのクォータ枠と残高（ai.usage）。「更新」は force で取り直す -->
+      <div class="settings-pane modal-body" role="tabpanel" id="pane-usage" aria-labelledby="tab-usage" hidden>
+        <div class="usage-top">
+          <div class="usage-top-text">
+            <div class="field-label" data-i18n="usageTitle"></div>
+            <div class="field-desc" data-i18n="usageDesc"></div>
+          </div>
+          <button type="button" class="btn btn-ghost" id="usageRefreshBtn" data-i18n="usageRefresh"></button>
+        </div>
+        <div class="usage-fetched" id="usageFetched"></div>
+        <div class="usage-list" id="usageList"></div>
       </div>
       <div class="settings-pane" role="tabpanel" id="pane-extensions" aria-labelledby="tab-extensions" hidden>
         <div class="ext-search">
@@ -1194,6 +1249,26 @@ const I18N = {
     tabGeneral: "一般",
     tabExtensions: "拡張機能",
     tabProviders: "プロバイダー",
+    tabUsage: "使用量",
+    usageTitle: "プロバイダーの使用量",
+    usageDesc: "登録しているプロバイダーのクォータとクレジット残高です。ホストが取得し、1 分ほど同じ結果を使います",
+    usageRefresh: "更新",
+    usageRefreshing: "更新中…",
+    usageFetchedAt: "{time} 時点",
+    usageStatusUnsupported: "未対応",
+    usageStatusError: "取得できません",
+    usageUnsupported: "このプロバイダーは使用量の取得に対応していません",
+    usageError: "使用量を取得できませんでした",
+    usageUsed: "{percent}% 使用",
+    usageRemainingCount: "残り {remaining} / {limit}",
+    usageLimitReached: "上限に到達",
+    usageResetsIn: "{time}後にリセット",
+    usageBalance: "残高",
+    usageBalanceOf: "{remaining}（上限 {limit}）",
+    usageSpent: "使用額",
+    usageSpentDaily: "今日 {amount}",
+    usageSpentTotal: "累計 {amount}",
+    usageResetMonthly: "上限は毎月リセット",
     forgetToken: "このブラウザからトークンを消す",
     providerHarness: "ハーネス",
     providerBuiltin: "組み込みのプロバイダー",
@@ -1326,6 +1401,26 @@ const I18N = {
     tabGeneral: "General",
     tabExtensions: "Extensions",
     tabProviders: "Providers",
+    tabUsage: "Usage",
+    usageTitle: "Provider usage",
+    usageDesc: "Quotas and credit balances of the providers you registered. The host fetches them and reuses the result for about a minute",
+    usageRefresh: "Refresh",
+    usageRefreshing: "Refreshing…",
+    usageFetchedAt: "As of {time}",
+    usageStatusUnsupported: "Unsupported",
+    usageStatusError: "Unavailable",
+    usageUnsupported: "This provider doesn't support usage checks",
+    usageError: "Couldn't fetch usage",
+    usageUsed: "{percent}% used",
+    usageRemainingCount: "{remaining} / {limit} left",
+    usageLimitReached: "Limit reached",
+    usageResetsIn: "Resets in {time}",
+    usageBalance: "Balance",
+    usageBalanceOf: "{remaining} of {limit}",
+    usageSpent: "Spent",
+    usageSpentDaily: "Today {amount}",
+    usageSpentTotal: "Total {amount}",
+    usageResetMonthly: "Limit resets monthly",
     forgetToken: "Remove token from this browser",
     providerHarness: "Harness",
     providerBuiltin: "Built-in providers",
@@ -1577,6 +1672,7 @@ function applyI18n() {
   renderEffort();
   renderThread();
   if (state.providers) renderProviders();
+  if (state.usageReady) renderUsage();
   if (state.files) renderFiles();
   if (state.ext) renderExtensions();
 }
@@ -3150,6 +3246,94 @@ $("providerBuiltinList").addEventListener("submit", (e) => {
   p.keyStatus = "api_key";
   providerDone("providerSaved", p.name);
 });
+/* ---- SCR-017 使用量（モック） ----
+   ai.usage の応答の形の見本。リセット時刻は開いた時刻からの相対で作る */
+const USAGE_NOW = Date.now();
+const inMin = (m) => new Date(USAGE_NOW + m * 60000).toISOString();
+const USAGE = [
+  { harness: "pi", providerId: "openai-codex", name: "OpenAI Codex", keyStatus: "oauth", status: "ok", plan: "plus",
+    windows: [
+      { id: "5h", label: { ja: "5 時間枠", en: "5-hour" }, group: null, usedPercent: 63, resetsAt: inMin(132), limitReached: false },
+      { id: "weekly", label: { ja: "週間枠", en: "Weekly" }, group: null, usedPercent: 86, resetsAt: inMin(60 * 50), limitReached: false },
+    ], balance: null, fetchedAt: new Date(USAGE_NOW - 40000).toISOString() },
+  { harness: "pi", providerId: "github-copilot", name: "GitHub Copilot", keyStatus: "oauth", status: "ok", plan: "individual",
+    windows: [{ id: "premium_interactions", label: { ja: "プレミアムリクエスト", en: "Premium requests" }, group: null, usedPercent: 20, limit: 300, remaining: 240, resetsAt: inMin(60 * 24 * 17), limitReached: false }],
+    balance: null, fetchedAt: new Date(USAGE_NOW - 40000).toISOString() },
+  { harness: "pi", providerId: "openrouter", name: "OpenRouter", keyStatus: "api_key", status: "ok", plan: null, windows: [],
+    balance: { currency: "USD", remaining: 12.5, limit: 50, used: 37.5, usedDaily: 1.25, resetPeriod: "monthly" },
+    fetchedAt: new Date(USAGE_NOW - 40000).toISOString() },
+  { harness: "pi", providerId: "deepseek", name: "DeepSeek", keyStatus: "env", status: "unsupported", plan: null, windows: [], balance: null, fetchedAt: new Date(USAGE_NOW - 40000).toISOString() },
+  { harness: "claude-code", providerId: "anthropic", name: "Anthropic", keyStatus: "oauth", status: "ok", plan: "max",
+    windows: [
+      { id: "5h", label: { ja: "5 時間枠", en: "5-hour" }, group: null, usedPercent: 42, resetsAt: inMin(192), limitReached: false },
+      { id: "weekly", label: { ja: "週間枠", en: "Weekly" }, group: null, usedPercent: 100, resetsAt: inMin(60 * 30), limitReached: true },
+    ], balance: null, fetchedAt: new Date(USAGE_NOW - 20000).toISOString() },
+  { harness: "antigravity", providerId: "google", name: "Google", keyStatus: "oauth", status: "error", plan: null, windows: [], balance: null,
+    error: "使用量 API がタイムアウトしました", fetchedAt: new Date(USAGE_NOW - 20000).toISOString() },
+];
+const USAGE_HARNESS = { pi: "Pi", "claude-code": "Claude Code", antigravity: "Antigravity" };
+function usageDuration(ms) {
+  const total = Math.max(1, Math.ceil(ms / 60000)), d = Math.floor(total / 1440), h = Math.floor((total % 1440) / 60), m = total % 60;
+  if (state.lang === "ja") return d ? `${d}日${h}時間` : h ? `${h}時間${m}分` : `${m}分`;
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
+function renderUsage() {
+  const money = (n, c) => new Intl.NumberFormat(state.lang, { style: "currency", currency: c }).format(n);
+  const fill = (tpl, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, v), tpl);
+  const win = (w) => {
+    const label = w.label[state.lang];
+    const level = w.limitReached || w.usedPercent >= 100 ? "full" : w.usedPercent >= 80 ? "warn" : "normal";
+    const value = w.limitReached ? t("usageLimitReached") : fill(t("usageUsed"), { percent: Math.round(w.usedPercent) });
+    const foot = [];
+    if (w.remaining != null) foot.push(`<span class="usage-window-count">${esc(fill(t("usageRemainingCount"), { remaining: w.remaining, limit: w.limit }))}</span>`);
+    const when = new Date(w.resetsAt).toLocaleString(state.lang, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    foot.push(`<span class="usage-window-reset" title="${esc(when)}">${esc(fill(t("usageResetsIn"), { time: usageDuration(Date.parse(w.resetsAt) - Date.now()) }))}</span>`);
+    return `<div class="usage-window" data-level="${level}">
+      <div class="usage-window-head"><span class="usage-window-label">${esc(label)}</span><span class="usage-window-value">${esc(value)}</span></div>
+      <div class="usage-bar" role="progressbar" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(w.usedPercent)}"><span class="usage-bar-fill" style="width:${w.usedPercent}%"></span></div>
+      <div class="usage-window-foot">${foot.join("")}</div></div>`;
+  };
+  const card = (p) => {
+    const badge = p.status === "unsupported" ? t("usageStatusUnsupported") : p.status === "error" ? t("usageStatusError") : p.plan;
+    const body = [];
+    if (p.status === "unsupported") body.push(`<div class="usage-note">${esc(t("usageUnsupported"))}</div>`);
+    if (p.status === "error") body.push(`<div class="usage-note" data-error="true" title="${esc(p.error)}">${esc(t("usageError"))}</div>`);
+    body.push(...p.windows.map(win));
+    if (p.balance) {
+      const b = p.balance;
+      body.push(`<div class="usage-balance">
+        <div class="usage-balance-line"><span class="usage-balance-label">${esc(t("usageBalance"))}</span><span class="usage-balance-value">${esc(fill(t("usageBalanceOf"), { remaining: money(b.remaining, b.currency), limit: money(b.limit, b.currency) }))}</span></div>
+        <div class="usage-balance-line"><span class="usage-balance-label">${esc(t("usageSpent"))}</span><span class="usage-balance-value">${esc(fill(t("usageSpentDaily"), { amount: money(b.usedDaily, b.currency) }))} · ${esc(fill(t("usageSpentTotal"), { amount: money(b.used, b.currency) }))}</span></div>
+        <div class="usage-balance-note">${esc(t("usageResetMonthly"))}</div></div>`);
+    }
+    const meta = `${p.providerId} · ${t(PROVIDER_STATUS_KEY[p.keyStatus])}`;
+    return `<div class="usage-card" role="listitem" data-status="${p.status}">
+      <div class="provider-head"><div class="provider-info"><span class="provider-name">${esc(p.name)}</span><span class="provider-meta" title="${esc(meta)}">${esc(meta)}</span></div>${badge ? `<span class="usage-badge" data-status="${p.status}">${esc(badge)}</span>` : ""}</div>
+      <div class="usage-body">${body.join("")}</div></div>`;
+  };
+  $("usageList").innerHTML = Object.keys(USAGE_HARNESS).map((h) => {
+    const items = USAGE.filter((p) => p.harness === h);
+    return items.length ? `<section class="usage-group"><h3 class="usage-harness">${USAGE_HARNESS[h]}</h3><div class="usage-cards" role="list">${items.map(card).join("")}</div></section>` : "";
+  }).join("");
+  const oldest = USAGE.map((p) => p.fetchedAt).sort()[0];
+  $("usageFetched").textContent = fill(t("usageFetchedAt"), { time: new Date(oldest).toLocaleTimeString(state.lang, { hour: "2-digit", minute: "2-digit" }) });
+}
+state.usageReady = true;
+renderUsage();
+// 開いている間は残り時間を 1 分ごとに描き直す
+setInterval(() => { if (!$("pane-usage").hidden) renderUsage(); }, 60000);
+$("usageRefreshBtn").addEventListener("click", () => {
+  const b = $("usageRefreshBtn");
+  b.disabled = true;
+  b.textContent = t("usageRefreshing");
+  setTimeout(() => {
+    USAGE.forEach((p) => (p.fetchedAt = new Date().toISOString()));
+    b.disabled = false;
+    b.textContent = t("usageRefresh");
+    renderUsage();
+  }, 700);
+});
+
 $("providerAddBtn").addEventListener("click", () => openProviderForm(null));
 $("providerFormCancel").addEventListener("click", () => {
   state.providerUi.editing = null;

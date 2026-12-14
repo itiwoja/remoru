@@ -1240,4 +1240,42 @@ describe("bridge.ts: ConnClient と UiClient のアダプタ", () => {
 
     uiClient.dispose();
   });
+
+  it("19. getUsage は ai.usage を送り応答の providers/windows を正規化する", async () => {
+    const transport = new FakeTransport();
+    const uiClient = createUiClient(transport);
+
+    const p = uiClient.getUsage!({ harness: "claude-code", force: true });
+    expect(transport.sent[0]).toMatchObject({
+      type: "ai.usage",
+      data: { harness: "claude-code", force: true },
+    });
+    transport.emit(
+      makeEnvelope({
+        type: "ai.usage",
+        ref: transport.sent[0].id,
+        data: {
+          providers: [
+            {
+              harness: "claude-code",
+              providerId: "anthropic",
+              name: "Anthropic",
+              keyStatus: "oauth",
+              status: "ok",
+              plan: "pro",
+              windows: null,
+              balance: null,
+              fetchedAt: "2026-12-14T00:00:00Z",
+              error: null,
+            },
+          ],
+        },
+      }),
+    );
+    const res = await p;
+    expect(res.providers).toHaveLength(1);
+    expect(res.providers[0].windows).toEqual([]);
+
+    uiClient.dispose();
+  });
 });

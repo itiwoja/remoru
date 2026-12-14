@@ -414,7 +414,7 @@ export function initUi(options: UiOptions = {}): UiController {
   const deleteConfirmModal = mountDeleteConfirmModal({ signal, client, modals, msg, isConnected });
   modals.bindOverlays([settingsModal, repoAddModal, treeCreateModal, deleteConfirmModal]);
 
-  const openSettingsModal = (opener?: HTMLElement | null, tab?: "general" | "providers"): void =>
+  const openSettingsModal = (opener?: HTMLElement | null, tab?: "general" | "providers" | "usage"): void =>
     settingsModal.open(opener, tab);
 
   const openRepoAddModal = (opener?: HTMLElement | null): void => repoAddModal.open(opener);

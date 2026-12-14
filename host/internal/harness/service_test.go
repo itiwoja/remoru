@@ -16,11 +16,20 @@ import (
 )
 
 type fake struct {
-	saved   []protocol.AiProviderSave
-	deleted []string
+	kind       protocol.HarnessKind
+	saved      []protocol.AiProviderSave
+	deleted    []string
+	usageCalls int
+	usageItems []protocol.AiProviderUsage
+	usageErr   error
 }
 
-func (f *fake) Kind() protocol.HarnessKind { return protocol.HarnessKindPi }
+func (f *fake) Kind() protocol.HarnessKind {
+	if f.kind != "" {
+		return f.kind
+	}
+	return protocol.HarnessKindPi
+}
 func (f *fake) Models(context.Context) ([]protocol.AiModel, error) {
 	d := "medium"
 	return []protocol.AiModel{{ID: "google/x", Efforts: []string{"low", "medium"}, DefaultEffort: &d}}, nil
@@ -55,6 +64,24 @@ func (f *fake) DeleteProvider(_ context.Context, id string) error {
 	return nil
 }
 func (f *fake) Start(harness.RunRequest) (*harness.Run, error) { return nil, errors.New("unused") }
+func (f *fake) Usage(context.Context) ([]protocol.AiProviderUsage, error) {
+	f.usageCalls++
+	if f.usageErr != nil {
+		return nil, f.usageErr
+	}
+	if f.usageItems != nil {
+		return f.usageItems, nil
+	}
+	return []protocol.AiProviderUsage{{
+		Harness:    f.Kind(),
+		ProviderID: "opencode-go",
+		Name:       "OpenCode Go",
+		KeyStatus:  protocol.AiKeyStatusAPIKey,
+		Status:     protocol.AiUsageStatusOK,
+		Windows:    []protocol.AiUsageWindow{{ID: "monthly", Label: "Monthly limit", UsedPercent: harness.FloatPtr(42)}},
+		FetchedAt:  "2026-12-14T00:00:00Z",
+	}}, nil
+}
 
 // Login は入力を 1 つ求め、答えが "ok" なら成功、"fail" なら失敗、取り消されたら ctx.Err() を返す。
 func (f *fake) Login(ctx context.Context, providerID string, io harness.LoginIO) error {
@@ -318,5 +345,69 @@ func TestLoginTimeout(t *testing.T) {
 	id := dispatchtest.Decode[protocol.AiLoginStartResponse](t, r).LoginID
 	if d := waitDone(t, rec, id); d["status"] != "failed" || d["error"] == nil {
 		t.Fatal(d)
+	}
+}
+
+func TestUsage(t *testing.T) {
+	dc, rec := dispatchtest.Setup(t)
+	fPi := &fake{kind: protocol.HarnessKindPi}
+	fClaude := &fake{
+		kind: protocol.HarnessKindClaudeCode,
+		usageItems: []protocol.AiProviderUsage{{
+			Harness:    protocol.HarnessKindClaudeCode,
+			ProviderID: "anthropic",
+			Name:       "Anthropic",
+			KeyStatus:  protocol.AiKeyStatusOAuth,
+			Status:     protocol.AiUsageStatusOK,
+			FetchedAt:  "2026-12-14T00:00:00Z",
+		}},
+	}
+	fAgy := &fake{
+		kind:     protocol.HarnessKindAntigravity,
+		usageErr: &harness.Error{Kind: harness.KindCLINotFound, Msg: "agy"},
+	}
+	s := harness.NewService(dc, fPi, fClaude, fAgy)
+
+	// 全ハーネス取得：CLI 未導入（fAgy）はスキップされ、Pi と Claude の結果が返る
+	r := call(t, s, rec, "ai.usage", protocol.AiUsage{})
+	res := dispatchtest.Decode[protocol.AiUsageResponse](t, r)
+	if len(res.Providers) != 2 || res.Providers[0].Harness != protocol.HarnessKindPi || res.Providers[1].Harness != protocol.HarnessKindClaudeCode {
+		t.Fatalf("unexpected providers: %+v", res.Providers)
+	}
+	if res.Providers[1].Windows == nil {
+		t.Fatal("windows should be normalized to non-nil slice")
+	}
+	if fPi.usageCalls != 1 || fClaude.usageCalls != 1 {
+		t.Fatalf("expected 1 call each, got pi=%d claude=%d", fPi.usageCalls, fClaude.usageCalls)
+	}
+
+	// キャッシュヒット：force なしなら再呼び出しされない
+	kindPi := protocol.HarnessKindPi
+	r = call(t, s, rec, "ai.usage", protocol.AiUsage{Harness: &kindPi})
+	res = dispatchtest.Decode[protocol.AiUsageResponse](t, r)
+	if len(res.Providers) != 1 || fPi.usageCalls != 1 {
+		t.Fatalf("expected cache hit, calls=%d providers=%+v", fPi.usageCalls, res.Providers)
+	}
+
+	// force: true なら再取得される
+	r = call(t, s, rec, "ai.usage", protocol.AiUsage{Harness: &kindPi, Force: true})
+	_ = dispatchtest.Decode[protocol.AiUsageResponse](t, r)
+	if fPi.usageCalls != 2 {
+		t.Fatalf("expected force refresh, calls=%d", fPi.usageCalls)
+	}
+
+	// ai.provider.save するとキャッシュが破棄され、次の ai.usage で再取得される
+	key := "sk-test"
+	_ = call(t, s, rec, "ai.provider.save", protocol.AiProviderSave{Harness: protocol.HarnessKindPi, ID: "openai", APIKey: &key})
+	_ = call(t, s, rec, "ai.usage", protocol.AiUsage{Harness: &kindPi})
+	if fPi.usageCalls != 3 {
+		t.Fatalf("expected cache invalidation on save, calls=%d", fPi.usageCalls)
+	}
+
+	// 未対応ハーネス指定は HARNESS_UNAVAILABLE
+	unknown := protocol.HarnessKind("unknown")
+	r = call(t, s, rec, "ai.usage", protocol.AiUsage{Harness: &unknown})
+	if r.Error == nil || r.Error.Code != protocol.ErrorCodeHarnessUnavailable {
+		t.Fatalf("expected HARNESS_UNAVAILABLE, got %+v", r.Error)
 	}
 }
