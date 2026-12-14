@@ -1,6 +1,7 @@
 // Package issues は issue.*（登録したリポジトリの GitHub の Issue を読む）。
 //
-// 仕様は docs/design/05_api.md「Issue」・01「Issue の閲覧」。GitHub の REST API を呼び、
+// 仕様は docs/design/05_api.md「Issue」・01「Issue の閲覧」。GitHub の REST API を呼び（一覧はリポジトリを
+// またいで絞り込めるよう検索 API）、
 // 認証はホストのユーザーのもの（GH_TOKEN・GITHUB_TOKEN・gh auth token）をそのまま使う。
 // トークンは応答・エラー文言・ログに出さない。
 package issues
@@ -34,10 +35,12 @@ const (
 	PageSize = 30
 	// MaxComments は issue.get で返すコメントの上限。
 	MaxComments = 100
-	// maxPage は issue.list で受け付けるページの上限。
-	maxPage = 1000
+	// maxPage は issue.list で受け付けるページの上限（GitHub の検索は 1000 件まで）。
+	maxPage = 1000 / PageSize
 	// maxBodyBytes は GitHub の応答の上限。
 	maxBodyBytes = 16 << 20
+	// maxRepos は issue.list の repoIds の上限。
+	maxRepos = 100
 	// tokenTimeout は gh auth token の期限。
 	tokenTimeout = 5 * time.Second
 )
@@ -115,22 +118,71 @@ func (s *Service) replyErr(req protocol.Envelope, err error) {
 	s.dc.ReplyError(req, protocol.ErrorCodeInternal, "GitHub から Issue を読めませんでした", nil)
 }
 
+// ghRepo は GitHub のリポジトリと、それを指す登録済みのリポジトリ。
+type ghRepo struct {
+	repoID, owner, name string
+}
+
+func (r ghRepo) key() string { return strings.ToLower(r.owner + "/" + r.name) }
+
 // repoOf は repoId のリポジトリの GitHub の owner・名前を返す。
-func (s *Service) repoOf(ctx context.Context, repoID string) (owner, name string, err error) {
+func (s *Service) repoOf(ctx context.Context, repoID string) (ghRepo, error) {
 	if !id.Valid(repoID) {
-		return "", "", &apiError{protocol.ErrorCodeInvalidParam, "repoId が不正です"}
+		return ghRepo{}, &apiError{protocol.ErrorCodeInvalidParam, "repoId が不正です"}
 	}
 	repo, err := s.dc.Store.GetRepo(ctx, repoID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && repo.CloneState != protocol.RepoStatusReady) {
-		return "", "", &apiError{protocol.ErrorCodeNotFound, "リポジトリが見つかりません"}
+		return ghRepo{}, &apiError{protocol.ErrorCodeNotFound, "リポジトリが見つかりません"}
 	} else if err != nil {
-		return "", "", &apiError{protocol.ErrorCodeInternal, "リポジトリを読めませんでした"}
+		return ghRepo{}, &apiError{protocol.ErrorCodeInternal, "リポジトリを読めませんでした"}
 	}
 	owner, name, ok := ParseGitHubRemote(repo.RemoteURL)
 	if !ok {
-		return "", "", &apiError{protocol.ErrorCodeInvalidParam, "GitHub のリポジトリだけ対応しています"}
+		return ghRepo{}, &apiError{protocol.ErrorCodeInvalidParam, "GitHub のリポジトリだけ対応しています"}
 	}
-	return owner, name, nil
+	return ghRepo{repoID: repo.ID, owner: owner, name: name}, nil
+}
+
+// targets は issue.list の対象。repoIDs が空なら、clone 済みの GitHub のリポジトリすべて。
+// 同じ GitHub のリポジトリを指すものは先に登録したほうにまとめる。
+func (s *Service) targets(ctx context.Context, repoIDs []string) ([]ghRepo, error) {
+	var out []ghRepo
+	seen := map[string]bool{}
+	add := func(r ghRepo) {
+		if !seen[r.key()] {
+			seen[r.key()] = true
+			out = append(out, r)
+		}
+	}
+	if len(repoIDs) == 0 {
+		repos, err := s.dc.Store.ListRepos(ctx)
+		if err != nil {
+			return nil, &apiError{protocol.ErrorCodeInternal, "リポジトリを読めませんでした"}
+		}
+		for _, r := range repos {
+			if r.CloneState != protocol.RepoStatusReady {
+				continue
+			}
+			if owner, name, ok := ParseGitHubRemote(r.RemoteURL); ok {
+				add(ghRepo{repoID: r.ID, owner: owner, name: name})
+			}
+		}
+		if len(out) == 0 {
+			return nil, &apiError{protocol.ErrorCodeInvalidParam, "GitHub のリポジトリが登録されていません"}
+		}
+		return out, nil
+	}
+	if len(repoIDs) > maxRepos {
+		return nil, &apiError{protocol.ErrorCodeInvalidParam, "repoIds が多すぎます"}
+	}
+	for _, rid := range repoIDs {
+		r, err := s.repoOf(ctx, rid)
+		if err != nil {
+			return nil, err
+		}
+		add(r)
+	}
+	return out, nil
 }
 
 func (s *Service) list(ctx context.Context, req protocol.Envelope) {
@@ -146,31 +198,65 @@ func (s *Service) list(ctx context.Context, req protocol.Envelope) {
 		s.dc.ReplyError(req, protocol.ErrorCodeInvalidParam, "page が不正です", nil)
 		return
 	}
-	owner, name, err := s.repoOf(ctx, p.RepoID)
+	repos, err := s.targets(ctx, p.RepoIDs)
 	if err != nil {
 		s.replyErr(req, err)
 		return
+	}
+	token := s.token(ctx)
+	if p.AssignedToMe && token == "" {
+		s.dc.ReplyError(req, protocol.ErrorCodeInvalidParam, "自分にアサインされた Issue で絞るには、ホストで gh auth login が必要です", nil)
+		return
+	}
+	terms := []string{"is:issue", "state:" + string(p.State)}
+	if p.AssignedToMe {
+		terms = append(terms, "assignee:@me")
+	}
+	byKey := map[string]string{}
+	for _, r := range repos {
+		terms = append(terms, "repo:"+r.owner+"/"+r.name)
+		byKey[r.key()] = r.repoID
 	}
 	q := url.Values{}
-	q.Set("state", string(p.State))
+	q.Set("q", strings.Join(terms, " "))
 	q.Set("sort", "updated")
-	q.Set("direction", "desc")
+	q.Set("order", "desc")
 	q.Set("per_page", strconv.Itoa(PageSize))
 	q.Set("page", strconv.Itoa(p.Page))
-	var raw []ghIssue
-	hdr, err := s.fetch(ctx, repoPath(owner, name, "/issues")+"?"+q.Encode(), &raw)
+	var raw struct {
+		TotalCount int       `json:"total_count"`
+		Items      []ghIssue `json:"items"`
+	}
+	hdr, err := s.fetch(ctx, "/search/issues?"+q.Encode(), token, &raw)
 	if err != nil {
 		s.replyErr(req, err)
 		return
 	}
-	out := protocol.IssueListResponse{Issues: []protocol.IssueSummary{}, HasMore: hasNext(hdr.Get("Link"))}
-	for _, it := range raw {
-		if it.PullRequest != nil {
+	out := protocol.IssueListResponse{Issues: []protocol.IssueSummary{}, TotalCount: raw.TotalCount, HasMore: hasNext(hdr.Get("Link"))}
+	for _, it := range raw.Items {
+		repoID, ok := byKey[repoKeyOfAPIURL(it.RepositoryURL)]
+		if it.PullRequest != nil || !ok {
 			continue
 		}
-		out.Issues = append(out.Issues, it.summary())
+		out.Issues = append(out.Issues, it.summary(repoID))
 	}
 	s.dc.ReplyOK(req, out)
+}
+
+// repoKeyOfAPIURL は検索の結果の repository_url（https://api.github.com/repos/o/r）から "o/r"（小文字）を取る。
+func repoKeyOfAPIURL(u string) string {
+	i := strings.LastIndex(u, "/repos/")
+	if i < 0 {
+		return ""
+	}
+	return strings.ToLower(u[i+len("/repos/"):])
+}
+
+func (s *Service) token(ctx context.Context) string {
+	if s.Token == nil {
+		return ""
+	}
+	return s.Token(ctx)
 }
 
 func (s *Service) get(ctx context.Context, req protocol.Envelope) {
@@ -182,14 +268,15 @@ func (s *Service) get(ctx context.Context, req protocol.Envelope) {
 		s.dc.ReplyError(req, protocol.ErrorCodeInvalidParam, "number が不正です", nil)
 		return
 	}
-	owner, name, err := s.repoOf(ctx, p.RepoID)
+	repo, err := s.repoOf(ctx, p.RepoID)
 	if err != nil {
 		s.replyErr(req, err)
 		return
 	}
-	base := repoPath(owner, name, "/issues/"+strconv.Itoa(p.Number))
+	token := s.token(ctx)
+	base := repoPath(repo.owner, repo.name, "/issues/"+strconv.Itoa(p.Number))
 	var it ghIssue
-	if _, err := s.fetch(ctx, base, &it); err != nil {
+	if _, err := s.fetch(ctx, base, token, &it); err != nil {
 		s.replyErr(req, err)
 		return
 	}
@@ -198,7 +285,7 @@ func (s *Service) get(ctx context.Context, req protocol.Envelope) {
 		return
 	}
 	out := protocol.IssueGetResponse{
-		Issue:    protocol.IssueDetail{IssueSummary: it.summary(), Body: it.Body},
+		Issue:    protocol.IssueDetail{IssueSummary: it.summary(repo.repoID), Body: it.Body},
 		Comments: []protocol.IssueComment{},
 	}
 	if it.Comments > 0 {
@@ -206,7 +293,7 @@ func (s *Service) get(ctx context.Context, req protocol.Envelope) {
 		q := url.Values{}
 		q.Set("per_page", strconv.Itoa(MaxComments))
 		q.Set("page", "1")
-		hdr, err := s.fetch(ctx, base+"/comments?"+q.Encode(), &cs)
+		hdr, err := s.fetch(ctx, base+"/comments?"+q.Encode(), token, &cs)
 		if err != nil {
 			s.replyErr(req, err)
 			return
@@ -225,11 +312,7 @@ func repoPath(owner, name, rest string) string {
 
 // fetch は GET で GitHub の API を呼んで dst に読む。トークンが拒まれたら（401）認証なしで 1 回だけ呼び直す
 // （public のリポジトリは古いトークンでも読めるように）。
-func (s *Service) fetch(ctx context.Context, path string, dst any) (http.Header, error) {
-	token := ""
-	if s.Token != nil {
-		token = s.Token(ctx)
-	}
+func (s *Service) fetch(ctx context.Context, path, token string, dst any) (http.Header, error) {
 	hdr, status, body, err := s.do(ctx, path, token)
 	if err == nil && status == http.StatusUnauthorized && token != "" {
 		hdr, status, body, err = s.do(ctx, path, "")
@@ -288,6 +371,8 @@ func statusError(status int, hdr http.Header) error {
 		return &apiError{protocol.ErrorCodeNotFound, "このリポジトリは Issue が無効です"}
 	case status == http.StatusTooManyRequests || (status == http.StatusForbidden && hdr.Get("X-RateLimit-Remaining") == "0"):
 		return &apiError{protocol.ErrorCodeInternal, "GitHub の API の利用上限に達しました。しばらく待つか、ホストで gh auth login してください"}
+	case status == http.StatusUnprocessableEntity:
+		return &apiError{protocol.ErrorCodeInvalidParam, "GitHub が検索の条件を受け付けませんでした（private のリポジトリや自分のアサインには、ホストで gh auth login が必要です）"}
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return &apiError{protocol.ErrorCodeInternal, fmt.Sprintf("GitHub に拒否されました（HTTP %d）", status)}
 	default:
@@ -328,14 +413,17 @@ type ghIssue struct {
 	CreatedAt string  `json:"created_at"`
 	UpdatedAt string  `json:"updated_at"`
 	HTMLURL   string  `json:"html_url"`
-	Labels    []struct {
+	// 検索の結果にだけ付く
+	RepositoryURL string    `json:"repository_url"`
+	Assignees     []*ghUser `json:"assignees"`
+	Labels        []struct {
 		Name  string `json:"name"`
 		Color string `json:"color"`
 	} `json:"labels"`
 	PullRequest *struct{} `json:"pull_request"`
 }
 
-func (it ghIssue) summary() protocol.IssueSummary {
+func (it ghIssue) summary(repoID string) protocol.IssueSummary {
 	state := protocol.IssueStateOpen
 	if it.State == string(protocol.IssueStateClosed) {
 		state = protocol.IssueStateClosed
@@ -344,7 +432,14 @@ func (it ghIssue) summary() protocol.IssueSummary {
 	for _, l := range it.Labels {
 		labels = append(labels, protocol.IssueLabel{Name: l.Name, Color: validColor(l.Color)})
 	}
+	assignees := make([]string, 0, len(it.Assignees))
+	for _, a := range it.Assignees {
+		if a != nil && a.Login != "" {
+			assignees = append(assignees, a.Login)
+		}
+	}
 	return protocol.IssueSummary{
+		RepoID: repoID, Assignees: assignees,
 		Number: it.Number, Title: it.Title, State: state, Author: it.User.login(), Labels: labels,
 		Comments: it.Comments, CreatedAt: it.CreatedAt, UpdatedAt: it.UpdatedAt, URL: it.HTMLURL,
 	}

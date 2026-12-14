@@ -122,62 +122,94 @@ func decode[T any](t *testing.T, env protocol.Envelope) T {
 	return v
 }
 
-const issuesJSON = `[
+const searchJSON = `{"total_count": 41, "incomplete_results": false, "items": [
  {"number": 3, "title": "落ちる", "state": "open", "user": {"login": "octo"}, "comments": 2,
+  "repository_url": "https://api.github.com/repos/O/R",
+  "assignees": [{"login": "octo"}, null, {"login": "hubot"}],
   "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-03T00:00:00Z", "html_url": "https://github.com/o/r/issues/3",
   "labels": [{"name": "bug", "color": "D73A4A"}, {"name": "x", "color": "url(evil)"}], "body": "本文"},
  {"number": 2, "title": "PR", "state": "open", "user": {"login": "octo"}, "comments": 0,
+  "repository_url": "https://api.github.com/repos/o/r",
   "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-02T00:00:00Z", "html_url": "https://github.com/o/r/pull/2",
   "labels": [], "pull_request": {"url": "x"}},
- {"number": 1, "title": "消えた人", "state": "open", "user": null, "comments": 0,
-  "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z", "html_url": "https://github.com/o/r/issues/1", "labels": []}
-]`
+ {"number": 9, "title": "他の", "state": "open", "user": null, "comments": 0,
+  "repository_url": "https://api.github.com/repos/a/b",
+  "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z", "html_url": "https://github.com/a/b/issues/9", "labels": []},
+ {"number": 1, "title": "知らない", "state": "open", "user": null, "comments": 0,
+  "repository_url": "https://api.github.com/repos/x/y",
+  "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z", "html_url": "https://github.com/x/y/issues/1", "labels": []}
+]}`
 
 func TestList(t *testing.T) {
 	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/o/r/issues" {
+		if r.URL.Path != "/search/issues" {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Link", `<x?page=2>; rel="next"`)
-		w.Write([]byte(issuesJSON))
+		w.Write([]byte(searchJSON))
 	})
-	rid := f.addRepo("git@github.com:o/r.git", protocol.RepoStatusReady)
-	res := decode[protocol.IssueListResponse](t, f.do("issue.list", protocol.IssueList{RepoID: rid, State: protocol.IssueStateOpen, Page: 2}))
-	if !res.HasMore || len(res.Issues) != 2 {
+	f.s.Token = func(context.Context) string { return "tok" }
+	r1 := f.addRepo("git@github.com:o/r.git", protocol.RepoStatusReady)
+	r2 := f.addRepo("https://github.com/a/b", protocol.RepoStatusReady)
+	f.addRepo("https://github.com/O/R", protocol.RepoStatusReady) // 同じ GitHub のリポジトリ：先のほうにまとめる
+	f.addRepo("https://gitlab.com/g/l", protocol.RepoStatusReady) // GitHub でないので「すべて」に入れない
+	f.addRepo("https://github.com/c/d", protocol.RepoStatusCloning)
+
+	res := decode[protocol.IssueListResponse](t, f.do("issue.list", protocol.IssueList{State: protocol.IssueStateOpen, AssignedToMe: true, Page: 2}))
+	if !res.HasMore || res.TotalCount != 41 || len(res.Issues) != 2 {
 		t.Fatalf("got %+v", res)
 	}
 	a := res.Issues[0]
-	if a.Number != 3 || a.Author != "octo" || a.Comments != 2 || len(a.Labels) != 2 || a.Labels[0].Color != "d73a4a" || a.Labels[1].Color != "" {
+	if a.RepoID != r1 || a.Number != 3 || a.Author != "octo" || a.Comments != 2 || len(a.Labels) != 2 ||
+		a.Labels[0].Color != "d73a4a" || a.Labels[1].Color != "" || strings.Join(a.Assignees, ",") != "octo,hubot" {
 		t.Fatalf("issue = %+v", a)
 	}
-	if res.Issues[1].Author != "ghost" {
-		t.Fatalf("author = %q", res.Issues[1].Author)
+	if b := res.Issues[1]; b.RepoID != r2 || b.Author != "ghost" || b.Assignees == nil {
+		t.Fatalf("issue = %+v", b)
 	}
 	q := f.requests[0].URL.Query()
-	if q.Get("state") != "open" || q.Get("page") != "2" || q.Get("per_page") != "30" || q.Get("sort") != "updated" {
+	if q.Get("q") != "is:issue state:open assignee:@me repo:o/r repo:a/b" || q.Get("page") != "2" ||
+		q.Get("per_page") != "30" || q.Get("sort") != "updated" || q.Get("order") != "desc" {
 		t.Fatalf("query = %v", q)
 	}
-	if f.requests[0].Header.Get("Authorization") != "" {
-		t.Fatal("sent Authorization without a token")
+	if f.requests[0].Header.Get("Authorization") != "Bearer tok" {
+		t.Fatal("token not sent")
+	}
+
+	// リポジトリを指定する
+	decode[protocol.IssueListResponse](t, f.do("issue.list", protocol.IssueList{RepoIDs: []string{r2}, State: protocol.IssueStateClosed, Page: 1}))
+	if q := f.requests[1].URL.Query().Get("q"); q != "is:issue state:closed repo:a/b" {
+		t.Fatalf("q = %q", q)
 	}
 }
 
 func TestListParams(t *testing.T) {
-	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("[]")) })
+	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"total_count": 0, "items": []}`)) })
+	// GitHub のリポジトリが無い
+	f.addRepo("https://gitlab.com/o/r", protocol.RepoStatusReady)
+	expectErr(t, f.do("issue.list", protocol.IssueList{State: "open", Page: 1}), protocol.ErrorCodeInvalidParam)
+
 	gh := f.addRepo("https://github.com/o/r", protocol.RepoStatusReady)
-	expectErr(t, f.do("issue.list", protocol.IssueList{RepoID: gh, State: "all", Page: 1}), protocol.ErrorCodeInvalidParam)
-	expectErr(t, f.do("issue.list", protocol.IssueList{RepoID: gh, State: "open", Page: 0}), protocol.ErrorCodeInvalidParam)
-	expectErr(t, f.do("issue.list", protocol.IssueList{RepoID: "../x", State: "open", Page: 1}), protocol.ErrorCodeInvalidParam)
-	expectErr(t, f.do("issue.list", protocol.IssueList{RepoID: id.New(), State: "open", Page: 1}), protocol.ErrorCodeNotFound)
+	expectErr(t, f.do("issue.list", protocol.IssueList{RepoIDs: []string{gh}, State: "all", Page: 1}), protocol.ErrorCodeInvalidParam)
+	expectErr(t, f.do("issue.list", protocol.IssueList{RepoIDs: []string{gh}, State: "open", Page: 0}), protocol.ErrorCodeInvalidParam)
+	expectErr(t, f.do("issue.list", protocol.IssueList{RepoIDs: []string{gh}, State: "open", Page: 35}), protocol.ErrorCodeInvalidParam)
+	expectErr(t, f.do("issue.list", protocol.IssueList{RepoIDs: []string{"../x"}, State: "open", Page: 1}), protocol.ErrorCodeInvalidParam)
+	expectErr(t, f.do("issue.list", protocol.IssueList{RepoIDs: []string{id.New()}, State: "open", Page: 1}), protocol.ErrorCodeNotFound)
 	cloning := f.addRepo("https://github.com/o/r", protocol.RepoStatusCloning)
-	expectErr(t, f.do("issue.list", protocol.IssueList{RepoID: cloning, State: "open", Page: 1}), protocol.ErrorCodeNotFound)
+	expectErr(t, f.do("issue.list", protocol.IssueList{RepoIDs: []string{cloning}, State: "open", Page: 1}), protocol.ErrorCodeNotFound)
 	gl := f.addRepo("https://gitlab.com/o/r", protocol.RepoStatusReady)
-	expectErr(t, f.do("issue.list", protocol.IssueList{RepoID: gl, State: "open", Page: 1}), protocol.ErrorCodeInvalidParam)
+	expectErr(t, f.do("issue.list", protocol.IssueList{RepoIDs: []string{gh, gl}, State: "open", Page: 1}), protocol.ErrorCodeInvalidParam)
+	// トークンが無いのに自分のアサイン
+	env := f.do("issue.list", protocol.IssueList{RepoIDs: []string{gh}, State: "open", AssignedToMe: true, Page: 1})
+	expectErr(t, env, protocol.ErrorCodeInvalidParam)
+	if !strings.Contains(env.Error.Message, "gh auth login") {
+		t.Fatalf("message = %q", env.Error.Message)
+	}
 	if len(f.requests) != 0 {
 		t.Fatalf("GitHub was called %d times", len(f.requests))
 	}
-	res := decode[protocol.IssueListResponse](t, f.do("issue.list", protocol.IssueList{RepoID: gh, State: "closed", Page: 1}))
+	res := decode[protocol.IssueListResponse](t, f.do("issue.list", protocol.IssueList{RepoIDs: []string{gh}, State: "closed", Page: 1}))
 	if res.Issues == nil || len(res.Issues) != 0 || res.HasMore {
 		t.Fatalf("got %+v", res)
 	}
@@ -199,7 +231,7 @@ func TestGet(t *testing.T) {
 	})
 	rid := f.addRepo("https://github.com/o/r.git", protocol.RepoStatusReady)
 	res := decode[protocol.IssueGetResponse](t, f.do("issue.get", protocol.IssueGet{RepoID: rid, Number: 3}))
-	if res.Issue.Body != "# 手順" || res.Issue.State != protocol.IssueStateClosed || len(res.Comments) != 2 ||
+	if res.Issue.RepoID != rid || res.Issue.Body != "# 手順" || res.Issue.State != protocol.IssueStateClosed || len(res.Comments) != 2 ||
 		res.Comments[1].Author != "ghost" || res.Comments[0].Body != "c1" || res.CommentsTruncated {
 		t.Fatalf("got %+v", res)
 	}
@@ -221,12 +253,12 @@ func TestTokenAndErrors(t *testing.T) {
 			w.Header().Set("X-RateLimit-Remaining", "0")
 		}
 		w.WriteHeader(status)
-		w.Write([]byte(`[]`))
+		w.Write([]byte(`{"total_count": 0, "items": []}`))
 	})
 	f.s.Token = func(context.Context) string { return secret }
 	rid := f.addRepo("https://github.com/o/r", protocol.RepoStatusReady)
 	// 401 なら認証なしで呼び直す
-	decode[protocol.IssueListResponse](t, f.do("issue.list", protocol.IssueList{RepoID: rid, State: "open", Page: 1}))
+	decode[protocol.IssueListResponse](t, f.do("issue.list", protocol.IssueList{RepoIDs: []string{rid}, State: "open", Page: 1}))
 	if len(f.requests) != 2 || f.requests[1].Header.Get("Authorization") != "" {
 		t.Fatalf("requests = %d", len(f.requests))
 	}
@@ -238,10 +270,11 @@ func TestTokenAndErrors(t *testing.T) {
 		{http.StatusForbidden, protocol.ErrorCodeInternal, "利用上限"},
 		{http.StatusNotFound, protocol.ErrorCodeNotFound, "見つかりません"},
 		{http.StatusGone, protocol.ErrorCodeNotFound, "無効"},
+		{http.StatusUnprocessableEntity, protocol.ErrorCodeInvalidParam, "gh auth login"},
 		{http.StatusBadGateway, protocol.ErrorCodeInternal, "HTTP 502"},
 	} {
 		status = c.status
-		env := f.do("issue.list", protocol.IssueList{RepoID: rid, State: "open", Page: 1})
+		env := f.do("issue.list", protocol.IssueList{RepoIDs: []string{rid}, State: "open", Page: 1})
 		expectErr(t, env, c.code)
 		if !strings.Contains(env.Error.Message, c.want) || strings.Contains(env.Error.Message, secret) {
 			t.Fatalf("%d: message = %q", c.status, env.Error.Message)
