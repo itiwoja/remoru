@@ -62,6 +62,8 @@ type parser struct {
 	compactionSent bool
 	in, out        uint64
 	hasUsage       bool
+	// 本文の step の境目に空行を入れる
+	text harness.TextJoiner
 }
 
 func newParser(cwd string, compact bool) *parser {
@@ -115,6 +117,7 @@ func (p *parser) step(st obj) parsed {
 	switch st.s("step_type") {
 	case "agent_response":
 		if t := st.s("text_delta"); t != "" {
+			t = p.text.Text(id, t)
 			return parsed{events: []harness.Event{part(protocol.Part{Kind: protocol.PartKindText, Text: t})}}
 		}
 	case "tool":

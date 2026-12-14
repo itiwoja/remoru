@@ -225,6 +225,23 @@ export function buildPartElement(part: Part, options: RenderMessageOptions): HTM
   return step;
 }
 
+/**
+ * 続けて並んだ本文のパートを 1 つにつなぐ。ホストは本文を 500ms ごとに区切って保存するので、
+ * 区切りごとに描くとコードブロック・表・リストが途中で割れる（ライブの描き方と同じく 1 つの Markdown にする）。
+ */
+export function mergeTextParts(parts: readonly Part[]): Part[] {
+  const out: Part[] = [];
+  for (const part of parts) {
+    const last = out[out.length - 1];
+    if (part.kind === "text" && last?.kind === "text") {
+      out[out.length - 1] = { ...last, text: last.text + part.text };
+    } else {
+      out.push(part);
+    }
+  }
+  return out;
+}
+
 export function buildMessageElement(m: HistMessage, options: RenderMessageOptions): HTMLElement {
   if (m.kind === "shell") {
     if (options.renderShellMessage) {
@@ -298,7 +315,7 @@ export function buildMessageElement(m: HistMessage, options: RenderMessageOption
     return ai;
   }
   if (parts && parts.length > 0) {
-    parts.forEach((part, i) => {
+    mergeTextParts(parts).forEach((part, i, parts) => {
       if (part.kind === "tool" && isToolSupersededByEdit(part, parts[i + 1])) return;
       ai.appendChild(buildPartElement(part, options));
     });

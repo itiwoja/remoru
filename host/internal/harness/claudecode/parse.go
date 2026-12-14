@@ -3,6 +3,7 @@ package claudecode
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"math"
 	"path/filepath"
 	"strings"
@@ -93,6 +94,9 @@ type parser struct {
 	// 要約の区切りを見て、要約の本文を待っている
 	pendingCompaction *protocol.Part
 	compactionSent    bool
+	// 本文のブロックの境目に空行を入れる（応答ごと・content block ごと）
+	msgNo uint64
+	text  harness.TextJoiner
 }
 
 func newParser(cwd string, compact bool) *parser {
@@ -145,7 +149,12 @@ func (p *parser) feed(line string) (parsed, error) {
 }
 
 func (p *parser) streamEvent(ev obj) parsed {
-	if ev.s("type") != "content_block_delta" {
+	switch ev.s("type") {
+	case "message_start":
+		p.msgNo++
+		return parsed{}
+	case "content_block_delta":
+	default:
 		return parsed{}
 	}
 	d := ev.sub("delta")
@@ -153,6 +162,8 @@ func (p *parser) streamEvent(ev obj) parsed {
 		return parsed{}
 	}
 	if t := d.s("text"); t != "" {
+		idx, _ := ev.u64("index")
+		t = p.text.Text(fmt.Sprintf("%d:%d", p.msgNo, idx), t)
 		return parsed{events: []harness.Event{part(protocol.Part{Kind: protocol.PartKindText, Text: t})}}
 	}
 	return parsed{}

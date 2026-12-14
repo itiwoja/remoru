@@ -432,3 +432,22 @@ func TestLoginEnvHidesBrowser(t *testing.T) {
 		t.Fatal(env)
 	}
 }
+
+// 別の content block・別の応答の本文は空行で区切る（1 つの段落にくっつけない）
+func TestParseTextBlocksSeparated(t *testing.T) {
+	p := newParser("/w", false)
+	delta := func(idx int, text string) string {
+		return `{"type":"stream_event","event":{"type":"content_block_delta","index":` + strconv.Itoa(idx) + `,"delta":{"type":"text_delta","text":"` + text + `"}},"session_id":"s-1","parent_tool_use_id":null}`
+	}
+	start := `{"type":"stream_event","event":{"type":"message_start"},"session_id":"s-1","parent_tool_use_id":null}`
+	events, _ := feedAll(t, p, start, delta(0, "調べま"), delta(0, "す。"), delta(2, "見つけました。"), start, delta(0, "直しました。"))
+	var text string
+	for _, ev := range events {
+		if ev.Part != nil && ev.Part.Kind == protocol.PartKindText {
+			text += ev.Part.Text
+		}
+	}
+	if want := "調べます。\n\n見つけました。\n\n直しました。"; text != want {
+		t.Fatalf("got %q, want %q", text, want)
+	}
+}

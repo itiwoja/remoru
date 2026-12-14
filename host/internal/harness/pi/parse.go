@@ -3,6 +3,7 @@ package pi
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -265,6 +266,9 @@ type parser struct {
 	compact bool
 	// compact の実行で compaction パートを送った
 	compactionSent bool
+	// 本文のブロックの境目に空行を入れる（応答ごと・contentIndex ごと）
+	msgNo uint64
+	text  harness.TextJoiner
 }
 
 func newParser() *parser {
@@ -432,6 +436,8 @@ func (p *parser) messageUpdate(o obj) parsed {
 	switch ame.s("type") {
 	case "text_delta":
 		if d := ame.s("delta"); d != "" {
+			idx, _ := ame.u64("contentIndex")
+			d = p.text.Text(fmt.Sprintf("%d:%d", p.msgNo, idx), d)
 			return parsed{events: []harness.Event{part(protocol.Part{Kind: protocol.PartKindText, Text: d})}}
 		}
 	case "error":
@@ -482,6 +488,7 @@ func (p *parser) toolEnd(o obj) parsed {
 }
 
 func (p *parser) messageEnd(o obj) {
+	p.msgNo++
 	m := o.sub("message")
 	if m.s("role") != "assistant" {
 		return

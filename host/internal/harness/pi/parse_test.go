@@ -294,3 +294,30 @@ func TestParseAutoCompactionDuringRun(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// 別の contentIndex・別の応答の本文は空行で区切る（1 つの段落にくっつけない）
+func TestParseTextBlocksSeparated(t *testing.T) {
+	p := newParser()
+	delta := func(idx, d string) string {
+		return `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":` + idx + `,"delta":"` + d + `"}}`
+	}
+	var text string
+	for _, line := range []string{
+		delta("0", "調べま"), delta("0", "す。"), delta("2", "見つけました。"),
+		`{"type":"message_end","message":{"role":"assistant","content":[]}}`,
+		delta("0", "直しました。"),
+	} {
+		r, err := p.feed(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range r.events {
+			if ev.Part != nil && ev.Part.Kind == protocol.PartKindText {
+				text += ev.Part.Text
+			}
+		}
+	}
+	if want := "調べます。\n\n見つけました。\n\n直しました。"; text != want {
+		t.Fatalf("got %q, want %q", text, want)
+	}
+}

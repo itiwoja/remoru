@@ -319,3 +319,15 @@ func TestLogout(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 別の step の本文は空行で区切る（1 つの段落にくっつけない）
+func TestParseTextStepsSeparated(t *testing.T) {
+	p := newParser("/w", false)
+	resp := func(idx, d string) string {
+		return `{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":` + idx + `,"state":"ACTIVE","step_type":"agent_response","text_delta":"` + d + `"}}`
+	}
+	events, _ := feedAll(t, p, resp("1", "調べま"), resp("1", "す。"), resp("3", "直しました。"))
+	if got, want := describe(events), []string{"sid:c-1", "text:調べま", "text:す。", "text:\n\n直しました。"}; !slices.Equal(got, want) {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
