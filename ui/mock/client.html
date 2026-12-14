@@ -57,6 +57,9 @@
   :root[data-theme="dark"] .brand-mark rect[fill] { fill: #2b251f; }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
+  /* スクロールバーは縦横ともすべて隠す（スクロール自体はできる） */
+  * { scrollbar-width: none; -ms-overflow-style: none; }
+  *::-webkit-scrollbar { display: none; width: 0; height: 0; }
   body {
     background: var(--bg);
     color: var(--text);
