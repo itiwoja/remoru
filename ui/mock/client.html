@@ -346,6 +346,19 @@
   .composer textarea::-webkit-scrollbar { display: none; width: 0; height: 0; }
   .composer textarea::placeholder { color: var(--text-3); }
   .composer-bar { display: flex; align-items: center; gap: 6px; }
+  /* 送る前の画像（貼り付け・ドロップ・添付ボタン）。入力欄の上に 64px の縮小表示、右上の × で外す */
+  .composer.drag-over { border-color: var(--accent); }
+  .composer-attachments { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 4px 8px; }
+  .composer-attachments[hidden] { display: none; }
+  .attach-item { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: var(--panel-2); }
+  .attach-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .attach-remove { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 999px; display: grid; place-items: center; font-size: 14px; line-height: 1; background: var(--text); color: var(--bg); opacity: .85; }
+  .composer.shell-mode .composer-attachments { display: none; }
+  /* 自分の発言に添えた画像は札で出す */
+  .msg-user-text { display: block; }
+  .msg-user-images { display: flex; flex-wrap: wrap; gap: 6px; }
+  .msg-user-text + .msg-user-images { margin-top: 8px; }
+  .msg-user-image { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--accent-line); font-size: 15px; color: var(--text-2); white-space: nowrap; }
   .tool-btn {
     display: inline-flex; align-items: center; gap: 6px;
     padding: 5px 9px; border-radius: 8px; font-size: 15px; color: var(--text-2);
@@ -1164,7 +1177,7 @@ const I18N = {
     effortXhigh: "特高",
     effortMax: "最大",
     shellMock: "（試作なので、ここにコマンドの出力が入ります）",
-    attach: "ファイルを添付",
+    attach: "画像を添付",
     send: "送信",
     emptyTitle: "何をしましょうか？",
     emptySub: "{host} の {path} で作業します",
@@ -1296,7 +1309,7 @@ const I18N = {
     effortXhigh: "X-High",
     effortMax: "Max",
     shellMock: "(Prototype: the command output will appear here.)",
-    attach: "Attach file",
+    attach: "Attach images",
     send: "Send",
     emptyTitle: "What should we work on?",
     emptySub: "Working in {path} on {host}",

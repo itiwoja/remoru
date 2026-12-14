@@ -7,3 +7,4 @@ export * from "./render";
 export * from "./scheduler";
 export * from "./state";
 export * from "./storage-keys";
+export * from "./user-bubble";

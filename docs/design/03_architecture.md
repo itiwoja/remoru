@@ -66,6 +66,7 @@ flowchart LR
 | `host/internal/token` | ペアリングトークンの生成・保存・照合（`serve` と `token` が使う） |
 | `host/internal/dispatch` | 処理が共有する口：応答とイベントの送り先、実行の中断、セッションごとの開始と排他（巻き戻し・削除の最中に実行を始めさせない）、ファイルの変化の収集 |
 | `host/internal/session` | リクエストの振り分け（ディスパッチャ）、セッションごとの AI の取りまとめ、中断、履歴保存の指示 |
+| `host/internal/attach` | チャットに添えた画像の検査・保存（`attachments/<session_id>/`）と、本文に足す `[Attached image: <パス>]` の行 |
 | `host/internal/harness` | interface `Harness` と実装（下位パッケージ `pi`・`claudecode`・`antigravity`）、子プロセスの停止、`ai.models` / `ai.commands` / `ai.providers` / `ai.provider.*` / `ai.login.*` の処理 |
 | `host/internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
 | `host/internal/gitops` | clone・worktree・削除、失敗理由の整形 |
@@ -113,6 +114,7 @@ flowchart LR
 | `~/.local/share/remoru/` | データディレクトリ | 0700 |
 | `~/.local/share/remoru/remoru.db` | DB（横に `-wal`・`-shm` ができる） | 0600 |
 | `~/.local/share/remoru/token` | ペアリングトークン | 0600 |
+| `~/.local/share/remoru/attachments/<session_id>/` | チャットに添えた画像（`chat.send` の `images`）。スレッドを消すと消す | 0700（ファイルは 0600） |
 | `~/remoru/repos/` | リポジトリの既定保存先 | 0755 |
 | `/etc/systemd/system/remoru.service` | unit。`User=<実行者>`、`ExecStart=remoru host serve`、`Restart=on-failure` | — |
 

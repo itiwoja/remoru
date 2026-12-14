@@ -16,7 +16,10 @@ import {
   type Lang,
   setErrorText,
   t,
+  fillUserBubble,
+  userContentOf,
 } from "../core";
+import { type AddImageError, createAttachmentTray, IMAGE_TYPES, imageFilesOf } from "./attachments";
 import type {
   ActiveRun,
   AiCommand,
@@ -72,6 +75,8 @@ export interface ChatUiOptions {
   /** 入力欄の「要約」ボタン（`chat.compact`）。無ければ要約を出さない */
   compactBtn?: HTMLButtonElement | null;
   compactLabelEl?: HTMLElement | null;
+  /** 入力欄の添付ボタン（画像を選ぶ）。無ければファイル選択は出さない（貼り付け・ドロップは使える） */
+  attachBtn?: HTMLButtonElement | null;
   getLang: () => Lang;
   getSessionId: () => string | null;
   getRepoHarness: () => HarnessKind | null;
@@ -224,6 +229,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   } = options;
   const compactBtn = options.compactBtn ?? null;
   const compactLabelEl = options.compactLabelEl ?? null;
+  const attachBtn = options.attachBtn ?? null;
 
   const ac = new AbortController();
   const { signal } = ac;
@@ -256,6 +262,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   let truncatedNotice = false;
   // スラッシュコマンドの結果（次の通常送信かセッション切替まで残す）
   let localNotice: string | null = null;
+  // 画像を足せなかった理由（次に足せたとき・送信・セッション切替まで残す）
+  let attachError: AddImageError | null = null;
   let localCommandPending = false;
   // 入力中のスラッシュコマンド候補の表示状態
   let slashItems: SlashSuggestion[] = [];
@@ -295,10 +303,24 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   (inputEl.parentElement ?? composerEl).insertBefore(slashMenuEl, inputEl);
   inputEl.setAttribute("aria-autocomplete", "list");
 
+  // 送る前の画像（入力欄の上に縮小表示する）
+  const tray = createAttachmentTray(() => {
+    if (!disposed) syncComposerState();
+  });
+  (inputEl.parentElement ?? composerEl).insertBefore(tray.el, inputEl);
+  const fileInputEl = document.createElement("input");
+  fileInputEl.type = "file";
+  fileInputEl.accept = IMAGE_TYPES.join(",");
+  fileInputEl.multiple = true;
+  fileInputEl.hidden = true;
+  fileInputEl.dataset.role = "chat-attach-input";
+  composerEl.appendChild(fileInputEl);
+
   const currentLang = (): Lang => langOverride ?? options.getLang();
   const currentPlainHttp = (): boolean =>
     plainHttpOverride !== null ? plainHttpOverride : options.isPlainHttp();
   const msg = (key: Key): string => t(currentLang(), key);
+  const imageLabel = (n: number): string => msg("chat.imageLabel").replace("{n}", String(n));
   const notifier = createRunNotifier({
     isPlainHttp: currentPlainHttp,
     isInactive: isInactiveFn,
@@ -712,6 +734,25 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       items.push(box);
     }
 
+    // 0.5 画像を足せなかった理由
+    if (attachError !== null) {
+      const box = document.createElement("div");
+      box.className = "chat-notice err";
+      box.setAttribute("role", "alert");
+      box.dataset.role = "chat-attach-error";
+      const textEl = document.createElement("span");
+      textEl.className = "chat-notice-text";
+      textEl.textContent = msg(
+        attachError === "tooMany"
+          ? "chat.imageTooMany"
+          : attachError === "tooLarge"
+            ? "chat.imageTooLarge"
+            : "chat.imageUnsupported",
+      );
+      box.appendChild(textEl);
+      items.push(box);
+    }
+
     // 1. 中断 / 失敗ステータスとエラー表示
     if (runOutcome) {
       const box = document.createElement("div");
@@ -897,13 +938,17 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       .some((m) => m.kind === "compact" && m.role === "assistant" && m.status === "running");
   }
 
+  function syncTrayLabels(): void {
+    tray.setLabels({ remove: msg("chat.imageRemove"), image: imageLabel });
+  }
+
   function canSubmitText(text: string): boolean {
     if (!options.isConnected()) return false;
     if (isComposing) return false;
     if (activeRun !== null) return false;
     if (!currentSessionId) return false;
     if (text.startsWith("!")) return false;
-    if (text.trim().length === 0) return false;
+    if (text.trim().length === 0 && tray.count() === 0) return false;
     if (!getSelection()) return false;
     return true;
   }
@@ -971,6 +1016,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     rewindFromSeq: number | null = null,
     pendingRewindEls: HTMLElement[] = [],
     compact = false,
+    imageCount = 0,
   ): LiveChatRun {
     isMutatingThread = true;
     let userBubbleEl: HTMLElement | null = null;
@@ -989,7 +1035,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         userBubbleEl.dataset.sessionId = sessionId;
         const bubble = document.createElement("div");
         bubble.className = "msg-user";
-        bubble.textContent = userText;
+        fillUserBubble(userBubbleEl, bubble, userText, imageLabel, imageCount);
         userBubbleEl.appendChild(bubble);
         inner.appendChild(userBubbleEl);
       }
@@ -1196,10 +1242,14 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     runOutcome = null;
     truncatedNotice = false;
     localNotice = null;
+    attachError = null;
 
     if (rewindFromSeq === null && inputEl.value.trim() === trimmed) {
       inputEl.value = "";
     }
+    // 画像は通常の送信でだけ添える（編集・再送信は本文の画像の行で送り直す）
+    const images = rewindFromSeq === null ? tray.images() : [];
+    if (rewindFromSeq === null) tray.clear();
 
     notifier.requestPermissionIfNeeded();
 
@@ -1224,6 +1274,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       trimmed,
       rewindFromSeq,
       pendingRewindEls,
+      false,
+      images.length,
     );
     activeRun = run;
     renderNotices();
@@ -1245,6 +1297,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
             model: selection.model,
             effort: selection.effort,
             text: trimmed,
+            ...(images.length > 0 ? { images } : {}),
           };
 
     void transport
@@ -1709,7 +1762,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         .map((el) => markdownSource(el))
         .join("\n\n");
     }
-    return wrap.querySelector<HTMLElement>(".msg-user")?.textContent ?? "";
+    return userContentOf(wrap);
   }
 
   function startEdit(wrap: HTMLElement): void {
@@ -1721,7 +1774,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       cancelEdit();
     }
 
-    const originalText = wrap.querySelector<HTMLElement>(".msg-user")?.textContent ?? "";
+    const originalText = userContentOf(wrap);
 
     const editBox = document.createElement("div");
     editBox.className = "msg-edit";
@@ -1793,7 +1846,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       prev.wrapEl.classList.remove("editing");
       const bubble = document.createElement("div");
       bubble.className = "msg-user";
-      bubble.textContent = prev.originalText;
+      fillUserBubble(prev.wrapEl, bubble, prev.originalText, imageLabel);
       prev.wrapEl.replaceChildren(bubble);
     } finally {
       isMutatingThread = false;
@@ -1812,7 +1865,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   function handleResendClick(wrap: HTMLElement): void {
     const seq = parsePositiveSeq(wrap.dataset.seq);
     if (seq === null) return;
-    const text = wrap.querySelector<HTMLElement>(".msg-user")?.textContent ?? "";
+    const text = userContentOf(wrap);
     if (!canRewindSend(text)) return;
     submitChatRequest(text, seq);
   }
@@ -1990,6 +2043,76 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       submit(inputEl.value);
     },
     { capture: true, signal },
+  );
+
+  async function addImages(files: ReadonlyArray<File>): Promise<void> {
+    if (files.length === 0) return;
+    const err = await tray.add(files);
+    if (disposed) return;
+    attachError = err;
+    renderNotices();
+  }
+
+  inputEl.addEventListener(
+    "paste",
+    (e: ClipboardEvent) => {
+      if (isShellMode()) return;
+      const files = imageFilesOf(e.clipboardData);
+      if (files.length === 0) return;
+      // 画像の貼り付けは文字として入れない
+      e.preventDefault();
+      void addImages(files);
+    },
+    { signal },
+  );
+  composerEl.addEventListener(
+    "dragover",
+    (e: DragEvent) => {
+      if (isShellMode() || !e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      composerEl.classList.add("drag-over");
+    },
+    { signal },
+  );
+  composerEl.addEventListener(
+    "dragleave",
+    (e: DragEvent) => {
+      if (e.relatedTarget instanceof Node && composerEl.contains(e.relatedTarget)) return;
+      composerEl.classList.remove("drag-over");
+    },
+    { signal },
+  );
+  composerEl.addEventListener(
+    "drop",
+    (e: DragEvent) => {
+      composerEl.classList.remove("drag-over");
+      if (isShellMode()) return;
+      const files = imageFilesOf(e.dataTransfer);
+      if (files.length === 0) return;
+      e.preventDefault();
+      void addImages(files);
+    },
+    { signal },
+  );
+  attachBtn?.addEventListener(
+    "click",
+    (e: MouseEvent) => {
+      e.preventDefault();
+      if (isShellMode()) return;
+      fileInputEl.click();
+    },
+    { signal },
+  );
+  fileInputEl.addEventListener(
+    "change",
+    () => {
+      const files = Array.from(fileInputEl.files ?? []);
+      // 同じファイルを続けて選んでも change が届くよう空にする
+      fileInputEl.value = "";
+      void addImages(files);
+    },
+    { signal },
   );
 
   sendBtn.addEventListener(
@@ -2221,6 +2344,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     runOutcome = null;
     truncatedNotice = false;
     localNotice = null;
+    attachError = null;
 
     if (activeRun && activeRun.sessionId !== sessionId) {
       const prev = activeRun;
@@ -2257,6 +2381,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       remoteActiveRunsBySession.set(r.sessionId, r);
     }
   }
+  syncTrayLabels();
   initForSession(currentSessionId, currentRepoHarness);
   enhanceUserMessages();
 
@@ -2278,6 +2403,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
         activeRun.thinkLabelEl.appendChild(dots);
       }
       renderEffortMenu();
+      syncTrayLabels();
       renderNotices();
       syncComposerState();
       refreshSlashMenu();

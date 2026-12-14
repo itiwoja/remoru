@@ -2,6 +2,7 @@ import type { Key } from "./i18n";
 import { iconChevDown, iconFile, iconTerminal } from "./icons";
 import type { HistMessage, Part } from "../protocol.gen";
 import { createMarkdown } from "../markdown";
+import { fillUserBubble } from "./user-bubble";
 
 /**
  * チャット履歴（`HistMessage`）の描画と整列を 1 か所にまとめる。
@@ -288,7 +289,7 @@ export function buildMessageElement(m: HistMessage, options: RenderMessageOption
     wrap.dataset.seq = String(m.seq);
     const bubble = document.createElement("div");
     bubble.className = "msg-user";
-    bubble.textContent = m.content;
+    fillUserBubble(wrap, bubble, m.content, (n) => options.msg("chat.imageLabel").replace("{n}", String(n)));
     wrap.appendChild(bubble);
     return wrap;
   }

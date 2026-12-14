@@ -161,9 +161,20 @@ type ChatSend struct {
 	Model     string      `json:"model"`
 	// ハーネスが対応しなければ null
 	Effort *string `json:"effort" tstype:"string | null,required"`
-	Text   string  `json:"text"`
+	// images があれば空でよい
+	Text string `json:"text"`
+	// 添える画像。無ければ省略
+	Images []ChatImage `json:"images,omitzero" tstype:"ChatImage[] | null"`
 	// 指定するとその `seq` 以降の履歴を消してハーネス会話を初期化してから送り直す
 	RewindFromSeq *uint64 `json:"rewindFromSeq,omitzero" tstype:"number | null"`
+}
+
+// ChatImage は `chat.send` に添える画像 1 枚。
+type ChatImage struct {
+	// image/png / image/jpeg / image/gif / image/webp
+	MimeType string `json:"mimeType"`
+	// 画像のバイト列の base64（標準の符号化、パディングあり）
+	Data string `json:"data"`
 }
 
 // ChatNew は `chat.new` の data。

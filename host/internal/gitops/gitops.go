@@ -322,6 +322,11 @@ func (g *GitOps) repoDelete(ctx context.Context, req protocol.Envelope) {
 		g.internal(req, err)
 		return
 	}
+	for _, sid := range ids {
+		if err := g.dc.Attach.RemoveSession(sid); err != nil {
+			slog.Warn("スレッドの添付画像を消せません", "session", sid, "error", err)
+		}
+	}
 	g.dc.ReplyEmpty(req)
 	g.emitRepoChanged(ctx)
 }
@@ -506,6 +511,9 @@ func (g *GitOps) treeDelete(ctx context.Context, req protocol.Envelope) {
 	if _, err := g.dc.Store.DeleteSession(ctx, p.SessionID); err != nil {
 		g.internal(req, err)
 		return
+	}
+	if err := g.dc.Attach.RemoveSession(p.SessionID); err != nil {
+		slog.Warn("スレッドの添付画像を消せません", "session", p.SessionID, "error", err)
 	}
 	g.dc.ReplyEmpty(req)
 }

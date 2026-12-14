@@ -238,11 +238,31 @@ export interface ChatSend {
    * ハーネスが対応しなければ null
    */
   effort: string | null;
+  /**
+   * images があれば空でよい
+   */
   text: string;
+  /**
+   * 添える画像。無ければ省略
+   */
+  images?: ChatImage[] | null;
   /**
    * 指定するとその `seq` 以降の履歴を消してハーネス会話を初期化してから送り直す
    */
   rewindFromSeq?: number | null;
+}
+/**
+ * ChatImage は `chat.send` に添える画像 1 枚。
+ */
+export interface ChatImage {
+  /**
+   * image/png / image/jpeg / image/gif / image/webp
+   */
+  mimeType: string;
+  /**
+   * 画像のバイト列の base64（標準の符号化、パディングあり）
+   */
+  data: string;
 }
 /**
  * ChatNew は `chat.new` の data。

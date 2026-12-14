@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"github.com/itiwoja/remoru/host/internal/attach"
 	"io"
 	"log/slog"
 	"net"
@@ -79,6 +80,7 @@ func serve(ctx context.Context, env Env, version string) error {
 	go pruneJournal(ctx, st)
 
 	dc := dispatch.New(st, nil)
+	dc.Attach = attach.Dir{Root: filepath.Join(dir, "attachments")}
 	shells := shell.New(dc)
 	// ハーネスは Pi・Claude Code・Antigravity。並びはモデルのメニューの並び
 	ai := harness.NewService(dc, pi.New(), claudecode.New(), antigravity.New())

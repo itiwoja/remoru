@@ -1681,3 +1681,116 @@ describe("Issue #17 web: チャット画面 (chat-ui.ts)", () => {
     });
   });
 });
+
+describe("画像の添付", () => {
+  let activeController: ChatUiController | null = null;
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    document.body.innerHTML = "";
+  });
+
+  afterEach(() => {
+    activeController?.destroy();
+    activeController = null;
+    vi.restoreAllMocks();
+  });
+
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+
+  function pasteFiles(target: HTMLElement, files: File[]): Event {
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", {
+      value: {
+        items: files.map((f) => ({ kind: "file", type: f.type, getAsFile: () => f })),
+        files,
+      },
+    });
+    target.dispatchEvent(ev);
+    return ev;
+  }
+
+  async function waitFor(cond: () => boolean): Promise<void> {
+    for (let i = 0; i < 50 && !cond(); i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(cond()).toBe(true);
+  }
+
+  it("貼り付けた画像を縮小表示し、本文が空でも chat.send の images に入れて送る", async () => {
+    const ctx = setupChat();
+    activeController = ctx.controller;
+    await flushMicrotasks();
+
+    const ev = pasteFiles(ctx.dom.inputEl, [new File([PNG], "shot.png", { type: "image/png" })]);
+    expect(ev.defaultPrevented).toBe(true);
+    const tray = ctx.dom.composerEl.querySelector<HTMLElement>('[data-role="chat-attachments"]')!;
+    await waitFor(() => tray.querySelectorAll("img").length === 1);
+    expect(tray.hidden).toBe(false);
+    expect(tray.querySelector("img")!.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+    expect(ctx.dom.sendBtn.disabled).toBe(false);
+
+    expect(ctx.controller.submit("")).toBe(true);
+    await flushMicrotasks();
+    const [, payload] = ctx.transport.request.mock.calls.find(([type]) => type === "chat.send")!;
+    const images = (payload as { images: { mimeType: string; data: string }[] }).images;
+    expect(images).toHaveLength(1);
+    expect(images[0]!.mimeType).toBe("image/png");
+    expect(atob(images[0]!.data).charCodeAt(0)).toBe(0x89);
+    // 送ったら置き場は空になり、吹き出しに画像の札が出る
+    expect(tray.hidden).toBe(true);
+    const chip = ctx.dom.threadEl.querySelector(".msg-user-image");
+    expect(chip?.textContent).toBe(t("ja", "chat.imageLabel").replace("{n}", "1"));
+  });
+
+  it("対応しない形式は足さずに案内を出し、× で外せる", async () => {
+    const ctx = setupChat();
+    activeController = ctx.controller;
+    await flushMicrotasks();
+
+    pasteFiles(ctx.dom.inputEl, [
+      new File(["<svg/>"], "a.svg", { type: "image/svg+xml" }),
+      new File([PNG], "b.png", { type: "image/png" }),
+    ]);
+    const tray = ctx.dom.composerEl.querySelector<HTMLElement>('[data-role="chat-attachments"]')!;
+    await waitFor(() => tray.querySelectorAll("img").length === 1);
+    expect(ctx.dom.composerEl.querySelector('[data-role="chat-attach-error"]')?.textContent).toBe(
+      t("ja", "chat.imageUnsupported"),
+    );
+    tray.querySelector<HTMLButtonElement>(".attach-remove")!.click();
+    expect(tray.hidden).toBe(true);
+    expect(ctx.dom.sendBtn.disabled).toBe(true);
+  });
+
+  it("文字だけの貼り付けは邪魔しない", async () => {
+    const ctx = setupChat();
+    activeController = ctx.controller;
+    await flushMicrotasks();
+    const ev = pasteFiles(ctx.dom.inputEl, []);
+    expect(ev.defaultPrevented).toBe(false);
+  });
+});
+
+describe("自分の発言の画像の行", () => {
+  it("履歴の本文の後ろの画像の行を札にし、元の本文は data-content に残す", () => {
+    const content = "見て\n\n[Attached image: /d/attachments/S/1.png]\n[Attached image: /d/attachments/S/2.png]";
+    const el = buildMessageElement(makeMessage(3, { role: "user", content }), {
+      msg: (k) => t("ja", k),
+      onOpenFile: () => {},
+    } as Parameters<typeof buildMessageElement>[1]);
+    expect(el.querySelector(".msg-user-text")?.textContent).toBe("見て");
+    const chips = Array.from(el.querySelectorAll<HTMLElement>(".msg-user-image"));
+    expect(chips.map((c) => c.title)).toEqual(["/d/attachments/S/1.png", "/d/attachments/S/2.png"]);
+    expect(el.dataset.content).toBe(content);
+  });
+
+  it("画像の行が無ければそのまま出す", () => {
+    const el = buildMessageElement(makeMessage(3, { role: "user", content: "[Attached image: x" }), {
+      msg: (k) => t("ja", k),
+      onOpenFile: () => {},
+    } as Parameters<typeof buildMessageElement>[1]);
+    expect(el.querySelector(".msg-user")?.textContent).toBe("[Attached image: x");
+    expect(el.dataset.content).toBeUndefined();
+  });
+});
