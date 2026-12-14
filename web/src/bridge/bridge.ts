@@ -25,6 +25,11 @@ import type {
   HarnessKind,
   HistLoad,
   HistLoadResponse,
+  IssueGet,
+  IssueGetResponse,
+  IssueList,
+  IssueListResponse,
+  IssueSummary,
   HistMessage,
   RepoAdd,
   RepoAddResponse,
@@ -545,8 +550,30 @@ function normalizeUsage(res: AiUsageResponse | null): AiUsageResponse {
   };
 }
 
-function defaultTimeoutForRequest(_type: string): number {
+/** `issue.*` はホストが GitHub を何度か呼ぶ（1 回 20 秒まで）ので長めに待つ */
+export const ISSUE_REQUEST_TIMEOUT_MS = 90_000;
+
+function defaultTimeoutForRequest(type: string): number {
+  if (type.startsWith("issue.")) return ISSUE_REQUEST_TIMEOUT_MS;
   return DEFAULT_REQUEST_TIMEOUT_MS;
+}
+
+function normalizeIssue<T extends IssueSummary>(issue: T): T {
+  return { ...issue, labels: Array.isArray(issue.labels) ? issue.labels : [] };
+}
+
+function normalizeIssueList(res: IssueListResponse | null): IssueListResponse {
+  const issues = res && Array.isArray(res.issues) ? res.issues : [];
+  return { issues: issues.map(normalizeIssue), hasMore: Boolean(res?.hasMore) };
+}
+
+function normalizeIssueGet(res: IssueGetResponse | null): IssueGetResponse {
+  if (!res || !res.issue) throw new Error("issue.get: no issue");
+  return {
+    issue: normalizeIssue({ ...res.issue, body: typeof res.issue.body === "string" ? res.issue.body : "" }),
+    comments: Array.isArray(res.comments) ? res.comments : [],
+    commentsTruncated: Boolean(res.commentsTruncated),
+  };
 }
 
 /**
@@ -676,6 +703,14 @@ export function createUiClient(
 
     async getUsage(req: AiUsage = {}): Promise<AiUsageResponse> {
       return normalizeUsage(await sendRequest<AiUsageResponse | null>("ai.usage", req));
+    },
+
+    async listIssues(req: IssueList): Promise<IssueListResponse> {
+      return normalizeIssueList(await sendRequest<IssueListResponse | null>("issue.list", req));
+    },
+
+    async getIssue(req: IssueGet): Promise<IssueGetResponse> {
+      return normalizeIssueGet(await sendRequest<IssueGetResponse | null>("issue.get", req));
     },
 
     async listRepos(): Promise<RepoInfo[]> {

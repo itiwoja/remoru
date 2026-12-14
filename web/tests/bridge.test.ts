@@ -1278,4 +1278,43 @@ describe("bridge.ts: ConnClient と UiClient のアダプタ", () => {
 
     uiClient.dispose();
   });
+
+  it("20. listIssues / getIssue は issue.* を送り、応答の配列を正規化する", async () => {
+    const transport = new FakeTransport();
+    const uiClient = createUiClient(transport);
+
+    const p = uiClient.listIssues!({ repoId: "r1", state: "closed", page: 2 });
+    expect(transport.sent[0]).toMatchObject({ type: "issue.list", data: { repoId: "r1", state: "closed", page: 2 } });
+    const summary = {
+      number: 7,
+      title: "t",
+      state: "open",
+      author: "octo",
+      labels: null,
+      comments: 0,
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+      url: "https://github.com/o/r/issues/7",
+    };
+    transport.emit(makeEnvelope({ type: "issue.list", ref: transport.sent[0].id, data: { issues: [summary], hasMore: true } }));
+    const list = await p;
+    expect(list.hasMore).toBe(true);
+    expect(list.issues[0].labels).toEqual([]);
+
+    const g = uiClient.getIssue!({ repoId: "r1", number: 7 });
+    expect(transport.sent[1]).toMatchObject({ type: "issue.get", data: { repoId: "r1", number: 7 } });
+    transport.emit(
+      makeEnvelope({
+        type: "issue.get",
+        ref: transport.sent[1].id,
+        data: { issue: { ...summary, body: null }, comments: null, commentsTruncated: false },
+      }),
+    );
+    const detail = await g;
+    expect(detail.issue.body).toBe("");
+    expect(detail.issue.labels).toEqual([]);
+    expect(detail.comments).toEqual([]);
+
+    uiClient.dispose();
+  });
 });

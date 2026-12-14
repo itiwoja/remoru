@@ -828,6 +828,54 @@ textarea.field-input { resize: vertical; min-height: 64px; line-height: 1.5; }
 .usage-balance-value { min-width: 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .usage-balance-note { font-size: 13.5px; color: var(--text-3); }
 
+/* ---------- SCR-018 Issue ---------- */
+.issue-modal { max-width: 720px; }
+.issue-body { height: min(600px, calc(100vh - 120px)); overflow-y: auto; }
+.issue-list-view, .issue-detail-view { display: flex; flex-direction: column; gap: 12px; }
+.issue-list-view[hidden], .issue-detail-view[hidden] { display: none; }
+.issue-state { max-width: 260px; }
+.issue-list { display: flex; flex-direction: column; gap: 6px; }
+.issue-row {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left;
+  padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+}
+.issue-row:hover { background: var(--panel-2); }
+.issue-row > svg { flex: none; width: 15px; height: 15px; margin-top: 4px; color: var(--add); }
+.issue-row[data-state="closed"] > svg { color: var(--text-3); }
+.issue-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.issue-row-title { font-size: 15.5px; color: var(--text); overflow-wrap: anywhere; }
+.issue-num { color: var(--text-3); font-variant-numeric: tabular-nums; margin-right: 6px; }
+.issue-row-meta { font-size: 13.5px; color: var(--text-3); }
+.issue-comments { flex: none; display: flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 13.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.issue-comments svg { width: 13px; height: 13px; }
+.issue-labels { display: flex; flex-wrap: wrap; gap: 4px; }
+.issue-label {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+  border: 1px solid var(--border); font-size: 13px; color: var(--text-2); max-width: 100%;
+}
+.issue-label-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+.issue-status { padding: 12px; border-radius: 10px; border: 1px dashed var(--border); color: var(--text-3); font-size: 15px; text-align: center; }
+.issue-status[hidden] { display: none; }
+.issue-status[data-error="true"] { color: var(--del); border-style: solid; }
+.issue-more { align-self: center; }
+.issue-more[hidden] { display: none; }
+.issue-detail-top { display: flex; align-items: center; gap: 8px; }
+.issue-detail-top .btn { padding: 4px 12px; font-size: 14.5px; text-decoration: none; }
+.issue-link { margin-left: auto; }
+.issue-link[hidden] { display: none; }
+.issue-detail { display: flex; flex-direction: column; gap: 12px; }
+.issue-detail-title { margin: 0; font-size: 19px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.issue-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--text-3); }
+.issue-badge { flex: none; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; border: 1px solid currentColor; color: var(--add); }
+.issue-badge[data-state="closed"] { color: var(--text-3); }
+.issue-post { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.issue-post-head { padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--panel-2); border-radius: 10px 10px 0 0; font-size: 14px; color: var(--text-3); }
+.issue-post-head strong { color: var(--text-2); font-weight: 600; }
+.issue-post .md { padding: 10px 12px; }
+.issue-post .md p { white-space: normal; }
+.issue-empty-body { padding: 10px 12px; color: var(--text-3); font-style: italic; }
+.issue-note { font-size: 14px; color: var(--text-3); }
+
 /* ---------- 右：ファイル ---------- */
 .files {
   width: var(--files-w); flex: none; margin-right: calc(-1 * var(--files-w)); visibility: hidden; position: relative;

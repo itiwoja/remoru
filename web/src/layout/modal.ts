@@ -28,6 +28,7 @@ export interface ModalHostOptions {
 interface OpenerDescriptor {
   id?: string;
   addTreeRepoId?: string;
+  issuesRepoId?: string;
   deleteRepoId?: string;
   deleteWorktreeSessionId?: string;
   toggleRepoId?: string;
@@ -65,6 +66,7 @@ function captureOpenerDescriptor(el: HTMLElement | null): OpenerDescriptor | nul
     ?.querySelector<HTMLButtonElement>("[data-toggle]")
     ?.dataset.toggle;
   if (el.id) return { id: el.id };
+  if (el.dataset.issues) return { issuesRepoId: el.dataset.issues, fallbackRepoId: el.dataset.issues };
   if (el.dataset.addTree) return { addTreeRepoId: el.dataset.addTree, fallbackRepoId: el.dataset.addTree };
   if (el.dataset.deleteRepo) return { deleteRepoId: el.dataset.deleteRepo, fallbackRepoId: el.dataset.deleteRepo };
   if (el.dataset.deleteWorktree) {
@@ -109,6 +111,8 @@ export function createModalHost(options: ModalHostOptions): ModalHost {
         matched = document.getElementById(desc.id);
       } else if (desc.addTreeRepoId) {
         matched = findInProjects("[data-add-tree]", (b) => b.dataset.addTree === desc.addTreeRepoId);
+      } else if (desc.issuesRepoId) {
+        matched = findInProjects("[data-issues]", (b) => b.dataset.issues === desc.issuesRepoId);
       } else if (desc.deleteRepoId) {
         matched = findInProjects("[data-delete-repo]", (b) => b.dataset.deleteRepo === desc.deleteRepoId);
       } else if (desc.deleteWorktreeSessionId) {

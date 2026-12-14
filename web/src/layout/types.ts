@@ -13,6 +13,10 @@ import type {
   FileReadResponse,
   HarnessKind,
   HistMessage,
+  IssueGet,
+  IssueGetResponse,
+  IssueList,
+  IssueListResponse,
   RepoAdd,
   RepoAddResponse,
   RepoCloneProgress,
@@ -59,6 +63,10 @@ export interface UiClient {
   onLoginStep?: (listener: (ev: AiLoginStepEvent) => void) => () => void;
   /** 登録済みプロバイダーの使用量を取得する */
   getUsage?: (req?: AiUsage) => Promise<AiUsageResponse>;
+  /** リポジトリの GitHub の Issue の一覧（1 ページ） */
+  listIssues?: (req: IssueList) => Promise<IssueListResponse>;
+  /** Issue の本文とコメント */
+  getIssue?: (req: IssueGet) => Promise<IssueGetResponse>;
 }
 
 export interface UiOptions {
@@ -102,6 +110,8 @@ export interface UiController {
   openRepoAddModal: (opener?: HTMLElement | null) => void;
   openTreeCreateModal: (repoId: string, opener?: HTMLElement | null) => void;
   openDeleteConfirmModal: (target: DeleteTarget, opener?: HTMLElement | null) => void;
+  /** SCR-018 Issue */
+  openIssueModal: (repoId: string, opener?: HTMLElement | null) => void;
   openSettingsModal: (opener?: HTMLElement | null, tab?: "general" | "providers" | "usage") => void;
   /** `/` 始まりの入力を設定として処理し、案内文を返す。対象外なら null */
   handleSlashCommand: (text: string) => string | null;

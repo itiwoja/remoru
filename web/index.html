@@ -285,6 +285,37 @@
   </div>
 </div>
 
+<!-- SCR-018: Issue -->
+<div class="overlay" id="issueModal">
+  <div class="modal issue-modal" role="dialog" aria-modal="true" aria-labelledby="issueTitle">
+    <div class="modal-head">
+      <h2 id="issueTitle"></h2>
+      <button class="icon-btn modal-close" id="closeIssue" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body issue-body">
+      <div class="issue-list-view" id="issueListView">
+        <div class="segmented issue-state" id="issueStateSwitch" role="group">
+          <button type="button" data-state="open" aria-pressed="true" id="issueStateOpen"></button>
+          <button type="button" data-state="closed" aria-pressed="false" id="issueStateClosed"></button>
+        </div>
+        <div class="issue-list" id="issueList" role="list"></div>
+        <div class="issue-status" id="issueListStatus" role="status" hidden></div>
+        <button type="button" class="btn btn-ghost issue-more" id="issueMoreBtn" hidden></button>
+      </div>
+      <div class="issue-detail-view" id="issueDetailView" hidden>
+        <div class="issue-detail-top">
+          <button type="button" class="btn btn-ghost issue-back" id="issueBackBtn"></button>
+          <a class="btn btn-ghost issue-link" id="issueLink" target="_blank" rel="noopener noreferrer" hidden></a>
+        </div>
+        <div class="issue-detail" id="issueDetail"></div>
+        <div class="issue-status" id="issueDetailStatus" role="status" hidden></div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- SCR-013: 衝突確認 -->
 <div class="overlay" id="fileConflictModal">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="fileConflictTitle">

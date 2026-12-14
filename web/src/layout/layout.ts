@@ -5,6 +5,7 @@ import {
   iconChev,
   iconFile,
   iconFolder,
+  iconIssue,
   iconPlus,
   iconRepo,
   iconTrash,
@@ -24,6 +25,7 @@ import type {
 } from "../protocol.gen";
 import { mountDeleteConfirmModal } from "./delete-confirm-modal";
 import { getEl, glide, setText, setTitle } from "./dom";
+import { mountIssueModal } from "./issue-modal";
 import { createModalHost } from "./modal";
 import { mountRepoAddModal } from "./repo-add-modal";
 import { CLOSE_GAP, DEFAULT_FILES_W, DEFAULT_SIDEBAR_W, loadSettings, MAIN_MIN, saveSettings } from "./settings";
@@ -332,6 +334,7 @@ export function initUi(options: UiOptions = {}): UiController {
     repoAddModal.applyI18n();
     treeCreateModal.applyI18n();
     deleteConfirmModal.applyI18n();
+    issueModal.applyI18n();
 
     syncRail();
     settingsModal.applyTheme();
@@ -365,6 +368,7 @@ export function initUi(options: UiOptions = {}): UiController {
     railChat,
     onDismiss: (overlay) => {
       if (overlay === treeCreateModal.overlay) treeCreateModal.invalidate();
+      if (overlay === issueModal.overlay) issueModal.invalidate();
     },
     onChange: () => settingsModal.syncVisibility(),
   });
@@ -412,7 +416,16 @@ export function initUi(options: UiOptions = {}): UiController {
     onOpenExisting: (sessionId) => void openSession(sessionId),
   });
   const deleteConfirmModal = mountDeleteConfirmModal({ signal, client, modals, msg, isConnected });
-  modals.bindOverlays([settingsModal, repoAddModal, treeCreateModal, deleteConfirmModal]);
+  const issueModal = mountIssueModal({
+    signal,
+    client,
+    modals,
+    msg,
+    getLang: () => settings.lang,
+    isConnected,
+    getRepos: () => repos,
+  });
+  modals.bindOverlays([settingsModal, repoAddModal, treeCreateModal, deleteConfirmModal, issueModal]);
 
   const openSettingsModal = (opener?: HTMLElement | null, tab?: "general" | "providers" | "usage"): void =>
     settingsModal.open(opener, tab);
@@ -422,6 +435,7 @@ export function initUi(options: UiOptions = {}): UiController {
     treeCreateModal.open(repoId, opener);
   const openDeleteConfirmModal = (target: DeleteTarget, opener?: HTMLElement | null): void =>
     deleteConfirmModal.open(target, opener);
+  const openIssueModal = (repoId: string, opener?: HTMLElement | null): void => issueModal.open(repoId, opener);
 
   function handleCloneProgress(progress: RepoCloneProgress): void {
     repoAddModal.handleCloneProgress(progress);
@@ -480,6 +494,17 @@ export function initUi(options: UiOptions = {}): UiController {
 
       const actions = document.createElement("div");
       actions.className = "project-actions";
+
+      if (repo.status === "ready" && client.listIssues) {
+        const issuesBtn = document.createElement("button");
+        issuesBtn.type = "button";
+        issuesBtn.className = "row-action-btn";
+        issuesBtn.dataset.issues = repo.repoId;
+        issuesBtn.title = msg("issue.view");
+        issuesBtn.setAttribute("aria-label", msg("issue.view"));
+        issuesBtn.appendChild(iconIssue());
+        actions.appendChild(issuesBtn);
+      }
 
       if (repo.status === "ready") {
         const addTreeBtn = document.createElement("button");
@@ -876,6 +901,12 @@ export function initUi(options: UiOptions = {}): UiController {
       const target = e.target as HTMLElement | null;
       if (!target) return;
 
+      const issuesBtn = target.closest<HTMLButtonElement>("[data-issues]");
+      if (issuesBtn?.dataset.issues) {
+        openIssueModal(issuesBtn.dataset.issues, issuesBtn);
+        return;
+      }
+
       const addTreeBtn = target.closest<HTMLButtonElement>("[data-add-tree]");
       if (addTreeBtn?.dataset.addTree) {
         openTreeCreateModal(addTreeBtn.dataset.addTree, addTreeBtn);
@@ -1095,6 +1126,7 @@ export function initUi(options: UiOptions = {}): UiController {
       if (nextHostLabel !== undefined) hostLabel = nextHostLabel;
       renderConn();
       settingsModal.setConnected(nextConnected);
+      issueModal.setConnected(nextConnected);
     },
     setRepos: (nextRepos, nextWorktrees) => {
       repos = nextRepos.slice();
@@ -1117,6 +1149,7 @@ export function initUi(options: UiOptions = {}): UiController {
     openRepoAddModal,
     openTreeCreateModal,
     openDeleteConfirmModal,
+    openIssueModal,
     openSettingsModal,
     handleSlashCommand: slashCommand,
     getSlashSuggestions: slashSuggestions,
