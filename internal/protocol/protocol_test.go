@@ -194,3 +194,18 @@ func TestNilPartsAreNull(t *testing.T) {
 		t.Fatalf("empty parts must be []: %s", got)
 	}
 }
+
+func TestIssue(t *testing.T) {
+	roundtrip[IssueList](t, `{ "repoId": "01J", "state": "open", "page": 1 }`)
+	roundtrip[IssueListResponse](t, `{ "issues": [ { "number": 12, "title": "落ちる", "state": "open", "author": "octo",
+		"labels": [ { "name": "bug", "color": "d73a4a" } ], "comments": 3, "createdAt": "2026-12-01T00:00:00Z",
+		"updatedAt": "2026-12-02T00:00:00Z", "url": "https://github.com/o/r/issues/12" } ], "hasMore": true }`)
+	roundtrip[IssueGet](t, `{ "repoId": "01J", "number": 12 }`)
+	roundtrip[IssueGetResponse](t, `{ "issue": { "number": 12, "title": "落ちる", "state": "closed", "author": "ghost",
+		"labels": [], "comments": 1, "createdAt": "2026-12-01T00:00:00Z", "updatedAt": "2026-12-02T00:00:00Z",
+		"url": "https://github.com/o/r/issues/12", "body": "# 手順" },
+		"comments": [ { "author": "octo", "body": "直しました", "createdAt": "2026-12-02T00:00:00Z" } ], "commentsTruncated": false }`)
+	// nil のスライスも [] で出す
+	got := mustMarshal(t, IssueListResponse{})
+	assertSameJSON(t, `{ "issues": [], "hasMore": false }`, got)
+}

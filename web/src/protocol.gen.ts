@@ -718,6 +718,102 @@ export interface HistMore {
 }
 
 //////////
+// source: issue.go
+
+/**
+ * IssueState は Issue の状態。
+ */
+export const IssueStateOpen = "open";
+export const IssueStateClosed = "closed";
+export type IssueState = typeof IssueStateOpen | typeof IssueStateClosed;
+/**
+ * IssueList は `issue.list` の data。
+ */
+export interface IssueList {
+  repoId: string;
+  state: IssueState;
+  /**
+   * 1 から
+   */
+  page: number /* int */;
+}
+/**
+ * IssueLabel は Issue のラベル。
+ */
+export interface IssueLabel {
+  name: string;
+  /**
+   * 6 桁の 16 進（`#` なし）
+   */
+  color: string;
+}
+/**
+ * IssueSummary は `issue.list` の応答に入る Issue 1 件。
+ */
+export interface IssueSummary {
+  number: number /* int */;
+  title: string;
+  state: IssueState;
+  /**
+   * ログイン名。消えたアカウントは "ghost"
+   */
+  author: string;
+  labels: IssueLabel[];
+  /**
+   * コメント数
+   */
+  comments: number /* int */;
+  createdAt: string;
+  updatedAt: string;
+  /**
+   * GitHub のページ
+   */
+  url: string;
+}
+/**
+ * IssueListResponse は `issue.list` の応答の data。
+ */
+export interface IssueListResponse {
+  issues: IssueSummary[];
+  hasMore: boolean;
+}
+/**
+ * IssueGet は `issue.get` の data。
+ */
+export interface IssueGet {
+  repoId: string;
+  number: number /* int */;
+}
+/**
+ * IssueDetail は `issue.get` の応答の `issue`。
+ */
+export interface IssueDetail extends IssueSummary {
+  /**
+   * Markdown
+   */
+  body: string;
+}
+/**
+ * IssueComment は Issue のコメント 1 件。
+ */
+export interface IssueComment {
+  author: string;
+  body: string;
+  createdAt: string;
+}
+/**
+ * IssueGetResponse は `issue.get` の応答の data。
+ */
+export interface IssueGetResponse {
+  issue: IssueDetail;
+  comments: IssueComment[];
+  /**
+   * コメントが上限を超えて省いたとき true
+   */
+  commentsTruncated: boolean;
+}
+
+//////////
 // source: repo.go
 
 /**
