@@ -730,8 +730,15 @@ export type IssueState = typeof IssueStateOpen | typeof IssueStateClosed;
  * IssueList は `issue.list` の data。
  */
 export interface IssueList {
-  repoId: string;
+  /**
+   * 空なら GitHub の登録済みリポジトリすべて
+   */
+  repoIds: string[];
   state: IssueState;
+  /**
+   * true ならホストの GitHub のアカウントに割り当てられたものだけ
+   */
+  assignedToMe: boolean;
   /**
    * 1 から
    */
@@ -751,6 +758,7 @@ export interface IssueLabel {
  * IssueSummary は `issue.list` の応答に入る Issue 1 件。
  */
 export interface IssueSummary {
+  repoId: string;
   number: number /* int */;
   title: string;
   state: IssueState;
@@ -758,6 +766,10 @@ export interface IssueSummary {
    * ログイン名。消えたアカウントは "ghost"
    */
   author: string;
+  /**
+   * 担当者のログイン名
+   */
+  assignees: string[];
   labels: IssueLabel[];
   /**
    * コメント数
@@ -775,6 +787,10 @@ export interface IssueSummary {
  */
 export interface IssueListResponse {
   issues: IssueSummary[];
+  /**
+   * 条件に合う件数
+   */
+  totalCount: number /* int */;
   hasMore: boolean;
 }
 /**
