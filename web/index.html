@@ -110,6 +110,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.85 12.15 8.65-8.65M18 5l2 2M15 8l2 2"/></svg>
           <span id="tabProvidersLabel"></span>
         </button>
+        <button role="tab" type="button" id="tab-usage" data-tab="usage" aria-controls="pane-usage" aria-selected="false" tabindex="-1">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 18a9.5 9.5 0 1 1 17 0"/><path d="m12 14 4-5"/><circle cx="12" cy="14" r="1.2"/></svg>
+          <span id="tabUsageLabel"></span>
+        </button>
       </div>
       <div class="settings-pane modal-body" role="tabpanel" id="pane-general" aria-labelledby="tab-general">
         <div class="setting-group">
@@ -187,6 +191,20 @@
             </div>
           </form>
         </div>
+      </div>
+      <div class="settings-pane modal-body" role="tabpanel" id="pane-usage" aria-labelledby="tab-usage" hidden>
+        <div class="usage-top">
+          <div class="usage-top-text">
+            <div class="field-label" id="usageLabel"></div>
+            <div class="field-desc" id="usageDesc"></div>
+          </div>
+          <button type="button" class="btn btn-ghost" id="usageRefreshBtn"></button>
+        </div>
+        <div class="provider-status" id="usageStatus" role="status" hidden>
+          <span id="usageStatusText"></span>
+        </div>
+        <div class="usage-fetched" id="usageFetched" hidden></div>
+        <div class="usage-list" id="usageList"></div>
       </div>
     </div>
   </div>
