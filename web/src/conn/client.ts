@@ -27,6 +27,14 @@ export const WELCOME_TIMEOUT_MS = 10_000;
  * ブラウザは WebSocket の ping を JavaScript に見せないので、25 秒ごとの host.status を生存の目印にする。
  */
 export const IDLE_TIMEOUT_MS = 60_000;
+/** 復帰時に最後の受信からこれ以上経っていれば `conn.resync` で疎通を確かめる */
+export const PROBE_MIN_IDLE_MS = 3_000;
+/** 疎通確認（`conn.resync`）の応答を待つ期限。来なければゾンビソケットとしてすぐつなぎ直す */
+export const PROBE_TIMEOUT_MS = 5_000;
+/** 接続試行中（`conn.welcome` 待ち）に復帰したとき、古いソケットを捨ててやり直すまでの最小経過時間 */
+export const STALE_CONNECT_RETRY_MS = 2_000;
+/** ネットワーク変化通知で接続試行中のソケットをやり直す際の最小デバウンス時間 */
+export const NETWORK_CONNECT_RETRY_MS = 500;
 
 const WS_OPEN = 1;
 
@@ -71,6 +79,12 @@ export interface ConnClientOptions {
   welcomeTimeoutMs?: number;
   /** つながった後に何も届かないとき切断とみなすまで（ミリ秒）。既定は IDLE_TIMEOUT_MS */
   idleTimeoutMs?: number;
+  /** 復帰時に疎通確認を行う最小無通信時間（ミリ秒）。既定は PROBE_MIN_IDLE_MS */
+  probeMinIdleMs?: number;
+  /** 疎通確認の応答待ち期限（ミリ秒）。既定は PROBE_TIMEOUT_MS */
+  probeTimeoutMs?: number;
+  /** 現在時刻（ミリ秒）を返す関数。既定は Date.now */
+  now?: () => number;
   localStorage?: StorageLike;
   sessionStorage?: StorageLike;
   location?: LocationLike;
@@ -91,6 +105,11 @@ export interface ConnClientOptions {
 export interface ConnectOptions {
   dontRemember?: boolean;
   auto?: boolean;
+}
+
+export interface RetryNowOptions {
+  /** OS からのネットワーク・VPN 変化通知など、通信経路が変わった可能性があるとき true */
+  networkChanged?: boolean;
 }
 
 export function isPlainHttp(location: Pick<LocationLike, "protocol">): boolean {
@@ -233,6 +252,9 @@ export class ConnClient {
   private readonly scheduler: Scheduler;
   private readonly welcomeTimeoutMs: number;
   private readonly idleTimeoutMs: number;
+  private readonly probeMinIdleMs: number;
+  private readonly probeTimeoutMs: number;
+  private readonly now: () => number;
   private readonly localStorage: StorageLike;
   private readonly sessionStorage: StorageLike;
   private readonly location: LocationLike;
@@ -256,6 +278,9 @@ export class ConnClient {
   private reconnectTimer: unknown = null;
   private welcomeTimer: unknown = null;
   private idleTimer: unknown = null;
+  private probeTimer: unknown = null;
+  private lastReceivedAt: number | null = null;
+  private socketOpenedAt: number | null = null;
   private pendingResyncId: string | null = null;
   private pendingHistLoadId: string | null = null;
   private deniedOnSocket = false;
@@ -269,6 +294,9 @@ export class ConnClient {
     this.scheduler = options.scheduler ?? defaultScheduler();
     this.welcomeTimeoutMs = options.welcomeTimeoutMs ?? WELCOME_TIMEOUT_MS;
     this.idleTimeoutMs = options.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
+    this.probeMinIdleMs = options.probeMinIdleMs ?? PROBE_MIN_IDLE_MS;
+    this.probeTimeoutMs = options.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
+    this.now = options.now ?? (() => Date.now());
     this.localStorage = options.localStorage ?? globalThis.localStorage;
     this.sessionStorage = options.sessionStorage ?? globalThis.sessionStorage;
     this.location = options.location ?? globalThis.location;
@@ -456,16 +484,50 @@ export class ConnClient {
   }
 
   /**
-   * 通信が戻った（`online`）・タブが見えた（`visibilitychange`）ときに呼ぶ。
-   * 再接続を待っている間だけ、待ちを打ち切ってすぐつなぎ直し、待ち時間を 1 秒に戻す。
+   * 通信が戻った（`online`）・タブが見えた（`visibilitychange`）・Android アプリが復帰した（`remoru:resume`）ときに呼ぶ。
+   * - 再接続の待ち中なら、待ちを打ち切ってすぐつなぎ直し、待ち時間を 1 秒に戻す。
+   * - 接続試行中（`conn.welcome` 待ち）に通信が変わった・詰まっているなら、古いソケットを捨ててすぐつなぎ直す。
+   * - 接続中とみなしている状態で、実経過時間が `idleTimeoutMs` 以上なら即座につなぎ直し、
+   *   `probeMinIdleMs` 以上（または通信経路変化時）なら `conn.resync` で疎通を確かめる。
    */
-  retryNow(): boolean {
-    if (this.reconnectTimer === null) return false;
+  retryNow(options: RetryNowOptions = {}): boolean {
     if (this.manualDisconnect || !this.token) return false;
-    this.cancelReconnectTimer();
-    this.backoffAttempt = 0;
-    this.openSocket();
-    return true;
+
+    if (this.reconnectTimer !== null) {
+      this.cancelReconnectTimer();
+      this.backoffAttempt = 0;
+      this.openSocket();
+      return true;
+    }
+
+    if (this.welcomeTimer !== null && this.ws !== null) {
+      const elapsed = this.socketOpenedAt !== null ? this.now() - this.socketOpenedAt : Infinity;
+      const minAge = options.networkChanged ? NETWORK_CONNECT_RETRY_MS : STALE_CONNECT_RETRY_MS;
+      if (elapsed < minAge) return false;
+      this.backoffAttempt = 0;
+      this.detachAndCloseSocket();
+      this.openSocket();
+      return true;
+    }
+
+    if (this.store.getState().phase === "connected" && this.ws !== null) {
+      if (this.ws.readyState !== WS_OPEN) {
+        this.reconnectImmediately();
+        return true;
+      }
+      const elapsed = this.lastReceivedAt !== null ? this.now() - this.lastReceivedAt : Infinity;
+      if (elapsed >= this.idleTimeoutMs) {
+        this.reconnectImmediately();
+        return true;
+      }
+      if (elapsed >= this.probeMinIdleMs || options.networkChanged) {
+        if (this.probeTimer !== null) return false;
+        this.startProbe();
+        return true;
+      }
+    }
+
+    return false;
   }
 
   dispose(): void {
@@ -513,6 +575,8 @@ export class ConnClient {
     }
 
     this.ws = socket;
+    this.socketOpenedAt = this.now();
+    this.cancelProbeTimer();
     this.cancelWelcomeTimer();
     this.welcomeTimer = this.scheduler.setTimeout(() => {
       this.welcomeTimer = null;
@@ -543,6 +607,8 @@ export class ConnClient {
         return;
       }
       // つながった後は、何か届くたびに生存の期限を延ばす
+      this.lastReceivedAt = this.now();
+      this.cancelProbeTimer();
       if (this.idleTimer !== null) this.armIdleTimer();
       this.handleEnvelope(env);
     };
@@ -555,8 +621,11 @@ export class ConnClient {
     socket.onclose = () => {
       if (gen !== this.socketGen) return;
       this.ws = null;
+      this.socketOpenedAt = null;
+      this.lastReceivedAt = null;
       this.cancelWelcomeTimer();
       this.cancelIdleTimer();
+      this.cancelProbeTimer();
       this.handleUnexpectedClose(gen);
     };
   }
@@ -614,6 +683,8 @@ export class ConnClient {
 
     this.cancelReconnectTimer();
     this.cancelWelcomeTimer();
+    this.cancelProbeTimer();
+    this.lastReceivedAt = this.now();
     this.armIdleTimer();
     this.backoffAttempt = 0;
 
@@ -695,6 +766,7 @@ export class ConnClient {
   private handleDeny(code: ErrorCode): void {
     this.cancelWelcomeTimer();
     this.cancelIdleTimer();
+    this.cancelProbeTimer();
     if (code === "SUPERSEDED") {
       this.deniedOnSocket = true;
       this.cancelReconnectTimer();
@@ -754,6 +826,9 @@ export class ConnClient {
   private detachAndCloseSocket(): void {
     this.cancelWelcomeTimer();
     this.cancelIdleTimer();
+    this.cancelProbeTimer();
+    this.socketOpenedAt = null;
+    this.lastReceivedAt = null;
     this.socketGen += 1;
     const current = this.ws;
     this.ws = null;
@@ -774,6 +849,9 @@ export class ConnClient {
   private abandonSocket(gen: number, socket: WebSocketLike): void {
     this.cancelWelcomeTimer();
     this.cancelIdleTimer();
+    this.cancelProbeTimer();
+    this.socketOpenedAt = null;
+    this.lastReceivedAt = null;
     this.ws = null;
     socket.onopen = null;
     socket.onmessage = null;
@@ -812,6 +890,58 @@ export class ConnClient {
     if (this.welcomeTimer !== null) {
       this.scheduler.clearTimeout(this.welcomeTimer);
       this.welcomeTimer = null;
+    }
+  }
+
+  /** ゾンビソケットを捨てて、待ち時間なしで即座に再接続を試みる */
+  private reconnectImmediately(): void {
+    if (this.manualDisconnect || !this.token) return;
+    this.detachAndCloseSocket();
+    this.cancelReconnectTimer();
+    this.backoffAttempt = 0;
+    this.store.update({
+      phase: "disconnected",
+      reconnecting: true,
+      autoConnecting: false,
+      reloadingHistory: false,
+    });
+    this.openSocket();
+  }
+
+  /** つながっているソケットに `conn.resync` を送って疎通を確かめ、応答が無ければ即座につなぎ直す */
+  private startProbe(): void {
+    if (!this.ws || this.ws.readyState !== WS_OPEN) {
+      this.reconnectImmediately();
+      return;
+    }
+    const gen = this.socketGen;
+    const socket = this.ws;
+    if (this.pendingResyncId === null) {
+      const resyncPayload: ConnResync = { lastSeq: this.store.getState().lastSeq };
+      let sentId: string | null = null;
+      try {
+        sentId = this.send("conn.resync", resyncPayload);
+      } catch {
+        sentId = null;
+      }
+      if (sentId === null) {
+        this.reconnectImmediately();
+        return;
+      }
+      this.pendingResyncId = sentId;
+    }
+    this.cancelProbeTimer();
+    this.probeTimer = this.scheduler.setTimeout(() => {
+      this.probeTimer = null;
+      if (gen !== this.socketGen || this.ws !== socket) return;
+      this.reconnectImmediately();
+    }, this.probeTimeoutMs);
+  }
+
+  private cancelProbeTimer(): void {
+    if (this.probeTimer !== null) {
+      this.scheduler.clearTimeout(this.probeTimer);
+      this.probeTimer = null;
     }
   }
 

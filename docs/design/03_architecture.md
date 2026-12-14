@@ -177,7 +177,7 @@ effort = "medium"    # 無ければ省く
 
 - 再接続の待ち時間と 1 回の試行の期限は exe と同じ（1 秒から倍にして最大 10 秒）。Web はブラウザが確立を受け持つので、ソケットを作ってから `conn.welcome` までを 10 秒とし、来なければソケットを閉じて次を待つ
 - 生存の判定：つながった後、最後に何か受け取ってから 60 秒（ホストの `host.status` 25 秒×2＋余裕）受け取れなければ、ソケットを閉じて切断として再接続する。ブラウザは WebSocket の ping を JavaScript に見せないため、exe の 70 秒とは目印が違う
-- 再接続を待っている間に、ブラウザの `online` イベントか、タブが見える状態になった（`visibilitychange`）ときは、待ちを打ち切ってすぐつなぎ直し、待ち時間を 1 秒に戻す
+- 再接続を待っている間に、ブラウザの `online` イベントか、タブが見える状態になった（`visibilitychange`）、または Android アプリからの復帰・通信変化通知（`remoru:resume`）を受けたときは、待ちを打ち切ってすぐつなぎ直し、待ち時間を 1 秒に戻す。接続試行中（`conn.welcome` 待ち）に通信が戻った・一定時間以上詰まっていた場合も古いソケットを捨ててすぐつなぎ直す。接続中とみなしている状態で復帰したときは、最後の受信からの実経過時間（`Date.now()`）が 60 秒以上なら即座に切断とみなしてつなぎ直し、3 秒以上経っていれば `conn.resync` で疎通を確かめ、5 秒以内に応答が無ければソケットを捨ててすぐつなぎ直す
 - localStorage に `remoru.token`・`remoru.ui`・`remoru.hosts`（他のホストのリンク）・`remoru.chat` を置く。「記憶しない」を選んだらトークンは sessionStorage に置く
 - `remoru.chat` は `{ [sessionId]: { harness, model, effort } }`。SCR-006 で選んだ内容をスレッドごとに覚える。ブラウザ単位で、別端末・exe とは共有しない
 - トークン付きリンク `…/#t=<token>` を開いたら、トークンを保存して `history.replaceState` で `#` 以降を消す
@@ -191,7 +191,8 @@ effort = "medium"    # 無ければ省く
 - 起動すると、保存した接続先の URL を開く。無ければ接続先の画面を出す：URL の欄（`https://<マシン名>.<tailnet>.ts.net/`。スキームを省いたら `https://` を付ける）と「開く」。`https` 以外は受け付けない（ホストは `127.0.0.1` で待ち、tailnet へは `tailscale serve` の HTTPS で出すため）。`remoru host token --link` のリンク（`…/#t=<token>`）を貼ってもよい。`#` 以降は保存せず、最初の読み込みにだけ付けて Web にトークンを保存させる。最初の読み込みが失敗したときは、ページが読めるまで「再試行」も `#` 以降を付けて開く
 - 接続先はアプリの `SharedPreferences` に置く（`#` 以降を除いた URL）。トークン・`remoru.ui` などは Web が `WebView` の localStorage に置く
 - 接続先と同じオリジン（スキーム・ホスト・ポート）の移動だけ `WebView` の中で開く。それ以外（AI の本文のリンク・プロバイダーのログインの URL・他のホストのリンク）は `ACTION_VIEW` で外のブラウザに渡す。`target="_blank"` も同じ（`setSupportMultipleWindows(false)`）
-- 本体のページが読めない（名前が引けない・つながらない・TLS の誤り）ときは、`WebView` を隠して理由と「再試行」「接続先を変える」を出す。TLS の誤りは通さない（`onReceivedSslError` は既定のまま取り消す）
+- 本体のページが読めない（名前が引けない・つながらない・TLS の誤り）ときは、`WebView` を隠して理由と「再試行」「接続先を変える」を出す。TLS の誤りは通さない（`onReceivedSslError` は既定のまま取り消す）。TLS の誤りと古い WebView の案内以外の通信エラーでエラー画面を出しているあいだに、アプリへ戻った（`onResume`）ときや端末のネットワーク・VPN の状態が変わった（`ConnectivityManager.NetworkCallback`）ときは、自動で再読み込みを試みる
+- バックグラウンドから戻ったときや端末のネットワーク・VPN（Tailscale など）が切り替わったときは、`WebView` に `remoru:resume` イベントを送って Web の再接続・疎通確認をすぐ走らせる。バックグラウンド中に `WebView` のレンダラープロセスが OS に終了された（`onRenderProcessGone`）ときは、アプリを落とさず `WebView` を作り直して接続先を開き直す
 - 接続先を変えるのは、上の画面とランチャーのショートカット「接続先を変える」から
 - 画像の添付（`<input type="file">`）は `onShowFileChooser` で端末のファイル選択を開く。複数選んだ結果は `ClipData` に入る（`FileChooserParams.parseResult` は `data` しか見ない）ので、両方から取る
 - `WebView` の設定：JavaScript・DOM Storage を有効、ファイル・content の URL は読ませない、混在コンテンツは止める。画面の回転・キーボードで Activity を作り直さない（`configChanges`）。全バージョンで edge-to-edge（システムバーを透明）にして `WebView` を画面いっぱいに広げ、上下にアプリ側の帯を出さない。システムバーとディスプレイカットアウトの余白は CSS カスタムプロパティ（`--android-inset-*`）として Web に渡し、キーボード（IME）が出ているあいだは `WebView` の下マージンをキーボードの高さにして `--android-inset-bottom` を `0px` にする（接続先設定・エラー画面のネイティブパネルはシステムバーとキーボードの分だけ余白を空ける）。ライト・ダークの切り替え（`uiMode`）でも作り直さないので、アプリが描く部分の色とシステムバーのアイコン色は自分で塗り直す

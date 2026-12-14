@@ -9,6 +9,9 @@ import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
@@ -25,6 +28,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -51,6 +55,7 @@ import java.util.Locale
  */
 class MainActivity : Activity() {
 
+    private lateinit var rootLayout: FrameLayout
     private lateinit var webView: WebView
     private lateinit var setupPanel: View
     private lateinit var urlInput: EditText
@@ -67,6 +72,10 @@ class MainActivity : Activity() {
     /** 「再試行」で開く URL。トークン付きリンクの読み込みに失敗しても #t=… を失わないよう、ページが読めるまでは full のまま */
     private var retryUrl: String? = null
     private var mainFrameFailed = false
+    private var autoRetryError = false
+    private var wasPaused = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val networkTracker = NetworkChangeTracker()
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
     /**
@@ -109,8 +118,17 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        registerNetworkCallback()
+    }
+
     override fun onResume() {
         super.onResume()
+        if (wasPaused) {
+            wasPaused = false
+            onConnectivityOrResume()
+        }
         // 「提供元不明のアプリ」を許可して戻ってきたら、続けて入れる
         val pending = pendingUpdate
         if (pending != null && packageManager.canRequestPackageInstalls()) {
@@ -119,6 +137,16 @@ class MainActivity : Activity() {
         } else {
             checkForUpdate()
         }
+    }
+
+    override fun onPause() {
+        wasPaused = true
+        super.onPause()
+    }
+
+    override fun onStop() {
+        unregisterNetworkCallback()
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -174,6 +202,7 @@ class MainActivity : Activity() {
         errorPanel = buildErrorPanel()
 
         return FrameLayout(this).apply {
+            rootLayout = this
             paperViews += this
             addView(webView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(setupPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -344,7 +373,9 @@ class MainActivity : Activity() {
         title: Int = R.string.android_loadFailed,
         hint: Int = R.string.android_loadFailedHint,
         offerWebViewUpdate: Boolean = false,
+        allowAutoRetry: Boolean = false,
     ) {
+        autoRetryError = allowAutoRetry
         errorTitle.text = getString(title)
         errorHint.text = getString(hint)
         updateWebView.visibility = if (offerWebViewUpdate) View.VISIBLE else View.GONE
@@ -393,6 +424,7 @@ class MainActivity : Activity() {
         hostUrl = base
         retryUrl = full
         mainFrameFailed = false
+        autoRetryError = false
         setupPanel.visibility = View.GONE
         errorPanel.visibility = View.GONE
         // Web は古い WebView では JavaScript の構文で止まり、何も出ない画面になる。開く前に断る
@@ -469,7 +501,7 @@ class MainActivity : Activity() {
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
                     mainFrameFailed = true
-                    showError(error.description)
+                    showError(error.description, allowAutoRetry = true)
                 }
             }
 
@@ -477,7 +509,7 @@ class MainActivity : Activity() {
                 // tailscale serve はホストが止まっていると 502 を返す
                 if (request.isForMainFrame && response.statusCode >= 500) {
                     mainFrameFailed = true
-                    showError("HTTP ${response.statusCode} ${response.reasonPhrase ?: ""}".trim())
+                    showError("HTTP ${response.statusCode} ${response.reasonPhrase ?: ""}".trim(), allowAutoRetry = true)
                 }
             }
 
@@ -486,7 +518,13 @@ class MainActivity : Activity() {
                 // TLS の誤りは通さない。取り消して理由を出す
                 handler.cancel()
                 mainFrameFailed = true
-                showError("TLS: ${error.url}")
+                showError("TLS: ${error.url}", allowAutoRetry = false)
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (view !== webView) return true
+                recreateWebView()
+                return true
             }
         }
         wv.webChromeClient = object : WebChromeClient() {
@@ -506,6 +544,109 @@ class MainActivity : Activity() {
                     false
                 }
             }
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        networkTracker.reset()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = cm.getNetworkCapabilities(network)
+                handleNetworkSnapshot(
+                    NetworkSnapshot(
+                        networkHandle = network.networkHandle,
+                        hasVpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true,
+                        validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
+                    ),
+                )
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                handleNetworkSnapshot(
+                    NetworkSnapshot(
+                        networkHandle = network.networkHandle,
+                        hasVpn = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                        validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                    ),
+                )
+            }
+
+            override fun onLost(network: Network) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) networkTracker.onLost(network.networkHandle)
+                }
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: RuntimeException) {
+            // 端末の制限などで登録できなくても通常の再接続で動かす
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        try {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+        } catch (_: RuntimeException) {
+            // 既に外れている場合は無視
+        }
+        networkTracker.reset()
+    }
+
+    private fun handleNetworkSnapshot(snapshot: NetworkSnapshot) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            if (networkTracker.onUpdate(snapshot)) {
+                onConnectivityOrResume()
+            }
+        }
+    }
+
+    /** フォアグラウンド復帰・ネットワーク変化時に、エラー画面なら自動再読込し、表示中なら Web へ通知する */
+    private fun onConnectivityOrResume() {
+        if (setupPanel.visibility == View.VISIBLE) return
+        if (errorPanel.visibility == View.VISIBLE) {
+            if (autoRetryError) {
+                val h = hostUrl
+                val r = retryUrl
+                if (h != null && r != null) open(h, r)
+            }
+            return
+        }
+        notifyWebResume()
+    }
+
+    private fun notifyWebResume() {
+        webView.evaluateJavascript("window.dispatchEvent(new Event('remoru:resume'))", null)
+    }
+
+    /** OS にレンダラープロセスを終了された WebView を作り直して接続先を開き直す */
+    private fun recreateWebView() {
+        if (isFinishing || isDestroyed) return
+        val old = webView
+        val lp = old.layoutParams as? FrameLayout.LayoutParams
+            ?: FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
+        paperViews.remove(old)
+        rootLayout.removeView(old)
+        old.destroy()
+
+        webView = WebView(this).apply {
+            paperViews += this
+            setBackgroundColor(getColor(R.color.paper))
+            configure(this)
+        }
+        rootLayout.addView(webView, 0, lp)
+        syncBack()
+
+        val h = hostUrl
+        val r = retryUrl ?: h
+        if (h != null && r != null && setupPanel.visibility != View.VISIBLE) {
+            open(h, r)
         }
     }
 

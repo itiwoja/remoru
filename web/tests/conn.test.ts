@@ -71,6 +71,8 @@ class FakeWebSocket implements WebSocketLike {
 const TEST_WELCOME_TIMEOUT_MS = 9_000;
 /** 同じく、生存の期限も他と見分けられる値にする */
 const TEST_IDLE_TIMEOUT_MS = 59_000;
+/** 同じく、疎通確認の期限も他と見分けられる値にする */
+const TEST_PROBE_TIMEOUT_MS = 4_500;
 
 class FakeScheduler implements Scheduler {
   private nextId = 1;
@@ -94,10 +96,13 @@ class FakeScheduler implements Scheduler {
     return this.tasks.size;
   }
 
-  /** 再接続の待ち時間だけ（conn.welcome の期限と生存の期限を除く） */
+  /** 再接続の待ち時間だけ（conn.welcome の期限・生存の期限・疎通確認の期限を除く） */
   reconnectDelays(): number[] {
     return this.scheduledDelays.filter(
-      (ms) => ms !== TEST_WELCOME_TIMEOUT_MS && ms !== TEST_IDLE_TIMEOUT_MS,
+      (ms) =>
+        ms !== TEST_WELCOME_TIMEOUT_MS &&
+        ms !== TEST_IDLE_TIMEOUT_MS &&
+        ms !== TEST_PROBE_TIMEOUT_MS,
     );
   }
 
@@ -108,6 +113,17 @@ class FakeScheduler implements Scheduler {
     this.tasks.delete(id);
     task.fn();
     return true;
+  }
+
+  runByDelay(ms: number): boolean {
+    for (const [id, task] of this.tasks.entries()) {
+      if (task.ms === ms) {
+        this.tasks.delete(id);
+        task.fn();
+        return true;
+      }
+    }
+    return false;
   }
 }
 
@@ -199,7 +215,13 @@ function setupClient(options: {
   sessionStorage?: MemoryStorage;
   activeSessionId?: string | null;
   lang?: Lang;
+  now?: () => number;
 } = {}) {
+  let currentNow = 1_000_000;
+  const nowFn = options.now ?? (() => currentNow);
+  const advanceNow = (ms: number) => {
+    currentNow += ms;
+  };
   const sockets: FakeWebSocket[] = [];
   const scheduler = new FakeScheduler();
   const location = options.location ?? makeLocation();
@@ -222,6 +244,8 @@ function setupClient(options: {
     scheduler,
     welcomeTimeoutMs: TEST_WELCOME_TIMEOUT_MS,
     idleTimeoutMs: TEST_IDLE_TIMEOUT_MS,
+    probeTimeoutMs: TEST_PROBE_TIMEOUT_MS,
+    now: nowFn,
     localStorage,
     sessionStorage,
     location,
@@ -238,6 +262,7 @@ function setupClient(options: {
     store,
     sockets,
     scheduler,
+    advanceNow,
     location,
     history,
     historyCalls,
@@ -525,6 +550,83 @@ describe("conn: 指数バックオフと切断状態", () => {
     sockets[1].emitClose();
     expect(client.retryNow()).toBe(false);
     expect(sockets).toHaveLength(2);
+  });
+
+  it("スリープ復帰などで実経過時間が idleTimeoutMs を超えていれば retryNow() で即座につなぎ直す", () => {
+    const { client, store, sockets, advanceNow } = setupClient();
+    client.connect("tok_sleep_resume");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(10));
+    expect(store.getState().phase).toBe("connected");
+
+    // Doze 中にタイマーが止まった想定で実時間だけ進める
+    advanceNow(TEST_IDLE_TIMEOUT_MS);
+    expect(client.retryNow()).toBe(true);
+    expect(sockets[0].closed).toBe(true);
+    expect(sockets).toHaveLength(2);
+    expect(store.getState().phase).toBe("disconnected");
+    expect(store.getState().reconnecting).toBe(true);
+  });
+
+  it("接続中に一定時間無通信で復帰したら conn.resync で疎通を確かめ、応答があれば維持し、無ければすぐつなぎ直す", () => {
+    const { client, store, sockets, scheduler, advanceNow } = setupClient();
+    client.connect("tok_probe");
+    sockets[0].emitOpen();
+    sockets[0].emitEnvelope(welcomeEnvelope(5));
+
+    // 3 秒以上経過して復帰 → conn.resync で疎通確認を送る
+    advanceNow(3_500);
+    expect(client.retryNow()).toBe(true);
+    expect(sockets).toHaveLength(1);
+    const probeEnv = sockets[0].sentEnvelopes().at(-1);
+    expect(probeEnv?.type).toBe("conn.resync");
+    expect(probeEnv?.data).toEqual({ lastSeq: 5 });
+
+    // 疎通確認の実行中は二重に送らない
+    expect(client.retryNow()).toBe(false);
+
+    // 応答が返れば接続を維持し、プローブタイマーは消える
+    sockets[0].emitEnvelope({
+      v: 1,
+      id: "h-probe-ok",
+      type: "conn.resync",
+      ref: probeEnv?.id ?? null,
+      seq: null,
+      data: null,
+      error: null,
+    });
+    expect(scheduler.runByDelay(TEST_PROBE_TIMEOUT_MS)).toBe(false);
+    expect(store.getState().phase).toBe("connected");
+    expect(sockets).toHaveLength(1);
+
+    // 再度ネットワーク変化で疎通確認を送り、応答が無ければ即座につなぎ直す
+    expect(client.retryNow({ networkChanged: true })).toBe(true);
+    expect(scheduler.runByDelay(TEST_PROBE_TIMEOUT_MS)).toBe(true);
+    expect(sockets[0].closed).toBe(true);
+    expect(sockets).toHaveLength(2);
+    expect(store.getState().phase).toBe("disconnected");
+  });
+
+  it("接続試行中（conn.welcome 待ち）に詰まっている状態で復帰・通信変化したら古いソケットを捨ててすぐやり直す", () => {
+    const { client, sockets, advanceNow } = setupClient();
+    client.connect("tok_stale_connecting");
+    expect(sockets).toHaveLength(1);
+
+    // 直後はデバウンスしてやり直さない
+    expect(client.retryNow({ networkChanged: true })).toBe(false);
+    expect(sockets).toHaveLength(1);
+
+    // 500ms 以上経過後のネットワーク変化でやり直す
+    advanceNow(600);
+    expect(client.retryNow({ networkChanged: true })).toBe(true);
+    expect(sockets[0].closed).toBe(true);
+    expect(sockets).toHaveLength(2);
+
+    // 通常の復帰でも 2 秒以上詰まっていればやり直す
+    advanceNow(2_100);
+    expect(client.retryNow()).toBe(true);
+    expect(sockets[1].closed).toBe(true);
+    expect(sockets).toHaveLength(3);
   });
 });
 

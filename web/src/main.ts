@@ -226,8 +226,9 @@ store.subscribe((state) => {
   filesUi?.setLang(state.lang);
 });
 
-// 通信が戻った・タブが見えたら、再接続の待ちを打ち切ってすぐつなぎ直す（docs/design/03_architecture.md「Web」）
-window.addEventListener("online", () => client.retryNow());
+// 通信が戻った・タブが見えた・Android アプリから復帰/ネットワーク変化の通知を受けたら、すぐつなぎ直す・疎通を確かめる（docs/design/03_architecture.md「Web」）
+window.addEventListener("online", () => client.retryNow({ networkChanged: true }));
+window.addEventListener("remoru:resume", () => client.retryNow({ networkChanged: true }));
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") client.retryNow();
 });
