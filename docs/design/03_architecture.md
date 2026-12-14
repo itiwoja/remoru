@@ -40,7 +40,7 @@ flowchart LR
 | 保存 | SQLite（`modernc.org/sqlite`。cgo なし）。[04](04_data.md) |
 | ID | ULID（`github.com/oklog/ulid/v2`） |
 | git | git CLI を子プロセスで呼ぶ（clone・worktree） |
-| ハーネス共通 | interface `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、その作業ディレクトリで使えるスラッシュコマンドの一覧、最新会話の再開、プロバイダーの一覧・登録・削除・ログイン。ハーネスを足すときはこれを1つ実装する |
+| ハーネス共通 | interface `Harness` でそろえる：実行の開始、イベント（本文・作業・ファイル編集・終了）の受け取り、中断、モデルと effort の一覧、その作業ディレクトリで使えるスラッシュコマンドの一覧、最新会話の再開、プロバイダーの一覧・登録・削除・ログイン、登録済みプロバイダーの使用量の取得。ハーネスを足すときはこれを1つ実装する |
 | Pi | `pi --mode rpc` を子プロセスで起動し、標準入出力の1行1JSONで話す。続きは `--session-id`。モデルは RPC の `get_available_models`（認証のあるプロバイダーのモデルだけが返る。名前は `name`）、effort は `--thinking`（モデルの `thinkingLevelMap`）。要約は同じ起動で RPC の `compact`（応答の `summary`・`tokensBefore`・`estimatedTokensAfter`）を送り、実行の途中の自動の要約は `compaction_end` イベントから `compaction` パートにする。ツールと MCP は Pi の設定（`~/.pi/agent`）に任せ、remoru からは引数で変えない（端末の `pi` と同じに動く）。MCP のサインインは今は端末の `pi` の `/mcp` で行う。設定ディレクトリはホストのユーザーの pi-config（`~/.pi/agent`）を、モデル・コマンドの一覧、会話の再開・実行のすべてで `--agent-dir` により明示する。ログインは Pi の CLI に機械向けの口が無いため、ホストに埋め込んだ小さな ESM のスクリプトを `node` で起動し、Pi のパッケージ（`pi` の実体から上へたどって `package.json` の名前で見つける）の SDK `ModelRuntime` の `login` を呼ぶ。スクリプトとホストは標準入出力の 1 行 1 JSON で話す（進み具合・入力の求めを出し、答えを受け取る）。ログインできるプロバイダーの一覧も同じスクリプトで取る |
 | Claude Code | `claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode bypassPermissions` を実行ごとに起動し、入力を標準入力で渡して 1 行 1 JSON を読む。続きは `--resume <会話 ID>`、effort は `--effort`。モデルは `claude -p --input-format stream-json --output-format stream-json --verbose` に `initialize` の control_request を 1 行送り、応答の `models[]` のうち `overflow` でも `default` でもないものを使う（`value` を `--model` に渡す ID、`displayName` に `Claude ` を付けて名前、`supportedEffortLevels` を effort にする。ログインしているアカウントで使えるものが返る）。要約は `/compact` を送る。最新の会話は `~/.claude/projects/<cwd>/` の一番新しい `.jsonl`。ログインは `claude auth login --claudeai|--console`（出た URL を画面へ中継し、貼ったコードを標準入力へ書く）、ログアウトは `claude auth logout` |
 | Antigravity | `agy --print= --input-format stream-json --output-format stream-json --dangerously-skip-permissions` を実行ごとに起動し、入力を標準入力の 1 行（`{"event":"user","message":{"content":…}}`）で渡して 1 行 1 JSON（`init`・`step_update`・`result`）を読む。続きは `--conversation <会話 ID>`、モデルは `agy models`（`ID<TAB>表示名`。表示名の末尾の `(High)` などの effort を外して名前にする）、effort は `--effort`。要約は `/compact`（`checkpoint` の段）。最新の会話は `~/.gemini/antigravity-cli/cache/last_conversations.json`。ログインは `agy login --no-browser`（Claude Code と同じく URL を中継してコードを書く）、ログアウトは `agy logout` |
@@ -66,7 +66,7 @@ flowchart LR
 | `host/internal/token` | ペアリングトークンの生成・保存・照合（`serve` と `token` が使う） |
 | `host/internal/dispatch` | 処理が共有する口：応答とイベントの送り先、実行の中断、セッションごとの開始と排他（巻き戻し・削除の最中に実行を始めさせない）、ファイルの変化の収集 |
 | `host/internal/session` | リクエストの振り分け（ディスパッチャ）、セッションごとの AI の取りまとめ、中断、履歴保存の指示 |
-| `host/internal/harness` | interface `Harness` と実装（下位パッケージ `pi`・`claudecode`・`antigravity`）、子プロセスの停止、`ai.models` / `ai.commands` / `ai.providers` / `ai.provider.*` / `ai.login.*` の処理 |
+| `host/internal/harness` | interface `Harness` と実装（下位パッケージ `pi`・`claudecode`・`antigravity`）、子プロセスの停止、`ai.models` / `ai.commands` / `ai.providers` / `ai.provider.*` / `ai.login.*` / `ai.usage` の処理 |
 | `host/internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
 | `host/internal/gitops` | clone・worktree・削除、失敗理由の整形 |
 | `host/internal/filesvc` | ファイルの読み書き、変更の監視、保存時の衝突判定 |
@@ -116,7 +116,7 @@ flowchart LR
 | `~/remoru/repos/` | リポジトリの既定保存先 | 0755 |
 | `/etc/systemd/system/remoru.service` | unit。`User=<実行者>`、`ExecStart=remoru host serve`、`Restart=on-failure` | — |
 
-- AI のクレデンシャルは remoru のデータに置かない。設定のプロバイダー登録とログイン（[01](01_requirements.md#ai-のプロバイダー登録)）はハーネスの保存先（Pi は `~/.pi/agent/auth.json`・`models.json`）に書く。ログインのトークンは Pi が書き、remoru は読まない。Claude Code は `claude auth login`、Antigravity は `agy login --no-browser` を子プロセスで動かし、出た URL を画面へ中継して、画面で貼ったコードを標準入力へ書く（共通の部品 `harness.CLILogin`）。トークンはハーネスが保存し、remoru は読まない。Claude Code のログインでは、ホストの画面でブラウザを開かせないよう `BROWSER`・`DISPLAY`・`WAYLAND_DISPLAY` を外す
+- AI のクレデンシャルは remoru のデータに置かない。設定のプロバイダー登録とログイン（[01](01_requirements.md#ai-のプロバイダー登録)）はハーネスの保存先（Pi は `~/.pi/agent/auth.json`・`models.json`）に書く。Claude Code は `claude auth login`、Antigravity は `agy login --no-browser` を子プロセスで動かし、出た URL を画面へ中継して、画面で貼ったコードを標準入力へ書く（共通の部品 `harness.CLILogin`）。トークンはハーネスが保存し、remoru が読むのは使用量取得（`ai.usage`）のためにホスト内から外部 API を呼ぶときだけとし、クライアントへは返さない。Claude Code のログインでは、ホストの画面でブラウザを開かせないよう `BROWSER`・`DISPLAY`・`WAYLAND_DISPLAY` を外す
 - `install` は実行者のログインシェルの `PATH` を unit の `Environment=PATH=` に書く。nvm や `~/.local/bin` に入れた CLI（pi・claude・agy）を systemd からも見つけるため
 - 待ち受けは `127.0.0.1:4649` と Tailscale の IPv4（`tailscale ip -4`）だけ。`0.0.0.0` では開かない。WebSocket は `/remoru`、それ以外のパスは Web の配信
 - 環境変数は次の3つと `PATH` だけ。`install` で `--port` / `--data-dir` を指定したら、unit の環境変数に書く
