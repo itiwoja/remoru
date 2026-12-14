@@ -19,6 +19,8 @@ export interface DeleteConfirmModalOptions {
   msg: (key: Key) => string;
   /** 切断中はホストへ送らず、そのことを出す。省略時は接続中とみなす */
   isConnected?: () => boolean;
+  /** 削除に成功したあと。サイドバーの一覧を取り直す */
+  onDeleted?: (target: DeleteTarget) => void | Promise<void>;
 }
 
 export function mountDeleteConfirmModal(options: DeleteConfirmModalOptions): DeleteConfirmModal {
@@ -64,7 +66,9 @@ export function mountDeleteConfirmModal(options: DeleteConfirmModalOptions): Del
         } else {
           await client.deleteWorktree?.({ sessionId: target.sessionId });
         }
+        const deleted = target;
         modals.close();
+        await options.onDeleted?.(deleted);
       } catch (err) {
         const body = extractErrorBody(err);
         setErrorText(errorEl, msg(errorMessageKey(body?.code)), body?.message);
