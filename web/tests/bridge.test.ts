@@ -1283,10 +1283,12 @@ describe("bridge.ts: ConnClient と UiClient のアダプタ", () => {
     const transport = new FakeTransport();
     const uiClient = createUiClient(transport);
 
-    const p = uiClient.listIssues!({ repoId: "r1", state: "closed", page: 2 });
-    expect(transport.sent[0]).toMatchObject({ type: "issue.list", data: { repoId: "r1", state: "closed", page: 2 } });
+    const p = uiClient.listIssues!({ repoIds: ["r1"], state: "closed", assignedToMe: true, page: 2 });
+    expect(transport.sent[0]).toMatchObject({ type: "issue.list", data: { repoIds: ["r1"], state: "closed", assignedToMe: true, page: 2 } });
     const summary = {
+      repoId: "r1",
       number: 7,
+      assignees: null,
       title: "t",
       state: "open",
       author: "octo",
@@ -1300,6 +1302,8 @@ describe("bridge.ts: ConnClient と UiClient のアダプタ", () => {
     const list = await p;
     expect(list.hasMore).toBe(true);
     expect(list.issues[0].labels).toEqual([]);
+    expect(list.issues[0].assignees).toEqual([]);
+    expect(list.totalCount).toBe(1);
 
     const g = uiClient.getIssue!({ repoId: "r1", number: 7 });
     expect(transport.sent[1]).toMatchObject({ type: "issue.get", data: { repoId: "r1", number: 7 } });

@@ -12,6 +12,9 @@
   <button class="rail-tab" id="railChat" type="button" aria-pressed="true">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
   </button>
+  <button class="rail-tab" id="railIssues" type="button" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5"/></svg>
+  </button>
   <span class="rail-space" aria-hidden="true"></span>
   <button class="rail-tab" id="railSettings" type="button">
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path transform="translate(1.5 1.5) scale(0.875)" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94L14.4 2.81c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
@@ -75,6 +78,37 @@
     </div>
   </div>
 </main>
+
+<!-- SCR-018: Issue（チャットとファイルの場所に出すページ） -->
+<section class="issues-page" id="issuesPage" aria-labelledby="issuesHeading" hidden>
+  <header class="issues-head">
+    <h1 id="issuesHeading"></h1>
+    <span class="issues-count" id="issuesCount" role="status"></span>
+    <button type="button" class="btn btn-ghost issues-refresh" id="issuesRefreshBtn"></button>
+  </header>
+  <div class="issues-filters">
+    <select class="field-select issues-repo" id="issuesRepoSelect"></select>
+    <div class="segmented issues-state" id="issuesStateSwitch" role="group">
+      <button type="button" data-state="open" aria-pressed="true" id="issuesStateOpen"></button>
+      <button type="button" data-state="closed" aria-pressed="false" id="issuesStateClosed"></button>
+    </div>
+    <button type="button" class="issues-mine" id="issuesMineBtn" aria-pressed="false"></button>
+  </div>
+  <div class="issues-body">
+    <div class="issues-list-col">
+      <div class="issue-list" id="issueList" role="list"></div>
+      <div class="issue-status" id="issueListStatus" role="status" hidden></div>
+      <button type="button" class="btn btn-ghost issue-more" id="issueMoreBtn" hidden></button>
+    </div>
+    <div class="issues-detail-col">
+      <div class="issue-detail-top">
+        <a class="btn btn-ghost issue-link" id="issueLink" target="_blank" rel="noopener noreferrer" hidden></a>
+      </div>
+      <div class="issue-detail" id="issueDetail"></div>
+      <div class="issue-status" id="issueDetailStatus" role="status" hidden></div>
+    </div>
+  </div>
+</section>
 
 <aside class="files" id="files" aria-labelledby="filesTitle">
   <div class="files-head">
@@ -280,37 +314,6 @@
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" id="deleteConfirmCancel"></button>
         <button type="button" class="btn btn-danger" id="deleteConfirmSubmit"></button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- SCR-018: Issue -->
-<div class="overlay" id="issueModal">
-  <div class="modal issue-modal" role="dialog" aria-modal="true" aria-labelledby="issueTitle">
-    <div class="modal-head">
-      <h2 id="issueTitle"></h2>
-      <button class="icon-btn modal-close" id="closeIssue" type="button">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
-    </div>
-    <div class="modal-body issue-body">
-      <div class="issue-list-view" id="issueListView">
-        <div class="segmented issue-state" id="issueStateSwitch" role="group">
-          <button type="button" data-state="open" aria-pressed="true" id="issueStateOpen"></button>
-          <button type="button" data-state="closed" aria-pressed="false" id="issueStateClosed"></button>
-        </div>
-        <div class="issue-list" id="issueList" role="list"></div>
-        <div class="issue-status" id="issueListStatus" role="status" hidden></div>
-        <button type="button" class="btn btn-ghost issue-more" id="issueMoreBtn" hidden></button>
-      </div>
-      <div class="issue-detail-view" id="issueDetailView" hidden>
-        <div class="issue-detail-top">
-          <button type="button" class="btn btn-ghost issue-back" id="issueBackBtn"></button>
-          <a class="btn btn-ghost issue-link" id="issueLink" target="_blank" rel="noopener noreferrer" hidden></a>
-        </div>
-        <div class="issue-detail" id="issueDetail"></div>
-        <div class="issue-status" id="issueDetailStatus" role="status" hidden></div>
       </div>
     </div>
   </div>

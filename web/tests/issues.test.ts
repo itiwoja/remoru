@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
 import type { IssueGetResponse, IssueListResponse, IssueSummary, RepoInfo } from "../src/protocol.gen";
-import { t } from "../src/core";
+import { ISSUES_STORAGE_KEY, t } from "../src/core";
 import { initUi, type UiClient, type UiController } from "../src/layout";
-import { isSafeIssueUrl } from "../src/layout/issue-modal";
+import { isSafeIssueUrl, loadIssueFilters } from "../src/layout/issues-page";
 
 function loadBody(): void {
   const match = indexHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
   document.body.innerHTML = (match ? match[1] : indexHtml).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  document.body.className = "";
   document.documentElement.lang = "ja";
 }
 
@@ -15,14 +16,18 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 }
 
-const repo: RepoInfo = { repoId: "r1", name: "remoru", defaultBranch: "main", harness: "pi", status: "ready" };
+const r1: RepoInfo = { repoId: "r1", name: "remoru", defaultBranch: "main", harness: "pi", status: "ready" };
+const r2: RepoInfo = { repoId: "r2", name: "web", defaultBranch: "main", harness: "pi", status: "ready" };
+const wip: RepoInfo = { repoId: "r3", name: "wip", defaultBranch: "", harness: "pi", status: "cloning" };
 
 function issue(number: number, extra: Partial<IssueSummary> = {}): IssueSummary {
   return {
+    repoId: "r1",
     number,
     title: `Issue ${number}`,
     state: "open",
     author: "octo",
+    assignees: [],
     labels: [],
     comments: 0,
     createdAt: "2026-12-01T00:00:00Z",
@@ -32,10 +37,16 @@ function issue(number: number, extra: Partial<IssueSummary> = {}): IssueSummary 
   };
 }
 
+const list = (issues: IssueSummary[], hasMore = false): IssueListResponse => ({
+  issues,
+  totalCount: issues.length,
+  hasMore,
+});
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const rows = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(".issue-row")];
 
-describe("SCR-018 Issue", () => {
+describe("SCR-018 Issue のページ", () => {
   let ui: UiController | null = null;
 
   beforeEach(() => {
@@ -49,90 +60,155 @@ describe("SCR-018 Issue", () => {
     document.body.innerHTML = "";
   });
 
-  function mount(client: UiClient, repos: RepoInfo[] = [repo]): void {
+  function mount(client: UiClient, repos: RepoInfo[] = [r1, r2]): void {
     ui = initUi({ client });
     ui.setConnected(true);
     ui.setRepos(repos);
   }
 
-  it("clone 済みのリポジトリの行にだけボタンを出し、押すと Open の 1 ページ目を読む", async () => {
+  it("レールのアイコンで開閉し、開くとチャットの代わりに出してすべてのリポジトリの Open を読む", async () => {
     const listIssues = vi.fn().mockResolvedValue({
-      issues: [issue(3, { comments: 2, labels: [{ name: "bug", color: "d73a4a" }, { name: "x", color: "red;" }] })],
+      issues: [
+        issue(3, {
+          comments: 2,
+          assignees: ["octo", "hubot"],
+          labels: [
+            { name: "bug", color: "d73a4a" },
+            { name: "x", color: "red;" },
+          ],
+        }),
+        issue(8, { repoId: "r2" }),
+      ],
+      totalCount: 41,
       hasMore: true,
     } satisfies IssueListResponse);
-    mount({ listIssues }, [repo, { ...repo, repoId: "r2", name: "wip", status: "cloning" }]);
+    mount({ listIssues }, [r1, r2, wip]);
 
-    const btns = [...document.querySelectorAll<HTMLButtonElement>("[data-issues]")];
-    expect(btns.map((b) => b.dataset.issues)).toEqual(["r1"]);
-    btns[0].click();
-    expect($("issueModal").classList.contains("open")).toBe(true);
-    expect($("issueTitle").textContent).toBe("remoru の Issue");
+    const rail = $<HTMLButtonElement>("railIssues");
+    expect(rail.hidden).toBe(false);
+    expect(rail.getAttribute("aria-pressed")).toBe("false");
+    rail.click();
+    expect(rail.getAttribute("aria-pressed")).toBe("true");
+    expect($("issuesPage").hidden).toBe(false);
+    expect(document.body.classList.contains("issues-open")).toBe(true);
     expect($("issueListStatus").textContent).toBe(t("ja", "issue.loading"));
     await flush();
 
-    expect(listIssues).toHaveBeenCalledWith({ repoId: "r1", state: "open", page: 1 });
-    expect($("issueListStatus").hidden).toBe(true);
-    const [row] = rows();
-    expect(row.querySelector(".issue-row-title")!.textContent).toBe("#3Issue 3");
-    expect(row.querySelector(".issue-comments")!.textContent).toBe("2");
-    const dots = [...row.querySelectorAll<HTMLElement>(".issue-label-dot")];
+    expect(listIssues).toHaveBeenCalledWith({ repoIds: [], state: "open", assignedToMe: false, page: 1 });
+    // clone 中のリポジトリは選択肢に出さない
+    const opts = [...$<HTMLSelectElement>("issuesRepoSelect").options].map((o) => o.textContent);
+    expect(opts).toEqual([t("ja", "issue.allRepos"), "remoru", "web"]);
+    expect($("issuesCount").textContent).toBe("41 件");
+    const [a, b] = rows();
+    expect(a.querySelector(".issue-row-title")!.textContent).toBe("#3Issue 3");
+    expect(a.querySelector(".issue-row-meta")!.textContent).toContain("remoru · octo ·");
+    expect(b.querySelector(".issue-row-meta")!.textContent).toContain("web · octo ·");
+    expect(a.querySelector(".issue-assignees")!.textContent).toBe("担当 octo, hubot");
+    expect(a.querySelector(".issue-comments")!.textContent).toBe("2");
+    const dots = [...a.querySelectorAll<HTMLElement>(".issue-label-dot")];
     expect(dots[0].style.background).not.toBe("");
-    // 不正な色は使わない
     expect(dots[1].style.background).toBe("");
-    expect($("issueMoreBtn").hidden).toBe(false);
+    expect($("issueDetailStatus").textContent).toBe(t("ja", "issue.selectHint"));
 
     // 続きのページは重なった分を落として足す
-    listIssues.mockResolvedValueOnce({ issues: [issue(3), issue(2)], hasMore: false });
+    listIssues.mockResolvedValueOnce(list([issue(8, { repoId: "r2" }), issue(2)]));
     $("issueMoreBtn").click();
     await flush();
-    expect(listIssues).toHaveBeenLastCalledWith({ repoId: "r1", state: "open", page: 2 });
-    expect(rows().map((r) => r.dataset.number)).toEqual(["3", "2"]);
+    expect(listIssues).toHaveBeenLastCalledWith({ repoIds: [], state: "open", assignedToMe: false, page: 2 });
+    expect(rows().map((r) => `${r.dataset.repo}#${r.dataset.number}`)).toEqual(["r1#3", "r2#8", "r1#2"]);
     expect($("issueMoreBtn").hidden).toBe(true);
+
+    rail.click();
+    expect($("issuesPage").hidden).toBe(true);
+    expect(document.body.classList.contains("issues-open")).toBe(false);
+    expect(rail.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("Closed に切り替えると読み直し、古い応答は捨てる。空なら案内を出す", async () => {
-    let resolveOpen!: (v: IssueListResponse) => void;
+  it("リポジトリ・状態・自分にアサインで絞り込み、ブラウザに覚える。古い応答は捨てる", async () => {
+    let resolveFirst!: (v: IssueListResponse) => void;
     const listIssues = vi
       .fn()
-      .mockReturnValueOnce(new Promise<IssueListResponse>((r) => (resolveOpen = r)))
-      .mockResolvedValueOnce({ issues: [], hasMore: false });
+      .mockReturnValueOnce(new Promise<IssueListResponse>((r) => (resolveFirst = r)))
+      .mockResolvedValue(list([]));
     mount({ listIssues });
-    ui!.openIssueModal("r1");
-    $("issueStateClosed").click();
-    expect($("issueStateClosed").getAttribute("aria-pressed")).toBe("true");
-    await flush();
-    resolveOpen({ issues: [issue(1)], hasMore: false });
-    await flush();
+    ui!.openIssuesPage();
 
-    expect(listIssues).toHaveBeenLastCalledWith({ repoId: "r1", state: "closed", page: 1 });
+    const select = $<HTMLSelectElement>("issuesRepoSelect");
+    select.value = "r2";
+    select.dispatchEvent(new Event("change"));
+    await flush();
+    resolveFirst(list([issue(1)]));
+    await flush();
     expect(rows()).toHaveLength(0);
     expect($("issueListStatus").textContent).toBe(t("ja", "issue.empty"));
+    expect(listIssues).toHaveBeenLastCalledWith({ repoIds: ["r2"], state: "open", assignedToMe: false, page: 1 });
+
+    $("issuesStateClosed").click();
+    await flush();
+    expect(listIssues).toHaveBeenLastCalledWith({ repoIds: ["r2"], state: "closed", assignedToMe: false, page: 1 });
+
+    const mine = $<HTMLButtonElement>("issuesMineBtn");
+    mine.click();
+    await flush();
+    expect(mine.getAttribute("aria-pressed")).toBe("true");
+    expect(listIssues).toHaveBeenLastCalledWith({ repoIds: ["r2"], state: "closed", assignedToMe: true, page: 1 });
+
+    expect(JSON.parse(localStorage.getItem(ISSUES_STORAGE_KEY)!)).toEqual({ repoId: "r2", state: "closed", mine: true });
+    expect(loadIssueFilters()).toEqual({ repoId: "r2", state: "closed", mine: true });
   });
 
-  it("行を押すと本文とコメントを Markdown として描き、HTML は解釈しない。一覧に戻れる", async () => {
-    const listIssues = vi.fn().mockResolvedValue({ issues: [issue(5)], hasMore: false });
+  it("サイドバーの行のボタンはそのリポジトリに絞って開く。ワークツリーを選ぶとチャットに戻る", async () => {
+    const listIssues = vi.fn().mockResolvedValue(list([]));
+    mount({ listIssues, listWorktrees: vi.fn().mockResolvedValue([]) });
+    const btn = document.querySelector<HTMLButtonElement>('[data-issues="r2"]')!;
+    btn.click();
+    await flush();
+    expect($("issuesPage").hidden).toBe(false);
+    expect($<HTMLSelectElement>("issuesRepoSelect").value).toBe("r2");
+    expect(listIssues).toHaveBeenLastCalledWith({ repoIds: ["r2"], state: "open", assignedToMe: false, page: 1 });
+
+    await ui!.selectWorktree("r1", "main", null);
+    expect($("issuesPage").hidden).toBe(true);
+    expect($("railIssues").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("覚えていたリポジトリが消えていたら、すべてのリポジトリで読む", async () => {
+    localStorage.setItem(ISSUES_STORAGE_KEY, JSON.stringify({ repoId: "gone", state: "open", mine: false }));
+    const listIssues = vi.fn().mockResolvedValue(list([]));
+    mount({ listIssues });
+    ui!.openIssuesPage();
+    await flush();
+    expect(listIssues).toHaveBeenCalledWith({ repoIds: [], state: "open", assignedToMe: false, page: 1 });
+    expect($<HTMLSelectElement>("issuesRepoSelect").value).toBe("");
+  });
+
+  it("行を押すと右に本文とコメントを Markdown として描き、HTML は解釈しない", async () => {
+    const listIssues = vi.fn().mockResolvedValue(list([issue(5, { repoId: "r2" }), issue(6)]));
     const res: IssueGetResponse = {
-      issue: { ...issue(5, { state: "closed", title: "<b>bold</b>" }), body: "# 手順\n\n<img src=x onerror=alert(1)>" },
+      issue: {
+        ...issue(5, { repoId: "r2", state: "closed", title: "<b>bold</b>", assignees: ["octo"] }),
+        body: "# 手順\n\n<img src=x onerror=alert(1)>",
+      },
       comments: [{ author: "hubot", body: "**直しました**", createdAt: "2026-12-03T00:00:00Z" }],
       commentsTruncated: true,
     };
     const getIssue = vi.fn().mockResolvedValue(res);
     mount({ listIssues, getIssue });
-    ui!.openIssueModal("r1");
+    ui!.openIssuesPage();
     await flush();
     rows()[0].click();
-
-    expect($("issueListView").hidden).toBe(true);
-    expect($("issueDetailView").hidden).toBe(false);
-    expect(document.activeElement).toBe($("issueBackBtn"));
+    expect(rows()[0].getAttribute("aria-current")).toBe("true");
+    expect(rows()[1].hasAttribute("aria-current")).toBe(false);
+    expect($("issueDetailStatus").textContent).toBe(t("ja", "issue.loading"));
     await flush();
 
-    expect(getIssue).toHaveBeenCalledWith({ repoId: "r1", number: 5 });
+    expect(getIssue).toHaveBeenCalledWith({ repoId: "r2", number: 5 });
     const detail = $("issueDetail");
     expect(detail.querySelector(".issue-detail-title")!.textContent).toBe("#5<b>bold</b>");
     expect(detail.querySelector("b")).toBeNull();
     expect(detail.querySelector("img")).toBeNull();
     expect(detail.querySelector(".issue-badge")!.textContent).toBe(t("ja", "issue.stateClosed"));
+    expect(detail.querySelector(".issue-detail-repo")!.textContent).toBe("web");
     const posts = detail.querySelectorAll(".issue-post");
     expect(posts).toHaveLength(2);
     expect(posts[0].querySelector(".md h1")!.textContent).toBe("手順");
@@ -140,47 +216,63 @@ describe("SCR-018 Issue", () => {
     expect(detail.querySelector(".issue-note")!.textContent).toBe(t("ja", "issue.commentsTruncated"));
     expect($<HTMLAnchorElement>("issueLink").hidden).toBe(false);
     expect($<HTMLAnchorElement>("issueLink").href).toBe("https://github.com/o/r/issues/5");
-
-    $("issueBackBtn").click();
-    expect($("issueListView").hidden).toBe(false);
-    expect(document.activeElement).toBe(rows()[0]);
+    expect($("issueDetailStatus").hidden).toBe(true);
   });
 
-  it("ホストのエラーをコードごとの文言にし、ホストの文言は title にだけ出す", async () => {
-    const listIssues = vi.fn().mockRejectedValue({
-      code: "INVALID_PARAM",
-      message: "GitHub のリポジトリだけ対応しています",
-      details: null,
-    });
+  it("ホストのエラーを絞り込みから決めた文言にし、ホストの文言は title にだけ出す", async () => {
+    const invalid = { code: "INVALID_PARAM", message: "ホストの文言", details: null };
+    const listIssues = vi.fn().mockRejectedValue(invalid);
     mount({ listIssues });
-    ui!.openIssueModal("r1");
+    ui!.openIssuesPage();
     await flush();
     const status = $("issueListStatus");
-    expect(status.textContent).toBe(t("ja", "issue.notGitHub"));
-    expect(status.title).toBe("GitHub のリポジトリだけ対応しています");
+    expect(status.textContent).toBe(t("ja", "issue.noGitHubRepos"));
+    expect(status.title).toBe("ホストの文言");
     expect(status.dataset.error).toBe("true");
 
+    $("issuesMineBtn").click();
+    await flush();
+    expect(status.textContent).toBe(t("ja", "issue.needAuth"));
+
+    $("issuesMineBtn").click();
+    const select = $<HTMLSelectElement>("issuesRepoSelect");
+    select.value = "r1";
+    select.dispatchEvent(new Event("change"));
+    await flush();
+    expect(status.textContent).toBe(t("ja", "issue.notGitHub"));
+
     // 同じ状態をもう一度押すと読み直す
-    listIssues.mockResolvedValueOnce({ issues: [issue(1)], hasMore: false });
-    $("issueStateOpen").click();
+    listIssues.mockResolvedValueOnce(list([issue(1)]));
+    $("issuesStateOpen").click();
     await flush();
     expect(rows()).toHaveLength(1);
     expect(status.hidden).toBe(true);
   });
 
-  it("切断中は読まずに案内を出し、つながったら読む", async () => {
-    const listIssues = vi.fn().mockResolvedValue({ issues: [issue(1)], hasMore: false });
+  it("切断中は読まずに案内を出し、つながったら読む。「更新」で取り直す", async () => {
+    const listIssues = vi.fn().mockResolvedValue(list([issue(1)]));
     mount({ listIssues });
     ui!.setConnected(false);
-    ui!.openIssueModal("r1");
+    ui!.openIssuesPage();
     await flush();
     expect(listIssues).not.toHaveBeenCalled();
     expect($("issueListStatus").textContent).toBe(t("ja", "issue.offline"));
+    expect($<HTMLButtonElement>("issuesRefreshBtn").disabled).toBe(true);
 
     ui!.setConnected(true);
     await flush();
     expect(listIssues).toHaveBeenCalledTimes(1);
     expect(rows()).toHaveLength(1);
+
+    $("issuesRefreshBtn").click();
+    await flush();
+    expect(listIssues).toHaveBeenCalledTimes(2);
+  });
+
+  it("Issue を読めないクライアントではレールのアイコンを出さない", () => {
+    mount({});
+    expect($("railIssues").hidden).toBe(true);
+    expect(document.querySelector("[data-issues]")).toBeNull();
   });
 
   it("GitHub で開くのは https だけ", () => {

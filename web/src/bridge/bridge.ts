@@ -559,12 +559,20 @@ function defaultTimeoutForRequest(type: string): number {
 }
 
 function normalizeIssue<T extends IssueSummary>(issue: T): T {
-  return { ...issue, labels: Array.isArray(issue.labels) ? issue.labels : [] };
+  return {
+    ...issue,
+    labels: Array.isArray(issue.labels) ? issue.labels : [],
+    assignees: Array.isArray(issue.assignees) ? issue.assignees : [],
+  };
 }
 
 function normalizeIssueList(res: IssueListResponse | null): IssueListResponse {
   const issues = res && Array.isArray(res.issues) ? res.issues : [];
-  return { issues: issues.map(normalizeIssue), hasMore: Boolean(res?.hasMore) };
+  return {
+    issues: issues.map(normalizeIssue),
+    totalCount: typeof res?.totalCount === "number" ? res.totalCount : issues.length,
+    hasMore: Boolean(res?.hasMore),
+  };
 }
 
 function normalizeIssueGet(res: IssueGetResponse | null): IssueGetResponse {
