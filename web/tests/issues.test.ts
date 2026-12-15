@@ -158,6 +158,23 @@ describe("SCR-018 Issue のページ", () => {
     expect(loadIssueFilters()).toEqual({ kind: "issue", repoId: "r2", state: "closed", mine: true });
   });
 
+  it("一覧の行は、リポジトリで絞っているとリポジトリ名を省き、今年の日付は年を省く", async () => {
+    const year = new Date().getFullYear();
+    const listIssues = vi.fn().mockResolvedValue(
+      list([
+        issue(1, { repoId: "r2", updatedAt: `${year}-03-04T12:00:00Z` }),
+        issue(2, { repoId: "r2", updatedAt: "2001-03-04T12:00:00Z" }),
+      ]),
+    );
+    mount({ listIssues });
+    document.querySelector<HTMLButtonElement>('[data-issues="r2"]')!.click();
+    await flush();
+    const [a, b] = rows().map((r) => r.querySelector(".issue-row-meta")!.textContent!);
+    expect(a.startsWith("octo · ")).toBe(true);
+    expect(a).not.toContain(String(year));
+    expect(b).toContain("2001");
+  });
+
   it("サイドバーの行のボタンはそのリポジトリに絞って開く。ワークツリーを選ぶとチャットに戻る", async () => {
     const listIssues = vi.fn().mockResolvedValue(list([]));
     mount({ listIssues, listWorktrees: vi.fn().mockResolvedValue([]) });

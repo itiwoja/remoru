@@ -374,6 +374,18 @@ export function mountIssuesPage(options: IssuesPageOptions): IssuesPage {
     });
   }
 
+  /** 一覧の日付（今年なら年を省く） */
+  function formatShortDate(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    const thisYear = d.getFullYear() === new Date().getFullYear();
+    return d.toLocaleDateString(options.getLang(), {
+      ...(thisYear ? {} : { year: "numeric" }),
+      month: "short",
+      day: "numeric",
+    });
+  }
+
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
     const e = document.createElement(tag);
     e.className = cls;
@@ -443,6 +455,7 @@ export function mountIssuesPage(options: IssuesPageOptions): IssuesPage {
   }
 
   function renderList(): void {
+    const listRepoId = effectiveRepoId();
     const rows = issues.map((issue) => {
       const item = el("div", "issue-item");
       item.setAttribute("role", "listitem");
@@ -460,20 +473,20 @@ export function mountIssuesPage(options: IssuesPageOptions): IssuesPage {
       const title = el("span", "issue-row-title");
       title.append(el("span", "issue-num", `#${issue.number}`), document.createTextNode(issue.title));
       main.append(title);
+      // ラベル・作成者と更新日・担当を 1 行にまとめる（狭いときだけ折り返す）
+      const sub = el("span", "issue-row-sub");
       const labels = labelsEl(issue.labels);
-      if (labels) main.append(labels);
-      const meta = el(
-        "span",
-        "issue-row-meta",
-        formatTemplate(msg("issue.updated"), {
-          repo: repoName(issue.repoId),
-          author: issue.author,
-          time: formatDate(issue.updatedAt, false),
-        }),
-      );
-      main.append(meta);
+      if (labels) sub.append(labels);
+      const metaParts = [
+        // リポジトリで絞っているときは、どの行も同じなので出さない
+        ...(listRepoId === null ? [repoName(issue.repoId)] : []),
+        issue.author,
+        formatTemplate(msg("issue.updated"), { time: formatShortDate(issue.updatedAt) }),
+      ].filter((p) => p !== "");
+      sub.append(el("span", "issue-row-meta", metaParts.join(" · ")));
       const assignees = assigneesEl(issue.assignees);
-      if (assignees) main.append(assignees);
+      if (assignees) sub.append(assignees);
+      main.append(sub);
       row.append(main);
 
       if (issue.comments > 0) {

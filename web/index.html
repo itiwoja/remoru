@@ -108,16 +108,16 @@
 <!-- SCR-018: Issue（チャットとファイルの場所に出すページ） -->
 <section class="issues-page" id="issuesPage" aria-labelledby="issuesHeading" hidden>
   <header class="issues-head">
-    <h1 id="issuesHeading"></h1>
+    <h1 id="issuesHeading" class="sr-only"></h1>
+    <div class="issues-tabs" id="issuesKindSwitch" role="group">
+      <button type="button" data-kind="issue" aria-pressed="true" id="issuesKindIssue"></button>
+      <button type="button" data-kind="pull" aria-pressed="false" id="issuesKindPull"></button>
+    </div>
     <span class="issues-count" id="issuesCount" role="status"></span>
     <button type="button" class="btn btn-ghost issues-refresh" id="issuesRefreshBtn"></button>
     <button type="button" class="btn btn-primary issues-new" id="issuesNewBtn"></button>
   </header>
   <div class="issues-filters">
-    <div class="segmented issues-kind" id="issuesKindSwitch" role="group">
-      <button type="button" data-kind="issue" aria-pressed="true" id="issuesKindIssue"></button>
-      <button type="button" data-kind="pull" aria-pressed="false" id="issuesKindPull"></button>
-    </div>
     <select class="field-select issues-repo" id="issuesRepoSelect"></select>
     <div class="segmented issues-state" id="issuesStateSwitch" role="group">
       <button type="button" data-state="open" aria-pressed="true" id="issuesStateOpen"></button>

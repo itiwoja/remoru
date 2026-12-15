@@ -132,7 +132,7 @@
   "issue.more": "Load more",
   "issue.openOnGitHub": "Open on GitHub",
   "issue.noBody": "No description provided.",
-  "issue.updated": "{repo} · {author} · updated {time}",
+  "issue.updated": "updated {time}",
   "issue.opened": "{author} opened on {time}",
   "issue.commentCount": "{count} comments",
   "issue.commentsTruncated": "Showing only the first 100 comments",

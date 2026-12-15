@@ -684,8 +684,16 @@
   body.issues-open .main, body.issues-open .files, body.issues-open .rail-right, body.issues-open .files-btn { display: none; }
   .issues-page { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
   .issues-page[hidden] { display: none; }
-  .issues-head { display: flex; align-items: center; gap: 12px; padding: 16px 20px 10px; }
-  .issues-head h1 { margin: 0; font-size: 20px; font-weight: 600; }
+  .issues-head { display: flex; align-items: center; gap: 12px; padding: 12px 20px 10px; }
+  /* 種類（Issue / PR）は見出しを兼ねたタブ。選んでいる方を濃い字と下線で示す */
+  .issues-tabs { display: flex; align-items: stretch; gap: 18px; min-width: 0; }
+  .issues-tabs button {
+    padding: 4px 2px; border-bottom: 2px solid transparent; border-radius: 0;
+    font-size: 19px; font-weight: 600; color: var(--text-3); white-space: nowrap; transition: color .15s, border-color .15s;
+  }
+  .issues-tabs button:hover { color: var(--text-2); }
+  .issues-tabs button[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .issues-count { font-size: 14px; color: var(--text-3); font-variant-numeric: tabular-nums; }
   .issues-refresh { margin-left: auto; padding: 4px 12px; font-size: 14.5px; }
   .issues-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 20px 14px; border-bottom: 1px solid var(--border); }
@@ -710,7 +718,8 @@
   .issue-row[aria-current="true"] { border-color: var(--accent-line); background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
   .issue-row > svg { flex: none; width: 15px; height: 15px; margin-top: 4px; color: var(--add); }
   .issue-row[data-state="closed"] > svg { color: var(--text-3); }
-  .issue-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .issue-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .issue-row-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
   .issue-row-title { font-size: 15.5px; color: var(--text); overflow-wrap: anywhere; }
   .issue-num { color: var(--text-3); font-variant-numeric: tabular-nums; margin-right: 6px; }
   .issue-row-meta, .issue-assignees { font-size: 13.5px; color: var(--text-3); overflow-wrap: anywhere; }
@@ -746,7 +755,6 @@
   .issue-empty-body { padding: 10px 12px; color: var(--text-3); font-style: italic; }
   .issue-note { font-size: 14px; color: var(--text-3); }
   /* 種類の切り替え・起票 */
-  .issues-kind { width: 200px; }
   .issues-new { padding: 4px 14px; font-size: 14.5px; }
   .issues-new[hidden] { display: none; }
   .issues-new[aria-pressed="true"] { background: var(--accent-hover); }
@@ -1189,16 +1197,16 @@
      絞り込み（リポジトリ・Open / Closed・自分にアサイン）で issue.list を読み、左の一覧の行を押すと右に issue.get の本文とコメントを出す -->
 <section class="issues-page" id="issuesPage" aria-labelledby="issuesHeading" hidden>
   <header class="issues-head">
-    <h1 id="issuesHeading" data-i18n="issuePageTitle"></h1>
+    <h1 id="issuesHeading" class="sr-only" data-i18n="issuePageTitle"></h1>
+    <div class="issues-tabs" id="issuesKindSwitch" role="group">
+      <button type="button" data-kind="issue" aria-pressed="true" data-i18n="issueKindIssue"></button>
+      <button type="button" data-kind="pull" aria-pressed="false" data-i18n="issueKindPull"></button>
+    </div>
     <span class="issues-count" id="issuesCount"></span>
     <button type="button" class="btn btn-ghost issues-refresh" data-i18n="issueRefresh"></button>
     <button type="button" class="btn btn-primary issues-new" id="issuesNewBtn" aria-pressed="false" data-i18n="issueNew"></button>
   </header>
   <div class="issues-filters">
-    <div class="segmented issues-kind" id="issuesKindSwitch" role="group">
-      <button type="button" data-kind="issue" aria-pressed="true" data-i18n="issueKindIssue"></button>
-      <button type="button" data-kind="pull" aria-pressed="false" data-i18n="issueKindPull"></button>
-    </div>
     <select class="field-select issues-repo" id="issuesRepoSelect"></select>
     <div class="segmented issues-state" id="issuesStateSwitch" role="group">
       <button type="button" data-state="open" aria-pressed="true" data-i18n="issueStateOpen"></button>
@@ -1434,7 +1442,7 @@ const I18N = {
     issueMore: "さらに読み込む",
     issueSelectHint: "Issue かプルリクエストを選ぶと、ここに本文を出します",
     issueOpenOnGitHub: "GitHub で開く",
-    issueUpdated: "{repo} · {author} · {time} に更新",
+    issueUpdated: "{time} に更新",
     issueOpened: "{author} が {time} に作成",
     issueAssignees: "担当 {names}",
     issueNoBody: "本文はありません",
@@ -1627,7 +1635,7 @@ const I18N = {
     issueMore: "Load more",
     issueSelectHint: "Select an issue or pull request to read it here",
     issueOpenOnGitHub: "Open on GitHub",
-    issueUpdated: "{repo} · {author} · updated {time}",
+    issueUpdated: "updated {time}",
     issueOpened: "{author} opened on {time}",
     issueAssignees: "Assigned to {names}",
     issueNoBody: "No description provided.",
@@ -3682,6 +3690,8 @@ const fillT = (tpl, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replac
 const issueDate = (iso, withTime) => new Date(iso).toLocaleString(state.lang, { year: "numeric", month: "short", day: "numeric", ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}) });
 const issueLabels = (labels) => labels.length ? `<span class="issue-labels">${labels.map((l) => `<span class="issue-label"><span class="issue-label-dot" style="background:#${l.color}"></span>${esc(l.name)}</span>`).join("")}</span>` : "";
 const issueAssignees = (names) => names.length ? `<span class="issue-assignees">${esc(fillT(t("issueAssignees"), { names: names.join(", ") }))}</span>` : "";
+// 一覧の日付（今年なら年を省く）
+const issueShortDate = (iso) => { const d = new Date(iso); return d.toLocaleDateString(state.lang, { ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }), month: "short", day: "numeric" }); };
 const issueRepoName = (id) => (projects.find((p) => p.id === id) || {}).name || id;
 const issueKey = (i) => `${i.repo}#${i.number}`;
 function renderIssues() {
@@ -3700,9 +3710,7 @@ function renderIssues() {
     <div role="listitem"><button class="issue-row" data-key="${issueKey(i)}" data-state="${i.state}" data-kind="${i.kind}" ${issueState.selected === issueKey(i) ? 'aria-current="true"' : ""}>${i.kind === "pull" ? ICON_PULL : ICON_ISSUE}
       <span class="issue-row-main">
         <span class="issue-row-title"><span class="issue-num">#${i.number}</span>${esc(i.title)}</span>
-        ${issueLabels(i.labels)}
-        <span class="issue-row-meta">${esc(fillT(t("issueUpdated"), { repo: issueRepoName(i.repo), author: i.author, time: issueDate(i.updatedAt) }))}</span>
-        ${issueAssignees(i.assignees)}
+        <span class="issue-row-sub">${issueLabels(i.labels)}<span class="issue-row-meta">${esc([...(issueState.repo ? [] : [issueRepoName(i.repo)]), i.author, fillT(t("issueUpdated"), { time: issueShortDate(i.updatedAt) })].join(" · "))}</span>${issueAssignees(i.assignees)}</span>
       </span>
       ${i.comments ? `<span class="issue-comments">${ICON_COMMENT}${i.comments}</span>` : ""}
     </button></div>`).join("");

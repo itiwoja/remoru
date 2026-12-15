@@ -61,14 +61,16 @@
     flex: none; gap: 8px;
     padding: 4px max(12px, var(--safe-right)) 6px max(12px, var(--safe-left));
   }
-  .issues-head h1 { font-size: 18px; }
+  .issues-tabs { gap: 14px; }
+  .issues-tabs button { min-height: 40px; font-size: 17px; }
   .issues-refresh { min-height: 38px; padding: 4px 12px; font-size: 14px; }
   .issues-filters {
     flex: none; gap: 8px;
     padding: 0 max(12px, var(--safe-right)) 10px max(12px, var(--safe-left));
   }
-  .issues-repo { width: 100%; min-width: 0; max-width: none; flex: 1 1 100%; min-height: 40px; padding: 6px 10px; }
-  .issues-state { flex: 1 1 0; width: auto; min-width: 140px; }
+  /* 絞り込みは 1 行に並べ、入りきらないときだけリポジトリの下に折り返す */
+  .issues-repo { width: auto; min-width: 0; max-width: none; flex: 1 1 200px; min-height: 40px; padding: 6px 10px; }
+  .issues-state { flex: 0 1 180px; width: auto; min-width: 140px; }
   .issues-state button { min-height: 38px; padding: 4px 8px; font-size: 14px; }
   .issues-mine { flex: none; min-height: 40px; padding: 6px 12px; font-size: 14px; white-space: nowrap; }
   .issues-body { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
@@ -88,16 +90,16 @@
   }
   .issue-list { gap: 8px; }
   .issue-row {
-    min-height: 44px; padding: 12px; gap: 10px; border-radius: 12px;
+    min-height: 44px; padding: 10px 12px; gap: 10px; border-radius: 12px;
     touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   }
   @media (hover: none) {
     .issue-row:hover { background: var(--panel); }
   }
   .issue-row:active { background: var(--panel-2); }
-  .issue-row-main { gap: 5px; }
+  .issue-row-main { gap: 4px; }
   .issue-row-meta, .issue-assignees { font-size: 13px; line-height: 1.35; }
-  .issue-label { font-size: 12px; padding: 2px 8px; }
+  .issue-label { font-size: 12px; padding: 1px 7px; }
   .issue-more { min-height: 44px; }
   .issue-detail-top,
   .issue-detail-top:has(> .issue-link[hidden]) {
@@ -131,8 +133,6 @@
   .issue-post .md pre { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
   .issue-post .md table { display: block; overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
   .issue-post .md img { max-width: 100%; height: auto; }
-  .issues-kind { flex: 1 1 100%; width: auto; }
-  .issues-kind button { min-height: 38px; padding: 4px 8px; font-size: 14px; }
   .issues-new { min-height: 38px; padding: 4px 12px; font-size: 14px; }
   .issue-compose-input { font-size: 16px; }
   .issue-compose-actions .btn { min-height: 40px; }
@@ -225,8 +225,7 @@
   .settings-modal .usage-balance-line { font-size: 14px; }
   .issues-head { padding-top: 2px; padding-bottom: 4px; }
   .issues-filters { flex-wrap: nowrap; padding-bottom: 8px; }
-  .issues-kind { flex: none; width: 150px; }
-  .issues-kind button { min-height: 34px; }
+  .issues-tabs button { min-height: 34px; font-size: 16px; }
   .issues-repo { flex: 1 1 auto; width: auto; min-width: 140px; min-height: 36px; }
   .issues-state { flex: none; width: 160px; }
   .issues-state button { min-height: 34px; }

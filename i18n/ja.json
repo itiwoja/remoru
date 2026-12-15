@@ -132,7 +132,7 @@
   "issue.more": "さらに読み込む",
   "issue.openOnGitHub": "GitHub で開く",
   "issue.noBody": "本文はありません",
-  "issue.updated": "{repo} · {author} · {time} に更新",
+  "issue.updated": "{time} に更新",
   "issue.opened": "{author} が {time} に作成",
   "issue.commentCount": "コメント {count} 件",
   "issue.commentsTruncated": "コメントが多いため、古い順に 100 件だけを出しています",
