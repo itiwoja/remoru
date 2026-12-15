@@ -169,6 +169,16 @@ export function mountSettingsModal(options: SettingsModalOptions): SettingsModal
     applyTheme();
   });
 
+  // 画面の向きが変わるとボタンの大きさ・位置が変わるので、言語の切り替えの下地を合わせ直す
+  window.addEventListener(
+    "resize",
+    () => {
+      if (modals.active !== overlay || activeTab !== "general") return;
+      glide(langThumb, langSwitch.querySelector<HTMLElement>('[aria-pressed="true"]'), false);
+    },
+    { signal },
+  );
+
   forgetTokenBtn.addEventListener(
     "click",
     () => {
