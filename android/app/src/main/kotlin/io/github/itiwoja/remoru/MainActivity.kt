@@ -4,11 +4,16 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -17,7 +22,9 @@ import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -41,6 +48,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -83,7 +91,13 @@ class MainActivity : Activity() {
      * ライト・ダークが変わったら applyTheme で塗り直す
      */
     private val paperViews = mutableListOf<View>()
+    private val cardViews = mutableListOf<View>()
+    private val brandBadgeViews = mutableListOf<View>()
+    private val brandIconViews = mutableListOf<ImageView>()
     private val inkViews = mutableListOf<TextView>()
+    private val mutedViews = mutableListOf<TextView>()
+    private val primaryButtons = mutableListOf<Button>()
+    private val secondaryButtons = mutableListOf<Button>()
 
     // Web がドロワーなどを開いている間だけ、戻るを WebView に渡す（Android 13 以上）
     private var backCallback: Any? = null
@@ -253,9 +267,21 @@ class MainActivity : Activity() {
     private fun buildSetupPanel(): View {
         urlInput = EditText(this).apply {
             hint = getString(R.string.android_hostUrl)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_ACTION_GO
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             isSingleLine = true
+            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            minHeight = dp(52)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    if (urlError.visibility == View.VISIBLE) urlError.visibility = View.GONE
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
             setOnEditorActionListener { _, actionId, event ->
                 val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
                 if (actionId == EditorInfo.IME_ACTION_GO || enter) {
@@ -267,83 +293,154 @@ class MainActivity : Activity() {
             }
         }
         urlError = TextView(this).apply {
-            setTextColor(getColor(R.color.accent))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setLineSpacing(0f, 1.35f)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             visibility = View.GONE
         }
-        val open = Button(this).apply {
-            text = getString(R.string.android_open)
-            setOnClickListener { submitSetup() }
-        }
+        val open = actionButton(R.string.android_open, primary = true) { submitSetup() }
         return panel(
-            title(R.string.android_hostTitle),
-            body(getString(R.string.android_hostHint)),
-            urlInput,
-            urlError,
-            buttonRow(open),
+            title(R.string.android_hostTitle) to 18,
+            body(getString(R.string.android_hostHint)) to 8,
+            urlInput to 18,
+            urlError to 10,
+            buttonStack(open) to 16,
         )
     }
 
     private fun buildErrorPanel(): View {
-        errorDetail = body("")
-        val retry = Button(this).apply {
-            text = getString(R.string.android_retry)
-            setOnClickListener { val h = hostUrl; val r = retryUrl; if (h != null && r != null) open(h, r) }
-        }
-        val change = Button(this).apply {
-            text = getString(R.string.android_changeHost)
-            setOnClickListener { showSetup() }
-        }
-        updateWebView = Button(this).apply {
-            text = getString(R.string.android_updateWebView)
+        errorDetail = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setLineSpacing(0f, 1.35f)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setTextIsSelectable(true)
             visibility = View.GONE
-            setOnClickListener {
-                val pkg = WebView.getCurrentWebViewPackage()?.packageName ?: "com.google.android.webview"
-                openExternal(Uri.parse("https://play.google.com/store/apps/details?id=$pkg"))
-            }
+        }
+        val retry = actionButton(R.string.android_retry, primary = true) {
+            val h = hostUrl
+            val r = retryUrl
+            if (h != null && r != null) open(h, r)
+        }
+        val change = actionButton(R.string.android_changeHost, primary = false) { showSetup() }
+        updateWebView = actionButton(R.string.android_updateWebView, primary = true) {
+            val pkg = WebView.getCurrentWebViewPackage()?.packageName ?: "com.google.android.webview"
+            openExternal(Uri.parse("https://play.google.com/store/apps/details?id=$pkg"))
+        }.apply {
+            visibility = View.GONE
         }
         errorTitle = title(R.string.android_loadFailed)
         errorHint = body("")
-        return panel(errorTitle, errorHint, errorDetail, buttonRow(updateWebView, retry, change))
+        return panel(
+            errorTitle to 18,
+            errorHint to 8,
+            errorDetail to 14,
+            buttonStack(updateWebView, retry, change) to 20,
+        )
     }
 
-    private fun panel(vararg children: View): View {
-        val column = LinearLayout(this).apply {
+    private fun panel(vararg items: Pair<View, Int>): View {
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = dp(24)
             setPadding(pad, pad, pad, pad)
-            for (c in children) {
-                addView(c, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+            elevation = dp(2).toFloat()
+            cardViews += this
+            addView(brandHeader(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            for ((child, topDp) in items) {
+                addView(
+                    child,
+                    LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(topDp) },
+                )
             }
         }
-        // 広い画面でも読みやすい幅にして中央に置く
-        val holder = FrameLayout(this).apply {
-            addView(column, FrameLayout.LayoutParams(minOf(dp(560), resources.displayMetrics.widthPixels), WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+        // 広い画面や横向きでも読みやすい幅に収め、縦横ともに中央に置く
+        val holder = MaxWidthFrameLayout(this, dp(440)).apply {
+            addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            val outer = dp(20)
+            setPadding(outer, outer, outer, outer)
+            addView(holder, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         return ScrollView(this).apply {
             isFillViewport = true
+            isVerticalScrollBarEnabled = false
             paperViews += this
             visibility = View.GONE
-            addView(holder, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(container, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+    }
+
+    private fun brandHeader(): View {
+        val icon = ImageView(this).apply {
+            contentDescription = null
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            brandIconViews += this
+        }
+        val badge = FrameLayout(this).apply {
+            val pad = dp(4)
+            setPadding(pad, pad, pad, pad)
+            brandBadgeViews += this
+            addView(icon, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+        }
+        val name = TextView(this).apply {
+            text = getString(R.string.app_name)
+            inkViews += this
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(badge, LinearLayout.LayoutParams(dp(36), dp(36)))
+            addView(
+                name,
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(10) },
+            )
         }
     }
 
     private fun title(res: Int) = TextView(this).apply {
         text = getString(res)
         inkViews += this
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-        typeface = Typeface.DEFAULT_BOLD
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        setLineSpacing(0f, 1.25f)
     }
 
     private fun body(s: String) = TextView(this).apply {
         text = s
-        inkViews += this
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        mutedViews += this
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+        setLineSpacing(0f, 1.45f)
     }
 
-    private fun buttonRow(vararg buttons: Button) = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.END
-        for (b in buttons) addView(b, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+    private fun actionButton(res: Int, primary: Boolean, onClick: () -> Unit) = Button(this).apply {
+        text = getString(res)
+        isAllCaps = false
+        stateListAnimator = null
+        minHeight = dp(48)
+        minimumHeight = dp(48)
+        setPadding(dp(18), dp(12), dp(18), dp(12))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (primary) 16f else 15f)
+        typeface = Typeface.create("sans-serif-medium", if (primary) Typeface.BOLD else Typeface.NORMAL)
+        if (primary) primaryButtons += this else secondaryButtons += this
+        setOnClickListener { onClick() }
+    }
+
+    private fun buttonStack(vararg buttons: Button) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+        dividerDrawable = GradientDrawable().apply {
+            setSize(0, dp(10))
+            setColor(Color.TRANSPARENT)
+        }
+        for (button in buttons) {
+            addView(button, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
     }
 
     private fun showSetup() {
@@ -351,7 +448,9 @@ class MainActivity : Activity() {
         setupPanel.visibility = View.VISIBLE
         urlError.visibility = View.GONE
         syncBack()
-        urlInput.setText(prefs.getString(KEY_HOST_URL, null) ?: "")
+        val current = prefs.getString(KEY_HOST_URL, null) ?: ""
+        urlInput.setText(current)
+        urlInput.setSelection(current.length)
         urlInput.requestFocus()
     }
 
@@ -443,11 +542,52 @@ class MainActivity : Activity() {
 
     private fun applyTheme() {
         val paper = getColor(R.color.paper)
+        val panel = getColor(R.color.panel)
+        val panelAlt = getColor(R.color.panel_alt)
+        val border = getColor(R.color.border)
+        val borderStrong = getColor(R.color.border_strong)
         val ink = getColor(R.color.ink)
+        val inkMuted = getColor(R.color.ink_muted)
+        val inkHint = getColor(R.color.ink_hint)
+        val accent = getColor(R.color.accent)
+        val accentPressed = getColor(R.color.accent_pressed)
+        val accentText = getColor(R.color.accent_text)
+        val accentSoft = getColor(R.color.accent_soft)
+        val accentLine = getColor(R.color.accent_line)
+        val danger = getColor(R.color.danger)
+
         for (v in paperViews) v.setBackgroundColor(paper)
+        for (v in cardViews) v.background = roundedBox(panel, border, 16, 1)
+        for (v in brandBadgeViews) v.background = roundedBox(paper, border, 10, 1)
+        for (v in brandIconViews) v.setImageDrawable(getDrawable(R.drawable.ic_brand_mark))
         for (v in inkViews) v.setTextColor(ink)
+        for (v in mutedViews) v.setTextColor(inkMuted)
+
         urlInput.setTextColor(ink)
-        urlInput.setHintTextColor(ink and 0x00ffffff or 0x80000000.toInt())
+        urlInput.setHintTextColor(inkHint)
+        urlInput.textCursorDrawable = GradientDrawable().apply {
+            setSize(dp(2), 0)
+            setColor(accent)
+        }
+        urlInput.background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), roundedBox(paper, accent, 10, 2))
+            addState(intArrayOf(), roundedBox(paper, borderStrong, 10, 1))
+        }
+        urlError.setTextColor(danger)
+        urlError.background = roundedBox(accentSoft, accentLine, 8, 1)
+
+        errorDetail.setTextColor(inkMuted)
+        errorDetail.background = roundedBox(panelAlt, border, 10, 1)
+
+        for (b in primaryButtons) {
+            b.setTextColor(accentText)
+            b.background = rippleBox(accent, accentPressed, null, 10, 0)
+        }
+        for (b in secondaryButtons) {
+            b.setTextColor(ink)
+            b.background = rippleBox(panelAlt, borderStrong, borderStrong, 10, 1)
+        }
+
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             // Android 14 以下もシステムバーを透明にして、Web の背景をそのまま端まで見せる
             @Suppress("DEPRECATION")
@@ -461,6 +601,21 @@ class MainActivity : Activity() {
         val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (night) 0 else light, light)
     }
+
+    private fun roundedBox(fill: Int, stroke: Int?, radiusDp: Int, strokeDp: Int): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(fill)
+            if (stroke != null && strokeDp > 0) setStroke(dp(strokeDp), stroke)
+        }
+
+    private fun rippleBox(fill: Int, ripple: Int, stroke: Int?, radiusDp: Int, strokeDp: Int): RippleDrawable =
+        RippleDrawable(
+            ColorStateList.valueOf(ripple),
+            roundedBox(fill, stroke, radiusDp, strokeDp),
+            roundedBox(Color.WHITE, null, radiusDp, 0),
+        )
 
     // --- WebView ---
 
@@ -718,6 +873,19 @@ class MainActivity : Activity() {
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private class MaxWidthFrameLayout(context: Context, private val maxWidthPx: Int) : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val mode = MeasureSpec.getMode(widthMeasureSpec)
+            val size = MeasureSpec.getSize(widthMeasureSpec)
+            val constrained = if (mode != MeasureSpec.UNSPECIFIED && size > maxWidthPx) {
+                MeasureSpec.makeMeasureSpec(maxWidthPx, mode)
+            } else {
+                widthMeasureSpec
+            }
+            super.onMeasure(constrained, heightMeasureSpec)
+        }
+    }
 
     companion object {
         private const val PREFS = "remoru"

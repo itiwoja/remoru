@@ -1,5 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="paper">#201b17</color>
-    <color name="ink">#efe6d8</color>
+    <color name="panel">#2b251f</color>
+    <color name="panel_alt">#38302a</color>
+    <color name="border">#403832</color>
+    <color name="border_strong">#575046</color>
+    <color name="ink">#ece3d8</color>
+    <color name="ink_muted">#b8ab9e</color>
+    <color name="ink_hint">#877c71</color>
+    <color name="accent">#e85a20</color>
+    <color name="accent_pressed">#cf4a14</color>
+    <color name="accent_text">#ffffff</color>
+    <color name="accent_soft">#4a2c1c</color>
+    <color name="accent_line">#7a4527</color>
+    <color name="danger">#f06a5c</color>
 </resources>

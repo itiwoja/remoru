@@ -1,7 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- web の背景色と同じ色 -->
+    <!-- web の style.css と同じカラーパレット -->
     <color name="paper">#f6efe4</color>
-    <color name="ink">#2a1f19</color>
-    <color name="accent">#c9401a</color>
+    <color name="panel">#fcf8f1</color>
+    <color name="panel_alt">#ece2d3</color>
+    <color name="border">#e2d5c2</color>
+    <color name="border_strong">#d2c2ab</color>
+    <color name="ink">#1f1a17</color>
+    <color name="ink_muted">#5f5650</color>
+    <color name="ink_hint">#a0958d</color>
+    <color name="accent">#e85a20</color>
+    <color name="accent_pressed">#cf4a14</color>
+    <color name="accent_text">#ffffff</color>
+    <color name="accent_soft">#fadfcc</color>
+    <color name="accent_line">#f2b892</color>
+    <color name="danger">#d33a2c</color>
 </resources>
