@@ -13,10 +13,18 @@ import type {
   FileReadResponse,
   HarnessKind,
   HistMessage,
+  IssueAssignable,
+  IssueAssignableResponse,
+  IssueCommentCreate,
+  IssueCommentResponse,
+  IssueCreate,
+  IssueCreateResponse,
   IssueGet,
   IssueGetResponse,
   IssueList,
   IssueListResponse,
+  IssueSetAssignees,
+  IssueSetAssigneesResponse,
   RepoAdd,
   RepoAddResponse,
   RepoCloneProgress,
@@ -65,8 +73,16 @@ export interface UiClient {
   getUsage?: (req?: AiUsage) => Promise<AiUsageResponse>;
   /** リポジトリの GitHub の Issue の一覧（1 ページ） */
   listIssues?: (req: IssueList) => Promise<IssueListResponse>;
-  /** Issue の本文とコメント */
+  /** Issue の本文とコメント（プルリクエストならファイルとレビューも） */
   getIssue?: (req: IssueGet) => Promise<IssueGetResponse>;
+  /** Issue を起票する */
+  createIssue?: (req: IssueCreate) => Promise<IssueCreateResponse>;
+  /** Issue・プルリクエストにコメントする */
+  commentIssue?: (req: IssueCommentCreate) => Promise<IssueCommentResponse>;
+  /** 担当にできる人 */
+  listAssignable?: (req: IssueAssignable) => Promise<IssueAssignableResponse>;
+  /** 担当者を置き換える */
+  setAssignees?: (req: IssueSetAssignees) => Promise<IssueSetAssigneesResponse>;
 }
 
 export interface UiOptions {

@@ -73,7 +73,7 @@ flowchart LR
 | `host/internal/harness` | interface `Harness` と実装（下位パッケージ `pi`・`claudecode`・`antigravity`）、子プロセスの停止、`ai.models` / `ai.commands` / `ai.providers` / `ai.provider.*` / `ai.login.*` / `ai.usage` の処理 |
 | `host/internal/shell` | `!` の実行、末尾 10MB の保持、SIGINT、exit code |
 | `host/internal/gitops` | clone・worktree・削除、失敗理由の整形 |
-| `host/internal/issues` | `issue.*`：登録したリポジトリの GitHub の Issue を REST API で読む（認証は `GH_TOKEN`・`GITHUB_TOKEN`・`gh auth token`） |
+| `host/internal/issues` | `issue.*`：登録したリポジトリの GitHub の Issue とプルリクエストを REST API で読み、Issue の起票・コメント・担当を書く（認証は `GH_TOKEN`・`GITHUB_TOKEN`・`gh auth token`） |
 | `host/internal/filesvc` | ファイルの読み書き、変更の監視、保存時の衝突判定 |
 | `host/internal/store` | SQLite の読み書きと移行、`dump` / `export` / `verify` の読み取り |
 | `host/internal/utf8stream` | 区切りで割れて届くバイト列を UTF-8 の文字列にする（シェルと `export`） |
@@ -93,7 +93,7 @@ flowchart LR
 | `core/` | どの機能も使う土台：文言（`i18n`）、接続の状態（`state`）、メッセージとエラーの描画（`render`） |
 | `conn/` | WebSocket の接続・再接続・トークンと言語の保存、接続画面 |
 | `bridge/` | 要求と応答の対応づけ、イベントを各画面へ配る、シェルの履歴とライブ出力の突き合わせ |
-| `layout/` | 画面の骨組み：サイドバー（リポジトリ・ワークツリー・セッション）、設定（プロバイダーの登録を含む）、削除の確認、Issue のページ |
+| `layout/` | 画面の骨組み：サイドバー（リポジトリ・ワークツリー・セッション）、設定（プロバイダーの登録を含む）、削除の確認、Issue のページ（`issues-page.ts`。プルリクエストの差分とレビューは `pull-view.ts`） |
 | `chat/` | チャット：入力・送信・中断・モデル選択・巻き戻し、履歴の表示 |
 | `files/` | ファイル：ツリー・エディタ・差分・保存時の衝突 |
 | `shell/` | `!` の実行と出力 |

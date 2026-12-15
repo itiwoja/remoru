@@ -25,11 +25,20 @@ import type {
   HarnessKind,
   HistLoad,
   HistLoadResponse,
+  IssueAssignable,
+  IssueAssignableResponse,
+  IssueCommentCreate,
+  IssueCommentResponse,
+  IssueCreate,
+  IssueCreateResponse,
   IssueGet,
   IssueGetResponse,
   IssueList,
   IssueListResponse,
+  IssueSetAssignees,
+  IssueSetAssigneesResponse,
   IssueSummary,
+  PullDetail,
   HistMessage,
   RepoAdd,
   RepoAddResponse,
@@ -561,6 +570,7 @@ function defaultTimeoutForRequest(type: string): number {
 function normalizeIssue<T extends IssueSummary>(issue: T): T {
   return {
     ...issue,
+    kind: issue.kind === "pull" ? "pull" : "issue",
     labels: Array.isArray(issue.labels) ? issue.labels : [],
     assignees: Array.isArray(issue.assignees) ? issue.assignees : [],
   };
@@ -581,6 +591,18 @@ function normalizeIssueGet(res: IssueGetResponse | null): IssueGetResponse {
     issue: normalizeIssue({ ...res.issue, body: typeof res.issue.body === "string" ? res.issue.body : "" }),
     comments: Array.isArray(res.comments) ? res.comments : [],
     commentsTruncated: Boolean(res.commentsTruncated),
+    pull: res.pull ? normalizePull(res.pull) : null,
+  };
+}
+
+function normalizePull(p: PullDetail): PullDetail {
+  const arr = <T>(v: T[] | null | undefined): T[] => (Array.isArray(v) ? v : []);
+  return {
+    ...p,
+    requestedReviewers: arr(p.requestedReviewers),
+    files: arr(p.files).map((f) => ({ ...f, patch: typeof f.patch === "string" ? f.patch : "" })),
+    reviews: arr(p.reviews),
+    filesTruncated: Boolean(p.filesTruncated),
   };
 }
 
@@ -719,6 +741,28 @@ export function createUiClient(
 
     async getIssue(req: IssueGet): Promise<IssueGetResponse> {
       return normalizeIssueGet(await sendRequest<IssueGetResponse | null>("issue.get", req));
+    },
+
+    async createIssue(req: IssueCreate): Promise<IssueCreateResponse> {
+      const res = await sendRequest<IssueCreateResponse | null>("issue.create", req);
+      if (!res?.issue) throw new Error("issue.create: no issue");
+      return { issue: normalizeIssue(res.issue) };
+    },
+
+    async commentIssue(req: IssueCommentCreate): Promise<IssueCommentResponse> {
+      const res = await sendRequest<IssueCommentResponse | null>("issue.comment", req);
+      if (!res?.comment) throw new Error("issue.comment: no comment");
+      return res;
+    },
+
+    async listAssignable(req: IssueAssignable): Promise<IssueAssignableResponse> {
+      const res = await sendRequest<IssueAssignableResponse | null>("issue.assignable", req);
+      return { logins: Array.isArray(res?.logins) ? res.logins : [] };
+    },
+
+    async setAssignees(req: IssueSetAssignees): Promise<IssueSetAssigneesResponse> {
+      const res = await sendRequest<IssueSetAssigneesResponse | null>("issue.setAssignees", req);
+      return { assignees: Array.isArray(res?.assignees) ? res.assignees : [] };
     },
 
     async listRepos(): Promise<RepoInfo[]> {

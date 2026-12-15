@@ -745,6 +745,59 @@
   .issue-post .md p { white-space: normal; }
   .issue-empty-body { padding: 10px 12px; color: var(--text-3); font-style: italic; }
   .issue-note { font-size: 14px; color: var(--text-3); }
+  /* 種類の切り替え・起票 */
+  .issues-kind { width: 200px; }
+  .issues-new { padding: 4px 14px; font-size: 14.5px; }
+  .issues-new[hidden] { display: none; }
+  .issues-new[aria-pressed="true"] { background: var(--accent-hover); }
+  .issue-row[data-kind="pull"][data-state="closed"] > svg { color: var(--text-3); }
+  .issue-badge[data-state="merged"] { color: var(--accent); }
+  .issue-badge[data-state="draft"] { color: var(--text-3); }
+  /* 担当の変更 */
+  .issue-assignee-wrap { display: flex; flex-direction: column; gap: 6px; }
+  .issue-assignee-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .issue-small-btn { padding: 2px 10px; font-size: 13.5px; }
+  .issue-assignee-editor { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+  .issue-assignee-list { display: flex; flex-wrap: wrap; gap: 6px 14px; max-height: 200px; overflow-y: auto; }
+  .issue-assignee-option { display: inline-flex; align-items: center; gap: 6px; font-size: 14.5px; color: var(--text-2); cursor: pointer; }
+  /* コメント・レビュー・起票の入力欄 */
+  .issue-compose { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+  .issue-compose-input { width: 100%; min-height: 96px; font-size: 15px; }
+  .issue-compose-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+  .issue-compose-actions .btn { padding: 5px 14px; font-size: 14.5px; }
+  .issue-compose-error { flex: 1; min-width: 0; font-size: 14px; color: var(--del); overflow-wrap: anywhere; }
+  .issue-compose-error:empty { visibility: hidden; }
+  .issue-create { gap: 12px; margin-top: 0; }
+  .issue-create .issue-compose-input { min-height: 200px; }
+  .issue-field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--text-2); }
+  .issue-field .field-select { max-width: 320px; }
+  /* プルリクエスト */
+  .pull-meta { gap: 6px 12px; }
+  .pull-branches { font: 13.5px var(--mono); padding: 1px 8px; border-radius: 6px; background: var(--code-bg); border: 1px solid var(--border); color: var(--text-2); overflow-wrap: anywhere; }
+  .pull-stats { font-variant-numeric: tabular-nums; }
+  .pull-section { display: flex; flex-direction: column; gap: 6px; }
+  .pull-section-title { margin: 6px 0 0; font-size: 15px; font-weight: 600; color: var(--text-2); }
+  .pull-review-state { margin-left: 8px; padding: 0 8px; border-radius: 999px; border: 1px solid currentColor; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+  .pull-review-state[data-state="approved"] { color: var(--add); }
+  .pull-review-state[data-state="changes_requested"] { color: var(--del); }
+  .pull-review .issue-empty-body { display: none; }
+  .pull-file { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); overflow: hidden; }
+  .pull-file-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font: 14px var(--mono); cursor: pointer; list-style: none; }
+  .pull-file-head::-webkit-details-marker { display: none; }
+  .pull-file-head:hover { background: var(--panel-2); }
+  .pull-file[open] > .pull-file-head { border-bottom: 1px solid var(--border); }
+  .pull-file-status { flex: none; font-size: 12px; color: var(--text-3); text-transform: uppercase; }
+  .pull-file-status[data-status="added"] { color: var(--add); }
+  .pull-file-status[data-status="removed"] { color: var(--del); }
+  .pull-file-path { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+  .pull-file-add { flex: none; color: var(--add); font-variant-numeric: tabular-nums; }
+  .pull-file-del { flex: none; color: var(--del); font-variant-numeric: tabular-nums; }
+  .pull-patch { margin: 0; padding: 4px 0; overflow-x: auto; font: 13.5px/1.5 var(--mono); background: var(--code-bg); }
+  .pull-line { display: block; padding: 0 10px; white-space: pre; color: var(--text-2); }
+  .pull-line[data-kind="add"] { background: color-mix(in srgb, var(--add) 14%, transparent); color: var(--text); }
+  .pull-line[data-kind="del"] { background: color-mix(in srgb, var(--del) 14%, transparent); color: var(--text); }
+  .pull-line[data-kind="hunk"] { color: var(--text-3); background: var(--panel-2); }
+  .pull-nopatch { padding: 8px 12px; font-size: 14px; color: var(--text-3); }
   .settings-pane { min-width: 0; overflow-y: auto; }
   #pane-extensions { display: flex; flex-direction: column; }
   #pane-extensions[hidden] { display: none; }
@@ -1139,14 +1192,19 @@
     <h1 id="issuesHeading" data-i18n="issuePageTitle"></h1>
     <span class="issues-count" id="issuesCount"></span>
     <button type="button" class="btn btn-ghost issues-refresh" data-i18n="issueRefresh"></button>
+    <button type="button" class="btn btn-primary issues-new" id="issuesNewBtn" aria-pressed="false" data-i18n="issueNew"></button>
   </header>
   <div class="issues-filters">
+    <div class="segmented issues-kind" id="issuesKindSwitch" role="group">
+      <button type="button" data-kind="issue" aria-pressed="true" data-i18n="issueKindIssue"></button>
+      <button type="button" data-kind="pull" aria-pressed="false" data-i18n="issueKindPull"></button>
+    </div>
     <select class="field-select issues-repo" id="issuesRepoSelect"></select>
     <div class="segmented issues-state" id="issuesStateSwitch" role="group">
       <button type="button" data-state="open" aria-pressed="true" data-i18n="issueStateOpen"></button>
       <button type="button" data-state="closed" aria-pressed="false" data-i18n="issueStateClosed"></button>
     </div>
-    <button type="button" class="issues-mine" id="issuesMineBtn" aria-pressed="false" data-i18n="issueMine"></button>
+    <button type="button" class="issues-mine" id="issuesMineBtn" aria-pressed="false"></button>
   </div>
   <div class="issues-body">
     <div class="issues-list-col">
@@ -1372,14 +1430,38 @@ const I18N = {
     issueMine: "自分にアサイン",
     issueRefresh: "更新",
     issueCount: "{count} 件",
-    issueEmpty: "条件に合う Issue はありません",
+    issueEmpty: "条件に合うものはありません",
     issueMore: "さらに読み込む",
-    issueSelectHint: "Issue を選ぶと、ここに本文を出します",
+    issueSelectHint: "Issue かプルリクエストを選ぶと、ここに本文を出します",
     issueOpenOnGitHub: "GitHub で開く",
     issueUpdated: "{repo} · {author} · {time} に更新",
     issueOpened: "{author} が {time} に作成",
     issueAssignees: "担当 {names}",
     issueNoBody: "本文はありません",
+    issueKindIssue: "Issue",
+    issueKindPull: "PR",
+    issueNew: "起票",
+    issueNewTitle: "新しい Issue",
+    issueRepo: "リポジトリ",
+    issueTitleLabel: "タイトル",
+    issueBodyLabel: "本文（Markdown）",
+    issueSubmitCreate: "起票する",
+    issueCancel: "キャンセル",
+    issueCommentPlaceholder: "コメントを書く（Markdown）",
+    issueCommentSubmit: "コメントする",
+    issueEditAssignees: "担当を変更",
+    issueAssigneesNone: "担当なし",
+    issueSaveAssignees: "保存",
+    issueStateMerged: "Merged",
+    issueStateDraft: "Draft",
+    pullStats: "{files} ファイル · +{add} −{del}",
+    pullFiles: "変更されたファイル",
+    pullNoPatch: "差分を表示できません（バイナリか、大きすぎます）",
+    pullReviews: "レビュー",
+    pullReviewers: "レビュー依頼 {names}",
+    pullStateApproved: "承認",
+    pullStateChangesRequested: "変更を依頼",
+    pullStateCommented: "コメント",
     usageTitle: "プロバイダーの使用量",
     usageDesc: "登録しているプロバイダーのクォータとクレジット残高です。ホストが取得し、1 分ほど同じ結果を使います",
     usageRefresh: "更新",
@@ -1543,12 +1625,36 @@ const I18N = {
     issueCount: "{count} issues",
     issueEmpty: "No issues match the filters",
     issueMore: "Load more",
-    issueSelectHint: "Select an issue to read it here",
+    issueSelectHint: "Select an issue or pull request to read it here",
     issueOpenOnGitHub: "Open on GitHub",
     issueUpdated: "{repo} · {author} · updated {time}",
     issueOpened: "{author} opened on {time}",
     issueAssignees: "Assigned to {names}",
     issueNoBody: "No description provided.",
+    issueKindIssue: "Issues",
+    issueKindPull: "Pull requests",
+    issueNew: "New issue",
+    issueNewTitle: "New issue",
+    issueRepo: "Repository",
+    issueTitleLabel: "Title",
+    issueBodyLabel: "Description (Markdown)",
+    issueSubmitCreate: "Submit new issue",
+    issueCancel: "Cancel",
+    issueCommentPlaceholder: "Leave a comment (Markdown)",
+    issueCommentSubmit: "Comment",
+    issueEditAssignees: "Edit assignees",
+    issueAssigneesNone: "No one assigned",
+    issueSaveAssignees: "Save",
+    issueStateMerged: "Merged",
+    issueStateDraft: "Draft",
+    pullStats: "{files} files · +{add} −{del}",
+    pullFiles: "Files changed",
+    pullNoPatch: "No diff to show (binary or too large)",
+    pullReviews: "Reviews",
+    pullReviewers: "Review requested from {names}",
+    pullStateApproved: "Approved",
+    pullStateChangesRequested: "Changes requested",
+    pullStateCommented: "Commented",
     usageTitle: "Provider usage",
     usageDesc: "Quotas and credit balances of the providers you registered. The host fetches them and reuses the result for about a minute",
     usageRefresh: "Refresh",
@@ -1695,6 +1801,7 @@ const state = {
 const ICON_CHEV = `<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>`;
 const ICON_REPO = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/><path d="M9 7h6"/></svg>`;
 const ICON_ISSUE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5"/></svg>`;
+const ICON_PULL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v8M18 16V9a3 3 0 0 0-3-3h-4M13 3l-3 3 3 3"/></svg>`;
 const ICON_COMMENT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>`;
 const ICON_BRANCH = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10 7"/></svg>`;
 
@@ -3545,7 +3652,31 @@ const ISSUES = [
     comments: 1, createdAt: "2026-11-20T00:00:00Z", updatedAt: "2026-11-22T00:00:00Z", url: "https://github.com/example/web-frontend/issues/97",
     body: "<p>背景と文字の色が近い。</p>", commentList: [{ author: "itiwoja", createdAt: "2026-11-22T00:00:00Z", body: "<p>色を見直しました。</p>" }] },
 ];
-const issueState = { repo: "", state: "open", mine: false, selected: null };
+ISSUES.forEach((i) => { i.kind = "issue"; });
+// プルリクエスト：issue.get の pull の見本（差分は実機では 1 行ずつ文字列として描く）
+ISSUES.push(
+  { kind: "pull", repo: "web", number: 131, title: "ログイン画面で空欄を検証する", state: "open", author: "taro", assignees: ["taro"],
+    labels: [{ name: "bug", color: "d73a4a" }], comments: 1, createdAt: "2026-12-13T09:00:00Z", updatedAt: "2026-12-14T03:00:00Z",
+    url: "https://github.com/example/web-frontend/pull/131", reviewRequested: ["itiwoja"],
+    body: "<p>#128 を直します。<code>onSubmit</code> で空欄を見てエラーを出します。</p>",
+    commentList: [{ author: "hanako", createdAt: "2026-12-14T01:00:00Z", body: "<p>手元で確かめました。</p>" }],
+    pull: { base: "main", head: "fix/login-validation", draft: false, merged: false, additions: 18, deletions: 3, changedFiles: 2,
+      files: [
+        { path: "src/login/form.ts", status: "modified", additions: 14, deletions: 3,
+          patch: "@@ -21,9 +21,20 @@ export function mountLogin(root: HTMLElement) {\n   const form = root.querySelector(\"form\")!;\n-  form.addEventListener(\"submit\", () => {\n-    void login(user.value, pass.value);\n+  form.addEventListener(\"submit\", (e) => {\n+    e.preventDefault();\n+    if (!user.value || !pass.value) {\n+      showError(t(\"login.empty\"));\n+      return;\n+    }\n+    void login(user.value, pass.value);\n   });" },
+        { path: "src/login/logo.png", status: "added", additions: 0, deletions: 0, patch: "" },
+      ],
+      reviews: [{ author: "hanako", state: "approved", body: "", submittedAt: "2026-12-14T02:00:00Z" },
+        { author: "jiro", state: "changes_requested", body: "<p>パスワードだけ空のときのテストも足してください。</p>", submittedAt: "2026-12-14T03:00:00Z" }] } },
+  { kind: "pull", repo: "api", number: 60, title: "期限切れのトークンに 401 を返す", state: "open", author: "itiwoja", assignees: ["itiwoja"],
+    labels: [], comments: 0, createdAt: "2026-12-12T00:00:00Z", updatedAt: "2026-12-12T10:00:00Z",
+    url: "https://github.com/example/api-server/pull/60", reviewRequested: ["taro"], body: "<p>#54 を直します。</p>", commentList: [],
+    pull: { base: "main", head: "fix/expired-token", draft: true, merged: false, additions: 6, deletions: 1, changedFiles: 1,
+      files: [{ path: "auth/token.go", status: "modified", additions: 6, deletions: 1, patch: "@@ -40,3 +40,8 @@\n-\treturn nil, err\n+\tif errors.Is(err, ErrExpired) {\n+\t\treturn nil, ErrUnauthorized\n+\t}\n+\treturn nil, err" }],
+      reviews: [] } },
+);
+const ASSIGNABLE = ["itiwoja", "hanako", "taro", "jiro"];
+const issueState = { kind: "issue", repo: "", state: "open", mine: false, selected: null, creating: false, editAssignees: false };
 const fillT = (tpl, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, v), tpl);
 const issueDate = (iso, withTime) => new Date(iso).toLocaleString(state.lang, { year: "numeric", month: "short", day: "numeric", ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}) });
 const issueLabels = (labels) => labels.length ? `<span class="issue-labels">${labels.map((l) => `<span class="issue-label"><span class="issue-label-dot" style="background:#${l.color}"></span>${esc(l.name)}</span>`).join("")}</span>` : "";
@@ -3557,11 +3688,15 @@ function renderIssues() {
     projects.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
   $("issuesRepoSelect").value = issueState.repo;
   document.querySelectorAll("#issuesStateSwitch button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.state === issueState.state));
+  document.querySelectorAll("#issuesKindSwitch button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.kind === issueState.kind));
   $("issuesMineBtn").setAttribute("aria-pressed", issueState.mine);
-  const items = ISSUES.filter((i) => i.state === issueState.state && (!issueState.repo || i.repo === issueState.repo) && (!issueState.mine || i.assignees.includes(ME)));
+  $("issuesMineBtn").textContent = t("issueMine");
+  $("issuesMineBtn").hidden = issueState.kind === "pull";
+  $("issuesNewBtn").setAttribute("aria-pressed", issueState.creating);
+  const items = ISSUES.filter((i) => i.kind === issueState.kind && i.state === issueState.state && (!issueState.repo || i.repo === issueState.repo) && (issueState.kind === "pull" || !issueState.mine || i.assignees.includes(ME)));
   $("issuesCount").textContent = fillT(t("issueCount"), { count: items.length });
   $("issueList").innerHTML = items.map((i) => `
-    <div role="listitem"><button class="issue-row" data-key="${issueKey(i)}" data-state="${i.state}" ${issueState.selected === issueKey(i) ? 'aria-current="true"' : ""}>${ICON_ISSUE}
+    <div role="listitem"><button class="issue-row" data-key="${issueKey(i)}" data-state="${i.state}" data-kind="${i.kind}" ${issueState.selected === issueKey(i) ? 'aria-current="true"' : ""}>${i.kind === "pull" ? ICON_PULL : ICON_ISSUE}
       <span class="issue-row-main">
         <span class="issue-row-title"><span class="issue-num">#${i.number}</span>${esc(i.title)}</span>
         ${issueLabels(i.labels)}
@@ -3575,16 +3710,45 @@ function renderIssues() {
   $("issueMoreBtn").hidden = items.length < 3;
 
   const d = ISSUES.find((i) => issueKey(i) === issueState.selected);
-  $("issueDetailStatus").hidden = Boolean(d);
-  $("issueLink").hidden = !d;
+  $("issueDetailStatus").hidden = Boolean(d) || issueState.creating;
+  $("issueLink").hidden = !d || issueState.creating;
+  if (issueState.creating) {
+    // 起票の欄（詳細の場所に出す）
+    $("issueDetail").innerHTML = `<form class="issue-compose issue-create">
+      <h2 class="issue-detail-title">${esc(t("issueNewTitle"))}</h2>
+      <label class="issue-field"><span>${esc(t("issueRepo"))}</span><select class="field-select">${projects.map((p) => `<option value="${p.id}" ${p.id === issueState.repo ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+      <label class="issue-field"><span>${esc(t("issueTitleLabel"))}</span><input class="field-input" type="text" maxlength="256"></label>
+      <label class="issue-field"><span>${esc(t("issueBodyLabel"))}</span><textarea class="field-input issue-compose-input" rows="10"></textarea></label>
+      <div class="issue-compose-actions"><span class="issue-compose-error" role="alert"></span><button type="button" class="btn btn-ghost" data-action="cancel-create">${esc(t("issueCancel"))}</button><button type="submit" class="btn btn-primary">${esc(t("issueSubmitCreate"))}</button></div>
+    </form>`;
+    return;
+  }
   if (!d) { $("issueDetail").innerHTML = ""; return; }
-  const post = (author, at, body) => `<article class="issue-post"><div class="issue-post-head"><strong>${esc(author)}</strong> · ${esc(issueDate(at, true))}</div>${body ? `<div class="md">${body}</div>` : `<div class="issue-empty-body">${esc(t("issueNoBody"))}</div>`}</article>`;
+  const post = (author, at, body, extra = "") => `<article class="issue-post${extra ? " pull-review" : ""}"><div class="issue-post-head"><strong>${esc(author)}</strong> · ${esc(issueDate(at, true))}${extra}</div>${body ? `<div class="md">${body}</div>` : `<div class="issue-empty-body">${esc(t("issueNoBody"))}</div>`}</article>`;
   $("issueLink").href = d.url;
+  const p = d.pull;
+  const stateKey = p && p.merged ? "issueStateMerged" : d.state === "open" ? "issueStateOpen" : "issueStateClosed";
+  const badges = `<span class="issue-badge" data-state="${p && p.merged ? "merged" : d.state}">${esc(t(stateKey))}</span>` +
+    (p && p.draft ? `<span class="issue-badge" data-state="draft">${esc(t("issueStateDraft"))}</span>` : "");
+  const assigneeRow = `<div class="issue-assignee-wrap"><div class="issue-assignee-row">${issueAssignees(d.assignees) || `<span class="issue-assignees">${esc(t("issueAssigneesNone"))}</span>`}${issueState.editAssignees || p ? "" : `<button type="button" class="btn btn-ghost issue-small-btn" data-action="edit-assignees">${esc(t("issueEditAssignees"))}</button>`}</div>
+    ${issueState.editAssignees ? `<div class="issue-assignee-editor"><div class="issue-assignee-list">${ASSIGNABLE.map((n) => `<label class="issue-assignee-option"><input type="checkbox" value="${n}" ${d.assignees.includes(n) ? "checked" : ""}>${esc(n)}</label>`).join("")}</div>
+      <div class="issue-compose-actions"><span class="issue-compose-error" role="alert"></span><button type="button" class="btn btn-ghost" data-action="cancel-assignees">${esc(t("issueCancel"))}</button><button type="button" class="btn btn-primary" data-action="save-assignees">${esc(t("issueSaveAssignees"))}</button></div></div>` : ""}</div>`;
+  const reviewState = { approved: "pullStateApproved", changes_requested: "pullStateChangesRequested", commented: "pullStateCommented" };
+  const patch = (f) => f.patch
+    ? `<pre class="pull-patch">${f.patch.split("\n").map((l) => `<span class="pull-line" data-kind="${l.startsWith("@@") ? "hunk" : l[0] === "+" ? "add" : l[0] === "-" ? "del" : "ctx"}">${esc(l) || " "}</span>`).join("")}</pre>`
+    : `<div class="pull-nopatch">${esc(t("pullNoPatch"))}</div>`;
+  const pullParts = !p ? "" : `
+    ${p.reviews.length ? `<section class="pull-section"><h3 class="pull-section-title">${esc(t("pullReviews"))}</h3>${p.reviews.map((r) => post(r.author, r.submittedAt, r.body, `<span class="pull-review-state" data-state="${r.state}">${esc(t(reviewState[r.state]))}</span>`)).join("")}</section>` : ""}
+    <section class="pull-section"><h3 class="pull-section-title">${esc(t("pullFiles"))}</h3>${p.files.map((f, idx) => `<details class="pull-file" ${idx === 0 ? "open" : ""}><summary class="pull-file-head"><span class="pull-file-status" data-status="${f.status}">${f.status}</span><span class="pull-file-path">${esc(f.path)}</span><span class="pull-file-add">+${f.additions}</span><span class="pull-file-del">−${f.deletions}</span></summary>${patch(f)}</details>`).join("")}</section>`;
   $("issueDetail").innerHTML = `
     <h2 class="issue-detail-title"><span class="issue-num">#${d.number}</span>${esc(d.title)}</h2>
-    <div class="issue-detail-meta"><span class="issue-badge" data-state="${d.state}">${esc(t(d.state === "open" ? "issueStateOpen" : "issueStateClosed"))}</span><span class="issue-detail-repo">${esc(issueRepoName(d.repo))}</span><span>${esc(fillT(t("issueOpened"), { author: d.author, time: issueDate(d.createdAt) }))}</span>${issueLabels(d.labels)}${issueAssignees(d.assignees)}</div>
+    <div class="issue-detail-meta">${badges}<span class="issue-detail-repo">${esc(issueRepoName(d.repo))}</span><span>${esc(fillT(t("issueOpened"), { author: d.author, time: issueDate(d.createdAt) }))}</span>${issueLabels(d.labels)}</div>
+    ${p ? `<div class="issue-detail-meta pull-meta"><code class="pull-branches">${esc(p.head)} → ${esc(p.base)}</code><span class="pull-stats">${esc(fillT(t("pullStats"), { files: p.changedFiles, add: p.additions, del: p.deletions }))}</span>${d.reviewRequested.length ? `<span class="pull-reviewers">${esc(fillT(t("pullReviewers"), { names: d.reviewRequested.join(", ") }))}</span>` : ""}</div>` : ""}
+    ${assigneeRow}
     ${post(d.author, d.createdAt, d.body)}
-    ${d.commentList.map((c) => post(c.author, c.createdAt, c.body)).join("")}`;
+    ${pullParts}
+    ${d.commentList.map((c) => post(c.author, c.createdAt, c.body)).join("")}
+    ${p ? "" : `<div class="issue-compose"><textarea class="field-input issue-compose-input" rows="4" placeholder="${esc(t("issueCommentPlaceholder"))}"></textarea><div class="issue-compose-actions"><span class="issue-compose-error" role="alert"></span><button type="button" class="btn btn-primary">${esc(t("issueCommentSubmit"))}</button></div></div>`}`;
 }
 function setIssuesOpen(on) {
   $("issuesPage").hidden = !on;
@@ -3606,10 +3770,26 @@ $("issuesStateSwitch").addEventListener("click", (e) => {
   renderIssues();
 });
 $("issuesMineBtn").addEventListener("click", () => { Object.assign(issueState, { mine: !issueState.mine, selected: null }); renderIssues(); });
+$("issuesKindSwitch").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-kind]");
+  if (!b) return;
+  Object.assign(issueState, { kind: b.dataset.kind, selected: null, creating: false });
+  renderIssues();
+});
+$("issuesNewBtn").addEventListener("click", () => { Object.assign(issueState, { creating: !issueState.creating, selected: null }); renderIssues(); });
+// モック：書き込みは送らず、見た目だけ切り替える
+$("issueDetail").addEventListener("click", (e) => {
+  const a = e.target.closest("button[data-action]");
+  if (!a) return;
+  if (a.dataset.action === "edit-assignees") issueState.editAssignees = true;
+  if (a.dataset.action === "cancel-assignees" || a.dataset.action === "save-assignees") issueState.editAssignees = false;
+  if (a.dataset.action === "cancel-create") issueState.creating = false;
+  renderIssues();
+});
 $("issueList").addEventListener("click", (e) => {
   const row = e.target.closest(".issue-row");
   if (!row) return;
-  issueState.selected = row.dataset.key;
+  Object.assign(issueState, { selected: row.dataset.key, creating: false, editAssignees: false });
   renderIssues();
 });
 $("issueMoreBtn").addEventListener("click", () => ($("issueMoreBtn").hidden = true)); // モック：実際は次のページを読んで足す

@@ -727,6 +727,12 @@ export const IssueStateOpen = "open";
 export const IssueStateClosed = "closed";
 export type IssueState = typeof IssueStateOpen | typeof IssueStateClosed;
 /**
+ * IssueKind は Issue かプルリクエストか。
+ */
+export const IssueKindIssue = "issue";
+export const IssueKindPull = "pull";
+export type IssueKind = typeof IssueKindIssue | typeof IssueKindPull;
+/**
  * IssueList は `issue.list` の data。
  */
 export interface IssueList {
@@ -734,6 +740,10 @@ export interface IssueList {
    * 空なら GitHub の登録済みリポジトリすべて
    */
   repoIds: string[];
+  /**
+   * 空なら issue
+   */
+  kind: IssueKind;
   state: IssueState;
   /**
    * true ならホストの GitHub のアカウントに割り当てられたものだけ
@@ -759,6 +769,7 @@ export interface IssueLabel {
  */
 export interface IssueSummary {
   repoId: string;
+  kind: IssueKind;
   number: number /* int */;
   title: string;
   state: IssueState;
@@ -827,6 +838,134 @@ export interface IssueGetResponse {
    * コメントが上限を超えて省いたとき true
    */
   commentsTruncated: boolean;
+  /**
+   * プルリクエストのときだけ。Issue なら null
+   */
+  pull: PullDetail | null;
+}
+/**
+ * PullFile はプルリクエストで変わったファイル 1 件。
+ */
+export interface PullFile {
+  path: string;
+  /**
+   * added / removed / modified / renamed など（GitHub の status）
+   */
+  status: string;
+  additions: number /* int */;
+  deletions: number /* int */;
+  /**
+   * unified diff の hunk。バイナリや大きすぎて GitHub が省いたときは空
+   */
+  patch: string;
+}
+/**
+ * PullReviewState はレビューの結果。
+ */
+export const PullReviewStateApproved = "approved";
+export const PullReviewStateChangesRequested = "changes_requested";
+export const PullReviewStateCommented = "commented";
+export const PullReviewStateDismissed = "dismissed";
+export type PullReviewState = typeof PullReviewStateApproved | typeof PullReviewStateChangesRequested | typeof PullReviewStateCommented | typeof PullReviewStateDismissed;
+/**
+ * PullReview はプルリクエストのレビュー 1 件。
+ */
+export interface PullReview {
+  author: string;
+  state: PullReviewState;
+  body: string;
+  submittedAt: string;
+}
+/**
+ * PullDetail は `issue.get` の応答の `pull`。
+ */
+export interface PullDetail {
+  /**
+   * 取り込み先と元のブランチ（元が fork なら "owner:branch"）
+   */
+  base: string;
+  head: string;
+  draft: boolean;
+  merged: boolean;
+  /**
+   * ほかの人にレビューを頼んでいるログイン名
+   */
+  requestedReviewers: string[];
+  additions: number /* int */;
+  deletions: number /* int */;
+  changedFiles: number /* int */;
+  files: PullFile[];
+  /**
+   * ファイルが上限を超えて省いたとき true
+   */
+  filesTruncated: boolean;
+  /**
+   * 古い順。本文が空の COMMENTED（行へのコメントだけ）は省く
+   */
+  reviews: PullReview[];
+}
+/**
+ * IssueCreate は `issue.create` の data。
+ */
+export interface IssueCreate {
+  repoId: string;
+  title: string;
+  /**
+   * Markdown
+   */
+  body: string;
+}
+/**
+ * IssueCreateResponse は `issue.create` の応答の data。
+ */
+export interface IssueCreateResponse {
+  issue: IssueSummary;
+}
+/**
+ * IssueCommentCreate は `issue.comment` の data。
+ */
+export interface IssueCommentCreate {
+  repoId: string;
+  number: number /* int */;
+  body: string;
+}
+/**
+ * IssueCommentResponse は `issue.comment` の応答の data。
+ */
+export interface IssueCommentResponse {
+  comment: IssueComment;
+}
+/**
+ * IssueAssignable は `issue.assignable` の data。
+ */
+export interface IssueAssignable {
+  repoId: string;
+}
+/**
+ * IssueAssignableResponse は `issue.assignable` の応答の data。
+ */
+export interface IssueAssignableResponse {
+  /**
+   * 担当にできるログイン名（最大 100）
+   */
+  logins: string[];
+}
+/**
+ * IssueSetAssignees は `issue.setAssignees` の data。
+ */
+export interface IssueSetAssignees {
+  repoId: string;
+  number: number /* int */;
+  /**
+   * 新しい担当者の全員（空なら外す）
+   */
+  assignees: string[];
+}
+/**
+ * IssueSetAssigneesResponse は `issue.setAssignees` の応答の data。
+ */
+export interface IssueSetAssigneesResponse {
+  assignees: string[];
 }
 
 //////////

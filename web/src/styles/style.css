@@ -900,6 +900,59 @@ body.issues-open .main, body.issues-open .files, body.issues-open .rail-right { 
 .issue-post .md p { white-space: normal; }
 .issue-empty-body { padding: 10px 12px; color: var(--text-3); font-style: italic; }
 .issue-note { font-size: 14px; color: var(--text-3); }
+/* 種類の切り替え・起票 */
+.issues-kind { width: 200px; }
+.issues-new { padding: 4px 14px; font-size: 14.5px; }
+.issues-new[hidden] { display: none; }
+.issues-new[aria-pressed="true"] { background: var(--accent-hover); }
+.issue-row[data-kind="pull"][data-state="closed"] > svg { color: var(--text-3); }
+.issue-badge[data-state="merged"] { color: var(--accent); }
+.issue-badge[data-state="draft"] { color: var(--text-3); }
+/* 担当の変更 */
+.issue-assignee-wrap { display: flex; flex-direction: column; gap: 6px; }
+.issue-assignee-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.issue-small-btn { padding: 2px 10px; font-size: 13.5px; }
+.issue-assignee-editor { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+.issue-assignee-list { display: flex; flex-wrap: wrap; gap: 6px 14px; max-height: 200px; overflow-y: auto; }
+.issue-assignee-option { display: inline-flex; align-items: center; gap: 6px; font-size: 14.5px; color: var(--text-2); cursor: pointer; }
+/* コメント・レビュー・起票の入力欄 */
+.issue-compose { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.issue-compose-input { width: 100%; min-height: 96px; font-size: 15px; }
+.issue-compose-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.issue-compose-actions .btn { padding: 5px 14px; font-size: 14.5px; }
+.issue-compose-error { flex: 1; min-width: 0; font-size: 14px; color: var(--del); overflow-wrap: anywhere; }
+.issue-compose-error:empty { visibility: hidden; }
+.issue-create { gap: 12px; margin-top: 0; }
+.issue-create .issue-compose-input { min-height: 200px; }
+.issue-field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--text-2); }
+.issue-field .field-select { max-width: 320px; }
+/* プルリクエスト */
+.pull-meta { gap: 6px 12px; }
+.pull-branches { font: 13.5px var(--mono); padding: 1px 8px; border-radius: 6px; background: var(--code-bg); border: 1px solid var(--border); color: var(--text-2); overflow-wrap: anywhere; }
+.pull-stats { font-variant-numeric: tabular-nums; }
+.pull-section { display: flex; flex-direction: column; gap: 6px; }
+.pull-section-title { margin: 6px 0 0; font-size: 15px; font-weight: 600; color: var(--text-2); }
+.pull-review-state { margin-left: 8px; padding: 0 8px; border-radius: 999px; border: 1px solid currentColor; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+.pull-review-state[data-state="approved"] { color: var(--add); }
+.pull-review-state[data-state="changes_requested"] { color: var(--del); }
+.pull-review .issue-empty-body { display: none; }
+.pull-file { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.pull-file-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font: 14px var(--mono); cursor: pointer; list-style: none; }
+.pull-file-head::-webkit-details-marker { display: none; }
+.pull-file-head:hover { background: var(--panel-2); }
+.pull-file[open] > .pull-file-head { border-bottom: 1px solid var(--border); }
+.pull-file-status { flex: none; font-size: 12px; color: var(--text-3); text-transform: uppercase; }
+.pull-file-status[data-status="added"] { color: var(--add); }
+.pull-file-status[data-status="removed"] { color: var(--del); }
+.pull-file-path { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.pull-file-add { flex: none; color: var(--add); font-variant-numeric: tabular-nums; }
+.pull-file-del { flex: none; color: var(--del); font-variant-numeric: tabular-nums; }
+.pull-patch { margin: 0; padding: 4px 0; overflow-x: auto; font: 13.5px/1.5 var(--mono); background: var(--code-bg); }
+.pull-line { display: block; padding: 0 10px; white-space: pre; color: var(--text-2); }
+.pull-line[data-kind="add"] { background: color-mix(in srgb, var(--add) 14%, transparent); color: var(--text); }
+.pull-line[data-kind="del"] { background: color-mix(in srgb, var(--del) 14%, transparent); color: var(--text); }
+.pull-line[data-kind="hunk"] { color: var(--text-3); background: var(--panel-2); }
+.pull-nopatch { padding: 8px 12px; font-size: 14px; color: var(--text-3); }
 
 /* ---------- 右：ファイル ---------- */
 .files {

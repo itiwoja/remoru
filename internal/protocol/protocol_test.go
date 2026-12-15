@@ -196,16 +196,27 @@ func TestNilPartsAreNull(t *testing.T) {
 }
 
 func TestIssue(t *testing.T) {
-	roundtrip[IssueList](t, `{ "repoIds": ["01J"], "state": "open", "assignedToMe": true, "page": 1 }`)
-	roundtrip[IssueListResponse](t, `{ "issues": [ { "repoId": "01J", "number": 12, "title": "落ちる", "state": "open", "author": "octo",
+	roundtrip[IssueList](t, `{ "repoIds": ["01J"], "kind": "pull", "state": "open", "assignedToMe": true, "page": 1 }`)
+	roundtrip[IssueListResponse](t, `{ "issues": [ { "repoId": "01J", "kind": "issue", "number": 12, "title": "落ちる", "state": "open", "author": "octo",
 		"assignees": ["octo"], "labels": [ { "name": "bug", "color": "d73a4a" } ], "comments": 3, "createdAt": "2026-12-01T00:00:00Z",
 		"updatedAt": "2026-12-02T00:00:00Z", "url": "https://github.com/o/r/issues/12" } ], "totalCount": 31, "hasMore": true }`)
 	roundtrip[IssueGet](t, `{ "repoId": "01J", "number": 12 }`)
-	roundtrip[IssueGetResponse](t, `{ "issue": { "repoId": "01J", "number": 12, "title": "落ちる", "state": "closed", "author": "ghost",
+	roundtrip[IssueGetResponse](t, `{ "issue": { "repoId": "01J", "kind": "issue", "number": 12, "title": "落ちる", "state": "closed", "author": "ghost",
 		"assignees": [], "labels": [], "comments": 1, "createdAt": "2026-12-01T00:00:00Z", "updatedAt": "2026-12-02T00:00:00Z",
 		"url": "https://github.com/o/r/issues/12", "body": "# 手順" },
-		"comments": [ { "author": "octo", "body": "直しました", "createdAt": "2026-12-02T00:00:00Z" } ], "commentsTruncated": false }`)
+		"comments": [ { "author": "octo", "body": "直しました", "createdAt": "2026-12-02T00:00:00Z" } ], "commentsTruncated": false, "pull": null }`)
+	roundtrip[IssueGetResponse](t, `{ "issue": { "repoId": "01J", "kind": "pull", "number": 13, "title": "直す", "state": "open", "author": "octo",
+		"assignees": [], "labels": [], "comments": 0, "createdAt": "a", "updatedAt": "b", "url": "https://github.com/o/r/pull/13", "body": "" },
+		"comments": [], "commentsTruncated": false,
+		"pull": { "base": "main", "head": "fix", "draft": false, "merged": false, "requestedReviewers": ["hubot"],
+		  "additions": 3, "deletions": 1, "changedFiles": 1,
+		  "files": [ { "path": "a.go", "status": "modified", "additions": 3, "deletions": 1, "patch": "@@ -1 +1 @@" } ], "filesTruncated": false,
+		  "reviews": [ { "author": "hubot", "state": "approved", "body": "", "submittedAt": "c" } ] } }`)
+	roundtrip[IssueCreate](t, `{ "repoId": "01J", "title": "t", "body": "b" }`)
+	roundtrip[IssueCommentCreate](t, `{ "repoId": "01J", "number": 3, "body": "b" }`)
+	roundtrip[IssueSetAssignees](t, `{ "repoId": "01J", "number": 3, "assignees": ["octo"] }`)
+	roundtrip[IssueAssignableResponse](t, `{ "logins": ["octo"] }`)
 	// nil のスライスも [] で出す
 	assertSameJSON(t, `{ "issues": [], "totalCount": 0, "hasMore": false }`, mustMarshal(t, IssueListResponse{}))
-	assertSameJSON(t, `{ "repoIds": [], "state": "", "assignedToMe": false, "page": 0 }`, mustMarshal(t, IssueList{}))
+	assertSameJSON(t, `{ "repoIds": [], "kind": "", "state": "", "assignedToMe": false, "page": 0 }`, mustMarshal(t, IssueList{}))
 }

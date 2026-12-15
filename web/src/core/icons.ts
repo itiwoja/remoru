@@ -54,6 +54,13 @@ export const iconIssue = () =>
     { tag: "circle", attrs: { cx: "12", cy: "12", r: "9" } },
     { tag: "circle", attrs: { cx: "12", cy: "12", r: "1.5" } },
   ]);
+export const iconPull = () =>
+  createSvgIcon([
+    { tag: "circle", attrs: { cx: "6", cy: "6", r: "2" } },
+    { tag: "circle", attrs: { cx: "6", cy: "18", r: "2" } },
+    { tag: "circle", attrs: { cx: "18", cy: "18", r: "2" } },
+    "M6 8v8M18 16V9a3 3 0 0 0-3-3h-4M13 3l-3 3 3 3",
+  ]);
 export const iconComment = () =>
   createSvgIcon(["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"]);
 export const iconPlus = () => createSvgIcon(["M12 5v14M5 12h14"]);

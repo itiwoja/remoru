@@ -131,6 +131,12 @@
   .issue-post .md pre { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
   .issue-post .md table { display: block; overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
   .issue-post .md img { max-width: 100%; height: auto; }
+  .issues-kind { flex: 1 1 100%; width: auto; }
+  .issues-kind button { min-height: 38px; padding: 4px 8px; font-size: 14px; }
+  .issues-new { min-height: 38px; padding: 4px 12px; font-size: 14px; }
+  .issue-compose-input { font-size: 16px; }
+  .issue-compose-actions .btn { min-height: 40px; }
+  .pull-patch { font-size: 12.5px; }
 }
 
 /* ---------- 縦持ち：ボトムシート ---------- */
@@ -219,6 +225,8 @@
   .settings-modal .usage-balance-line { font-size: 14px; }
   .issues-head { padding-top: 2px; padding-bottom: 4px; }
   .issues-filters { flex-wrap: nowrap; padding-bottom: 8px; }
+  .issues-kind { flex: none; width: 150px; }
+  .issues-kind button { min-height: 34px; }
   .issues-repo { flex: 1 1 auto; width: auto; min-width: 140px; min-height: 36px; }
   .issues-state { flex: none; width: 160px; }
   .issues-state button { min-height: 34px; }

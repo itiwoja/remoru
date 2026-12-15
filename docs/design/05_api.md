@@ -73,10 +73,15 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 
 | type | 向き | data |
 |---|---|---|
-| `issue.list` | C→H | `repoIds[]`（空なら GitHub の登録済みリポジトリすべて）、`state`（`open` / `closed`）、`assignedToMe`（true ならホストの GitHub のアカウントに割り当てられたものだけ）、`page`（1 から。最大 34）。応答：`issues[]`（`repoId`・`number`・`title`・`state`（`open` / `closed`）・`author`（ログイン名。消えたアカウントは `ghost`）・`assignees[]`（ログイン名）・`labels[]`（`name`・`color`（6 桁の 16 進。`#` なし））・`comments`（コメント数）・`createdAt`・`updatedAt`・`url`（GitHub のページ））、`totalCount`（条件に合う件数）、`hasMore`（続きのページがあるか）。GitHub の検索 API（`is:issue state:… repo:… assignee:@me`）で更新の新しい順に 1 ページ 30 件を読む |
-| `issue.get` | C→H | `repoId`、`number`。応答：`issue`（`issue.list` の 1 件に `body` を足したもの）、`comments[]`（`author`・`body`・`createdAt`。古い順に最大 100 件）、`commentsTruncated`（100 件を超えて省いたとき true）。番号がプルリクエストなら `NOT_FOUND` |
+| `issue.list` | C→H | `repoIds[]`（空なら GitHub の登録済みリポジトリすべて）、`kind`（`issue` / `pull`。空なら `issue`）、`state`（`open` / `closed`）、`assignedToMe`（true ならホストの GitHub のアカウントに割り当てられたものだけ）、`page`（1 から。最大 34）。応答：`issues[]`（`repoId`・`kind`（`issue` / `pull`）・`number`・`title`・`state`（`open` / `closed`）・`author`（ログイン名。消えたアカウントは `ghost`）・`assignees[]`（ログイン名）・`labels[]`（`name`・`color`（6 桁の 16 進。`#` なし））・`comments`（コメント数）・`createdAt`・`updatedAt`・`url`（GitHub のページ））、`totalCount`（条件に合う件数）、`hasMore`（続きのページがあるか）。GitHub の検索 API（`is:issue`（`is:pull`）`state:… repo:… assignee:@me`）で更新の新しい順に 1 ページ 30 件を読む |
+| `issue.get` | C→H | `repoId`、`number`。応答：`issue`（`issue.list` の 1 件に `body` を足したもの）、`comments[]`（`author`・`body`・`createdAt`。古い順に最大 100 件）、`commentsTruncated`（100 件を超えて省いたとき true）、`pull`（Issue なら null。プルリクエストなら `base`・`head`（取り込み先と元のブランチ。元が fork なら `owner:branch`）・`draft`・`merged`・`requestedReviewers[]`・`additions`・`deletions`・`changedFiles`・`files[]`（`path`・`status`（GitHub の `added` / `removed` / `modified` / `renamed` など）・`additions`・`deletions`・`patch`（unified diff の hunk。バイナリや大きすぎて GitHub が省いたときは空）。最大 100 件）・`filesTruncated`・`reviews[]`（`author`・`state`（`approved` / `changes_requested` / `commented` / `dismissed`）・`body`・`submittedAt`。古い順に最大 100 件。本文が空の `commented` と書きかけは省く）） |
+| `issue.create` | C→H | `repoId`、`title`（前後の空白を外して空でなく 256 文字まで）、`body`（Markdown。65536 文字まで）。応答：`issue`（`issue.list` の 1 件の形） |
+| `issue.comment` | C→H | `repoId`、`number`、`body`（空でなく 65536 文字まで）。応答：`comment`（`issue.get` の `comments[]` の 1 件の形） |
+| `issue.assignable` | C→H | `repoId`。応答：`logins[]`（担当にできる人のログイン名。最大 100） |
+| `issue.setAssignees` | C→H | `repoId`、`number`、`assignees[]`（新しい担当者の全員。空なら外す。10 人まで。ログイン名は英数字とハイフンで 39 文字まで）。応答：`assignees[]`（GitHub が受け付けたあとの担当者） |
 
 - clone 済みでない・存在しない `repoId` は `NOT_FOUND`。remote URL が `github.com` でなければ `INVALID_PARAM`（`repoIds[]` が空で GitHub のリポジトリが 1 つも無いときも）。認証が無いのに `assignedToMe` なら `INVALID_PARAM`。GitHub が 404 を返したら `NOT_FOUND`（private を認証なしで読んだときも）、利用上限（403・429）とそのほかの失敗は `INTERNAL`。message は固定の文言（HTTP のステータスは足してよい）で、トークンを含めない
+- 書き込み（`issue.create`・`issue.comment`・`issue.setAssignees`）は認証が無ければ GitHub を呼ばずに `INVALID_PARAM`。認証なしで呼び直さない。GitHub が 422（担当にできない人など）・401 を返したら `INVALID_PARAM`、404・403（権限が無いときも返る）は `NOT_FOUND`、利用上限とそのほかの失敗は `INTERNAL`
 - その場で処理する（`repo.*` の専用キューに並べない）。GitHub への 1 回の要求の期限は 20 秒
 
 ### AI・チャット・シェル

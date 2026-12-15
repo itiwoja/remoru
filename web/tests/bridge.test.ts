@@ -1283,8 +1283,8 @@ describe("bridge.ts: ConnClient と UiClient のアダプタ", () => {
     const transport = new FakeTransport();
     const uiClient = createUiClient(transport);
 
-    const p = uiClient.listIssues!({ repoIds: ["r1"], state: "closed", assignedToMe: true, page: 2 });
-    expect(transport.sent[0]).toMatchObject({ type: "issue.list", data: { repoIds: ["r1"], state: "closed", assignedToMe: true, page: 2 } });
+    const p = uiClient.listIssues!({ repoIds: ["r1"], kind: "pull", state: "closed", assignedToMe: true, page: 2 });
+    expect(transport.sent[0]).toMatchObject({ type: "issue.list", data: { repoIds: ["r1"], kind: "pull", state: "closed", assignedToMe: true, page: 2 } });
     const summary = {
       repoId: "r1",
       number: 7,
@@ -1318,6 +1318,49 @@ describe("bridge.ts: ConnClient と UiClient のアダプタ", () => {
     expect(detail.issue.body).toBe("");
     expect(detail.issue.labels).toEqual([]);
     expect(detail.comments).toEqual([]);
+    expect(detail.pull).toBeNull();
+    expect(detail.issue.kind).toBe("issue");
+
+    uiClient.dispose();
+  });
+
+  it("21. Issue の書き込み（起票・コメント・担当）は issue.* を送り、応答を正規化する", async () => {
+    const transport = new FakeTransport();
+    const uiClient = createUiClient(transport);
+    const reply = (i: number, data: unknown): void =>
+      transport.emit(makeEnvelope({ type: transport.sent[i].type, ref: transport.sent[i].id, data }));
+
+    const c = uiClient.createIssue!({ repoId: "r1", title: "t", body: "b" });
+    expect(transport.sent[0]).toMatchObject({ type: "issue.create", data: { repoId: "r1", title: "t", body: "b" } });
+    reply(0, { issue: { repoId: "r1", kind: "issue", number: 9, labels: null, assignees: null } });
+    expect((await c).issue.labels).toEqual([]);
+
+    const cm = uiClient.commentIssue!({ repoId: "r1", number: 9, body: "x" });
+    expect(transport.sent[1]).toMatchObject({ type: "issue.comment", data: { repoId: "r1", number: 9, body: "x" } });
+    reply(1, { comment: { author: "me", body: "x", createdAt: "t" } });
+    expect((await cm).comment.author).toBe("me");
+
+    const as = uiClient.listAssignable!({ repoId: "r1" });
+    expect(transport.sent[2]).toMatchObject({ type: "issue.assignable" });
+    reply(2, { logins: null });
+    expect((await as).logins).toEqual([]);
+
+    const sa = uiClient.setAssignees!({ repoId: "r1", number: 9, assignees: ["me"] });
+    expect(transport.sent[3]).toMatchObject({ type: "issue.setAssignees", data: { assignees: ["me"] } });
+    reply(3, { assignees: ["me"] });
+    expect((await sa).assignees).toEqual(["me"]);
+
+    const g = uiClient.getIssue!({ repoId: "r1", number: 2 });
+    reply(4, {
+      issue: { repoId: "r1", kind: "pull", number: 2, body: "" },
+      comments: [],
+      commentsTruncated: false,
+      pull: { base: "main", head: "x", requestedReviewers: null, files: [{ path: "a", patch: null }], reviews: null },
+    });
+    const pr = await g;
+    expect(pr.pull?.requestedReviewers).toEqual([]);
+    expect(pr.pull?.reviews).toEqual([]);
+    expect(pr.pull?.files[0].patch).toBe("");
 
     uiClient.dispose();
   });
