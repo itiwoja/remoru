@@ -54,6 +54,13 @@ export const iconIssue = () =>
     { tag: "circle", attrs: { cx: "12", cy: "12", r: "9" } },
     { tag: "circle", attrs: { cx: "12", cy: "12", r: "1.5" } },
   ]);
+/** プロジェクトの行の「Issue・プルリクエストを見る」ボタン（クリップボードに一覧） */
+export const iconIssueBoard = () =>
+  createSvgIcon([
+    { tag: "rect", attrs: { x: "8", y: "2", width: "8", height: "4", rx: "1" } },
+    "M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2",
+    "M12 11h4M12 16h4M8 11h.01M8 16h.01",
+  ]);
 export const iconPull = () =>
   createSvgIcon([
     { tag: "circle", attrs: { cx: "6", cy: "6", r: "2" } },

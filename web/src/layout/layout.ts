@@ -5,7 +5,7 @@ import {
   iconChev,
   iconFile,
   iconFolder,
-  iconIssue,
+  iconIssueBoard,
   iconPlus,
   iconRepo,
   iconTrash,
@@ -644,7 +644,7 @@ export function initUi(options: UiOptions = {}): UiController {
         issuesBtn.dataset.issues = repo.repoId;
         issuesBtn.title = msg("issue.view");
         issuesBtn.setAttribute("aria-label", msg("issue.view"));
-        issuesBtn.appendChild(iconIssue());
+        issuesBtn.appendChild(iconIssueBoard());
         actions.appendChild(issuesBtn);
       }
 
