@@ -152,6 +152,7 @@
   "issue.assignees": "担当 {names}",
   "issue.needAuth": "自分にアサインで絞るには、ホストで gh auth login が必要です",
   "issue.noGitHubRepos": "GitHub のリポジトリが登録されていません",
+  "issue.backToList": "一覧に戻る",
   "shell.mode": "$ shell",
   "shell.cwd": "実行先",
   "shell.running": "実行中",

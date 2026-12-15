@@ -275,6 +275,63 @@ describe("SCR-018 Issue のページ", () => {
     expect(document.querySelector("[data-issues]")).toBeNull();
   });
 
+  it("行を選ぶと詳細ビューに切り替わり、戻るボタンで一覧に戻る", async () => {
+    const listIssues = vi.fn().mockResolvedValue(list([issue(5)]));
+    const getIssue = vi.fn().mockResolvedValue({
+      issue: { ...issue(5), body: "hello" },
+      comments: [],
+      commentsTruncated: false,
+    } satisfies IssueGetResponse);
+    mount({ listIssues, getIssue });
+    ui!.openIssuesPage();
+    await flush();
+
+    expect($("issuesPage").dataset.view).toBe("list");
+    expect($("issueBackLabel").textContent).toBe(t("ja", "issue.backToList"));
+
+    rows()[0].click();
+    await flush();
+    expect($("issuesPage").dataset.view).toBe("detail");
+    expect(rows()[0].getAttribute("aria-current")).toBe("true");
+
+    $("issueBackBtn").click();
+    expect($("issuesPage").dataset.view).toBe("list");
+    expect(rows()[0].hasAttribute("aria-current")).toBe(false);
+    expect($("issueDetail").childElementCount).toBe(0);
+  });
+
+  it("モバイル画面では戻る操作（popstate）で詳細から一覧へ戻り、次の戻るでページを閉じる", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    try {
+      const listIssues = vi.fn().mockResolvedValue(list([issue(5)]));
+      const getIssue = vi.fn().mockResolvedValue({
+        issue: { ...issue(5), body: "hello" },
+        comments: [],
+        commentsTruncated: false,
+      } satisfies IssueGetResponse);
+      mount({ listIssues, getIssue });
+      ui!.openIssuesPage();
+      await flush();
+
+      rows()[0].click();
+      await flush();
+      expect($("issuesPage").dataset.view).toBe("detail");
+
+      window.dispatchEvent(new Event("popstate"));
+      expect($("issuesPage").hidden).toBe(false);
+      expect($("issuesPage").dataset.view).toBe("list");
+
+      window.dispatchEvent(new Event("popstate"));
+      expect($("issuesPage").hidden).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("GitHub で開くのは https だけ", () => {
     expect(isSafeIssueUrl("https://github.com/o/r/issues/1")).toBe(true);
     expect(isSafeIssueUrl("javascript:alert(1)")).toBe(false);

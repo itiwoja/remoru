@@ -865,7 +865,7 @@ body.issues-open .main, body.issues-open .files, body.issues-open .rail-right { 
 .issue-row > svg { flex: none; width: 15px; height: 15px; margin-top: 4px; color: var(--add); }
 .issue-row[data-state="closed"] > svg { color: var(--text-3); }
 .issue-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.issue-row-title { font-size: 15.5px; color: var(--text); overflow-wrap: anywhere; }
+.issue-row-title { font-size: 15.5px; font-weight: 500; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
 .issue-num { color: var(--text-3); font-variant-numeric: tabular-nums; margin-right: 6px; }
 .issue-row-meta, .issue-assignees { font-size: 13.5px; color: var(--text-3); overflow-wrap: anywhere; }
 .issue-comments { flex: none; display: flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 13.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -881,8 +881,9 @@ body.issues-open .main, body.issues-open .files, body.issues-open .rail-right { 
 .issue-status[data-error="true"] { color: var(--del); border-style: solid; }
 .issue-more { align-self: center; }
 .issue-more[hidden] { display: none; }
-.issue-detail-top { display: flex; justify-content: flex-end; }
-.issue-detail-top:has(> [hidden]) { display: none; }
+.issue-detail-top { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.issue-detail-top:has(> .issue-link[hidden]) { display: none; }
+.issue-back { display: none; }
 .issue-link { padding: 4px 12px; font-size: 14.5px; text-decoration: none; }
 .issue-link[hidden] { display: none; }
 .issue-detail { display: flex; flex-direction: column; gap: 12px; }

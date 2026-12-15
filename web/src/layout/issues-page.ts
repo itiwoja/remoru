@@ -25,6 +25,10 @@ export interface IssuesPage {
   open(repoId?: string | null): void;
   close(): void;
   isOpen(): boolean;
+  /** 詳細（いずれかの Issue）を選んでいるか */
+  hasDetail(): boolean;
+  /** 選択を外して一覧に戻す */
+  closeDetail(): void;
   setConnected(connected: boolean): void;
   /** リポジトリの一覧が変わったとき（絞り込みの選択肢を作り直す） */
   setRepos(repos: ReadonlyArray<RepoInfo>): void;
@@ -101,6 +105,9 @@ export function mountIssuesPage(options: IssuesPageOptions): IssuesPage {
   const listEl = getEl<HTMLElement>("issueList");
   const listStatusEl = getEl<HTMLElement>("issueListStatus");
   const moreBtn = getEl<HTMLButtonElement>("issueMoreBtn");
+  const detailColEl = getEl<HTMLElement>("issueDetailCol");
+  const backBtn = getEl<HTMLButtonElement>("issueBackBtn");
+  const backLabelEl = getEl<HTMLElement>("issueBackLabel");
   const linkEl = getEl<HTMLAnchorElement>("issueLink");
   const detailEl = getEl<HTMLElement>("issueDetail");
   const detailStatusEl = getEl<HTMLElement>("issueDetailStatus");
@@ -385,6 +392,7 @@ export function mountIssuesPage(options: IssuesPageOptions): IssuesPage {
   }
 
   function renderDetail(): void {
+    pageEl.dataset.view = selected ? "detail" : "list";
     const res = detail;
     if (!res) {
       detailEl.replaceChildren();
@@ -449,7 +457,14 @@ export function mountIssuesPage(options: IssuesPageOptions): IssuesPage {
     if (selected?.repoId === repoId && selected.number === number && (detail || detailLoading)) return;
     clearDetail();
     selected = { repoId, number };
+    detailColEl.scrollTop = 0;
     void loadDetail();
+  }
+
+  function closeDetail(): void {
+    if (!selected) return;
+    clearDetail();
+    render();
   }
 
   // ---------- イベント ----------
@@ -502,6 +517,7 @@ export function mountIssuesPage(options: IssuesPageOptions): IssuesPage {
   );
 
   moreBtn.addEventListener("click", () => void loadPage(), { signal });
+  backBtn.addEventListener("click", () => closeDetail(), { signal });
 
   return {
     open(repoId) {
@@ -531,6 +547,8 @@ export function mountIssuesPage(options: IssuesPageOptions): IssuesPage {
       options.onToggle?.(false);
     },
     isOpen: () => open,
+    hasDetail: () => selected !== null,
+    closeDetail,
     setConnected(next) {
       const was = connected;
       connected = next;
@@ -555,6 +573,7 @@ export function mountIssuesPage(options: IssuesPageOptions): IssuesPage {
       mineBtn.textContent = msg("issue.mine");
       refreshBtn.textContent = msg("issue.refresh");
       moreBtn.textContent = msg("issue.more");
+      backLabelEl.textContent = msg("issue.backToList");
       linkEl.textContent = msg("issue.openOnGitHub");
       render();
     },

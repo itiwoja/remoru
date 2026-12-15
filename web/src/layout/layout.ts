@@ -1285,7 +1285,7 @@ export function initUi(options: UiOptions = {}): UiController {
     syncRail();
   });
   signal.addEventListener("abort", stopMobileWatch);
-  // 戻るで閉じる順：モーダル → ドロワー → ファイル → Issue のページ
+  // 戻るで閉じる順：モーダル → ドロワー → ファイル → Issue の詳細 → Issue のページ
   const drawerIsOpen = (): boolean => document.body.classList.contains("drawer-open");
   const mobileFilesOpen = (): boolean => isMobileLayout() && document.body.classList.contains("files-open");
   backGuard = createBackGuard({
@@ -1295,6 +1295,7 @@ export function initUi(options: UiOptions = {}): UiController {
       if (modals.active) closeModal();
       else if (drawerIsOpen()) setDrawerOpen(false);
       else if (mobileFilesOpen()) setFilesOpen(false);
+      else if (issuesPage.isOpen() && isMobileLayout() && issuesPage.hasDetail()) issuesPage.closeDetail();
       else if (issuesPage.isOpen()) issuesPage.close();
     },
   });

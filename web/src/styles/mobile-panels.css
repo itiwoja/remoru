@@ -55,24 +55,82 @@
   .files-body { overscroll-behavior: contain; padding-bottom: var(--safe-bottom); }
   .ed-text { -webkit-overflow-scrolling: touch; }
 
-  /* 課題ページ：1 カラム */
-  .issues-page { min-width: 0; max-width: 100%; overflow-x: hidden; }
-  .issues-head { padding: 12px max(14px, var(--safe-right)) 8px max(14px, var(--safe-left)); }
-  .issues-refresh, .issue-link { min-height: 44px; }
-  .issues-filters { padding: 0 max(14px, var(--safe-right)) 12px max(14px, var(--safe-left)); }
-  .issues-repo, .issues-state { width: 100%; min-width: 0; max-width: none; flex: 1 1 100%; }
-  .issues-mine { min-height: 44px; }
-  .issues-body { display: flex; flex-direction: column; overflow-y: auto; }
-  .issues-list-col, .issues-detail-col {
-    overflow-y: visible; flex: none; padding: 12px max(14px, var(--safe-right)) 16px max(14px, var(--safe-left));
+  /* 課題ページ：一覧と詳細を画面切り替え（マスター／ディテール） */
+  .issues-page { min-width: 0; max-width: 100%; overflow: hidden; }
+  .issues-head {
+    flex: none; gap: 8px;
+    padding: 4px max(12px, var(--safe-right)) 6px max(12px, var(--safe-left));
   }
-  .issues-list-col { border-right: 0; border-bottom: 1px solid var(--border); }
-  .issue-row { min-height: 44px; }
-  .issue-detail-title { font-size: 18px; }
-  .issue-post { min-width: 0; overflow-x: auto; }
-  .issue-post .md { overflow-wrap: anywhere; }
-  .issue-post .md pre { overflow-x: auto; max-width: 100%; }
+  .issues-head h1 { font-size: 18px; }
+  .issues-refresh { min-height: 38px; padding: 4px 12px; font-size: 14px; }
+  .issues-filters {
+    flex: none; gap: 8px;
+    padding: 0 max(12px, var(--safe-right)) 10px max(12px, var(--safe-left));
+  }
+  .issues-repo { width: 100%; min-width: 0; max-width: none; flex: 1 1 100%; min-height: 40px; padding: 6px 10px; }
+  .issues-state { flex: 1 1 0; width: auto; min-width: 140px; }
+  .issues-state button { min-height: 38px; padding: 4px 8px; font-size: 14px; }
+  .issues-mine { flex: none; min-height: 40px; padding: 6px 12px; font-size: 14px; white-space: nowrap; }
+  .issues-body { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+  .issues-list-col {
+    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    border-right: 0; border-bottom: 0;
+    padding: 10px max(12px, var(--safe-right)) 16px max(12px, var(--safe-left));
+  }
+  .issues-detail-col { display: none; }
+  /* 詳細を選んだら見出し・絞り込み・一覧を隠して詳細を全画面に出す */
+  .issues-page[data-view="detail"] .issues-head,
+  .issues-page[data-view="detail"] .issues-filters,
+  .issues-page[data-view="detail"] .issues-list-col { display: none; }
+  .issues-page[data-view="detail"] .issues-detail-col {
+    display: flex; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    gap: 12px; padding: 0 max(14px, var(--safe-right)) 24px max(14px, var(--safe-left));
+  }
+  .issue-list { gap: 8px; }
+  .issue-row {
+    min-height: 44px; padding: 12px; gap: 10px; border-radius: 12px;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  }
+  @media (hover: none) {
+    .issue-row:hover { background: var(--panel); }
+  }
+  .issue-row:active { background: var(--panel-2); }
+  .issue-row-main { gap: 5px; }
+  .issue-row-meta, .issue-assignees { font-size: 13px; line-height: 1.35; }
+  .issue-label { font-size: 12px; padding: 2px 8px; }
   .issue-more { min-height: 44px; }
+  .issue-detail-top,
+  .issue-detail-top:has(> .issue-link[hidden]) {
+    position: sticky; top: 0; z-index: 2;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px max(14px, var(--safe-right)) 6px max(8px, var(--safe-left));
+    margin: 0 calc(-1 * max(14px, var(--safe-right))) 0 calc(-1 * max(14px, var(--safe-left)));
+    background: var(--bg); border-bottom: 1px solid var(--border);
+  }
+  .issue-back {
+    display: inline-flex; align-items: center; gap: 4px;
+    min-height: 40px; padding: 6px 10px 6px 6px; border-radius: 8px;
+    color: var(--text-2); font-size: 14.5px; font-weight: 500;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  }
+  .issue-back svg { width: 18px; height: 18px; flex: none; }
+  @media (hover: hover) {
+    .issue-back:hover { background: var(--panel-2); color: var(--text); }
+  }
+  .issue-back:active { background: var(--panel-2); color: var(--text); }
+  .issue-link {
+    min-height: 38px; display: inline-flex; align-items: center;
+    padding: 4px 12px; font-size: 13.5px; white-space: nowrap;
+  }
+  .issue-detail { gap: 14px; }
+  .issue-detail-title { font-size: 19px; line-height: 1.38; }
+  .issue-detail-meta { gap: 6px 8px; font-size: 13px; }
+  .issue-post { min-width: 0; overflow: hidden; border-radius: 12px; }
+  .issue-post-head { padding: 8px 12px; font-size: 13px; border-radius: 0; }
+  .issue-post .md { padding: 12px; font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
+  .issue-post .md pre { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+  .issue-post .md table { display: block; overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+  .issue-post .md img { max-width: 100%; height: auto; }
 }
 
 /* ---------- 縦持ち：ボトムシート ---------- */
@@ -103,7 +161,12 @@
   .settings-nav button[aria-selected="true"] { box-shadow: inset 2px 0 0 var(--accent); }
   .modal-head { padding: 6px 14px; }
   .modal-body { padding: 12px 16px; }
-  .issues-head { padding-top: 6px; }
+  .issues-head { padding-top: 2px; padding-bottom: 4px; }
+  .issues-filters { flex-wrap: nowrap; padding-bottom: 8px; }
+  .issues-repo { flex: 1 1 auto; width: auto; min-width: 140px; min-height: 36px; }
+  .issues-state { flex: none; width: 160px; }
+  .issues-state button { min-height: 34px; }
+  .issues-mine { min-height: 36px; }
 }
 
 /* ---------- 接続画面 ---------- */

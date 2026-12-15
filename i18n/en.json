@@ -152,6 +152,7 @@
   "issue.assignees": "Assigned to {names}",
   "issue.needAuth": "Filtering by assignee needs gh auth login on the host",
   "issue.noGitHubRepos": "No GitHub repositories are registered",
+  "issue.backToList": "Back to list",
   "shell.mode": "$ shell",
   "shell.cwd": "Working directory",
   "shell.running": "Running",
