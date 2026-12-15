@@ -1,7 +1,7 @@
-/* スマホ（縦：max-width 720px／横：max-height 500px かつ landscape）向けの上書き。style.css の後に読む */
+/* スマホ・コンパクト画面（幅 960px 以下／横向き高さ 500px 以下）向けの上書き。style.css の後に読む */
 
-/* ---------- 縦・横共通（スマホ） ---------- */
-@media (max-width: 720px), (max-height: 500px) and (orientation: landscape) {
+/* ---------- 縦・折りたたみ展開・横向き共通 ---------- */
+@media (max-width: 960px), (max-height: 500px) and (orientation: landscape) {
   /* モーダル：画面内に収め、中身だけスクロールする */
   .overlay {
     padding: max(8px, var(--safe-top)) max(8px, var(--safe-right))
@@ -107,7 +107,7 @@
 }
 
 /* ---------- 接続画面 ---------- */
-@media (max-width: 720px), (max-height: 500px) and (orientation: landscape) {
+@media (max-width: 960px), (max-height: 500px) and (orientation: landscape) {
   .connect-screen {
     display: flex; flex-direction: column; justify-content: center; align-items: center;
     min-height: 0; overflow-y: auto; overscroll-behavior: contain;

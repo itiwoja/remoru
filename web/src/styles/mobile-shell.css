@@ -1,92 +1,33 @@
-/* スマホ（縦：max-width 720px／横：max-height 500px かつ landscape）向けの上書き。style.css の後に読む */
+/* スマホ・コンパクト画面（幅 960px 以下／横向き高さ 500px 以下）向けの上書き。style.css の後に読む */
 
 /* ======================================================================
-   アプリの骨組み（レール・サイドバー・ファイル）のスマホ向け
-   ・縦向き：レールは出さない。サイドバーだけが左端から出るドロワー（body.drawer-open、layout.ts）。
-     上のバーに ☰・タイトル・Issue・ファイルを置く。左端からのスワイプでも開く。
-   ・横向きで幅 800px 未満：細いレールを残し、サイドバーはレールの右から出るドロワー。
-   ・横向きで幅 800px 以上（landscape-wide）：ドロワーは使わず、レールと細めのサイドバーを並べる。
-     開閉はデスクトップと同じ（nav-collapsed）。
-   ファイルはどれも右から重ねる。デスクトップの見た目は変えない。
+   アプリの骨組み（レール・サイドバー・ファイル）のスマホ・コンパクト画面向け
+   ・縦向きスマホ・折りたたみスマホ展開時（幅 960px 以下）および
+     横向きのスマホ（高さ 500px 以下の landscape）では、左右の常駐レールを出さず、
+     上の浮遊ピルヘッダー（.topbar）と左端オーバーレイドロワー（body.drawer-open）に統一する。
+   ・チャット領域を画面幅いっぱいに広げ、サイドバーは左端スワイプか上部ボタンで開閉する。
+   ・高さの低い横向き（max-height: 500px）では上のバーをスリム（1 行タイトル・48px）にする。
+   ・ファイルは右から重ねる。PC デスクトップ（961px 以上かつ高さ 501px 以上）の見た目は変えない。
    ====================================================================== */
 
 /* 上のバー・ドロワーの背景・サイドバーの設定ボタンは、デスクトップでは出さない */
 .topbar, .drawer-backdrop, .sidebar-settings { display: none; }
-:root { --mobile-topbar-h: 0px; --mobile-rail-w: 0px; --mobile-drawer-w: min(320px, 85vw); }
+:root { --mobile-topbar-h: 0px; --mobile-drawer-w: min(340px, 85vw); }
 
-/* ---------- スマホ全般（縦向き・横向きどちらも） ---------- */
-@media (max-width: 720px), (max-height: 500px) and (orientation: landscape) {
+/* ---------- スマホ・コンパクト画面共通（縦・折りたたみ展開・横向き） ---------- */
+@media (max-width: 960px), (max-height: 500px) and (orientation: landscape) {
+  :root {
+    --mobile-topbar-h: calc(60px + var(--safe-top));
+    --mobile-drawer-w: min(340px, 85vw);
+  }
+
   html, body { height: 100dvh; }
   body { flex-direction: column; }
 
-  /* ドラッグで幅を変える境目は使わない */
-  .resizer { display: none; }
+  /* ドラッグで幅を変える境目と左右の常駐レールは出さない（操作は上のバーとドロワーに集約） */
+  .resizer, .rail, .rail-right { display: none; }
 
-  /* 暗い背景：押すと閉じる */
-  .drawer-backdrop {
-    display: block; position: fixed; inset: 0; z-index: 44;
-    background: rgba(0, 0, 0, .4); opacity: 0; visibility: hidden;
-    transition: opacity .2s ease, visibility .2s;
-    -webkit-tap-highlight-color: transparent;
-  }
-
-  /* ファイル：右から重ねる（本文を押し出さない） */
-  .files {
-    position: fixed; top: var(--mobile-topbar-h); bottom: 0; right: 0; margin-right: 0;
-    z-index: 42; visibility: hidden; transform: translateX(100%);
-    padding-top: 0;
-    padding-right: var(--safe-right);
-    padding-bottom: var(--safe-bottom);
-    box-shadow: none;
-    transition: transform .2s ease, visibility .2s, box-shadow .2s;
-  }
-  body.files-open .files { visibility: visible; transform: none; box-shadow: 0 0 28px rgba(0, 0, 0, .28); }
-
-  /* 触れる大きさ（44px 以上） */
-  .rail-tab { width: 44px; height: 44px; }
-  .rail:not(.rail-right) .rail-tab { margin-left: 0; }
-
-  /* 本文の側 */
-  /* 下のセーフエリアは入力欄（mobile-content.css）が持つ。Issue のページはここで持つ */
-  .main, .issues-page { flex: 1; min-height: 0; }
-  .issues-page { padding-top: 0; padding-bottom: var(--safe-bottom); }
-}
-
-/* ---------- ドロワーにする画面（縦向き、幅 800px 未満の横向き） ---------- */
-@media (max-width: 720px), (max-height: 500px) and (orientation: landscape) and (max-width: 799.98px) {
-  /* サイドバー：左から出るドロワー。縦向きは左端、横向きはレールの右に付く */
-  body.nav-collapsed .sidebar, body:not(.nav-collapsed) .sidebar {
-    position: fixed; top: 0; bottom: 0; left: var(--mobile-rail-w);
-    width: var(--mobile-drawer-w);
-    margin-left: 0; z-index: 46;
-    padding-top: max(12px, var(--safe-top));
-    padding-bottom: max(12px, var(--safe-bottom));
-    visibility: hidden; transform: translateX(calc(-100% - var(--mobile-rail-w)));
-    box-shadow: none;
-    transition: transform .2s ease, visibility .2s, box-shadow .2s;
-  }
-  body.drawer-open .sidebar { visibility: visible; transform: none; box-shadow: 0 0 28px rgba(0, 0, 0, .28); }
-  body.drawer-open .drawer-backdrop { opacity: 1; visibility: visible; }
-
-  /* サイドバーの下：接続状態の右に設定ボタン */
-  .sidebar-footer { display: flex; align-items: center; gap: 4px; }
-  .sidebar-footer .conn { flex: 1; min-width: 0; }
-  .sidebar-settings {
-    flex: none; width: 44px; height: 44px; display: grid; place-items: center;
-    border-radius: 10px; color: var(--text-2);
-  }
-  .sidebar-settings:hover { color: var(--text); background: var(--panel-2); }
-  .sidebar-settings svg { width: 22px; height: 22px; }
-}
-
-/* ---------- 縦向きのスマホ ---------- */
-@media (max-width: 720px) {
-  :root {
-    --mobile-topbar-h: calc(60px + var(--safe-top));
-    --mobile-rail-w: 0px;
-    --mobile-drawer-w: min(320px, 85vw);
-  }
-
+  /* 上の浮遊ピルヘッダー */
   .topbar {
     display: flex; align-items: center; gap: 8px; flex: none; z-index: 43;
     height: var(--mobile-topbar-h);
@@ -136,52 +77,85 @@
   /* ファイルを出さない間はボタンも出さない */
   body.files-hidden #topbarFiles { display: none; }
 
-  /* 左右のレールは出さない（操作は上のバーとドロワーにある） */
-  .rail, .rail-right { display: none; }
-
-  /* ドロワー：左端から。左のセーフエリアぶん内側へ */
-  body.nav-collapsed .sidebar, body:not(.nav-collapsed) .sidebar {
-    padding-left: max(12px, var(--safe-left));
+  /* 暗い背景：押すと閉じる */
+  .drawer-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 44;
+    background: rgba(0, 0, 0, .4); opacity: 0; visibility: hidden;
+    transition: opacity .2s ease, visibility .2s;
+    -webkit-tap-highlight-color: transparent;
   }
 
+  /* サイドバー：左端から出るオーバーレイドロワー */
+  body.nav-collapsed .sidebar, body:not(.nav-collapsed) .sidebar {
+    position: fixed; top: 0; bottom: 0; left: 0;
+    width: var(--mobile-drawer-w);
+    margin-left: 0; z-index: 46;
+    padding: max(12px, var(--safe-top)) 12px max(12px, var(--safe-bottom)) max(12px, var(--safe-left));
+    visibility: hidden; transform: translateX(-100%);
+    box-shadow: none;
+    transition: transform .2s ease, visibility .2s, box-shadow .2s;
+  }
+  body.drawer-open .sidebar { visibility: visible; transform: none; box-shadow: 0 0 28px rgba(0, 0, 0, .28); }
+  body.drawer-open .drawer-backdrop { opacity: 1; visibility: visible; }
+
+  /* ドロワー内のプロジェクト行：タッチ端末でも名前が途切れにくいよう余白を詰める */
+  .sidebar .project { gap: 6px; padding: 7px 6px; }
+  .sidebar .project-actions { gap: 0; }
+  .sidebar .row-action-btn { padding: 6px; }
+
+  /* サイドバーの下：接続状態の右に設定ボタン */
+  .sidebar-footer { display: flex; align-items: center; gap: 4px; }
+  .sidebar-footer .conn { flex: 1; min-width: 0; }
+  .sidebar-settings {
+    flex: none; width: 44px; height: 44px; display: grid; place-items: center;
+    border-radius: 10px; color: var(--text-2);
+  }
+  @media (hover: hover) {
+    .sidebar-settings:hover { color: var(--text); background: var(--panel-2); }
+  }
+  .sidebar-settings:active { color: var(--text); background: var(--panel-2); }
+  .sidebar-settings svg { width: 22px; height: 22px; }
+
+  /* ファイル：右から重ねる（本文を押し出さない） */
+  .files {
+    position: fixed; top: var(--mobile-topbar-h); bottom: 0; right: 0; margin-right: 0;
+    width: min(480px, 65vw);
+    z-index: 42; visibility: hidden; transform: translateX(100%);
+    padding-top: 0;
+    padding-right: var(--safe-right);
+    padding-bottom: var(--safe-bottom);
+    box-shadow: none;
+    transition: transform .2s ease, visibility .2s, box-shadow .2s;
+  }
+  body.files-open .files { visibility: visible; transform: none; box-shadow: 0 0 28px rgba(0, 0, 0, .28); }
+  body.files-open .drawer-backdrop { opacity: 1; visibility: visible; z-index: 41; }
+
+  /* 本文の側 */
+  /* 下のセーフエリアは入力欄（mobile-content.css）が持つ。Issue のページはここで持つ */
+  .main, .issues-page { flex: 1; min-height: 0; }
+  .issues-page { padding-top: 0; padding-bottom: var(--safe-bottom); }
+}
+
+/* ---------- 縦向きのスマホ（幅 720px 以下）：ファイルは全幅 ---------- */
+@media (max-width: 720px) {
   .files { width: 100%; }
 }
 
-/* ---------- 横向きのスマホ（高さが小さい） ---------- */
+/* ---------- 横向きのスマホ（高さが極端に短い）：上のバーをスリム化 ---------- */
 @media (max-height: 500px) and (orientation: landscape) {
-  /* 縦向きの条件にも当たる小さな横向き（幅 720px 以下）では、縦向きの設定を打ち消す */
   :root {
-    --mobile-rail-w: calc(52px + var(--safe-left)); --mobile-topbar-h: 0px;
-    --mobile-drawer-w: min(320px, calc(100vw - var(--mobile-rail-w) - 40px));
+    --mobile-topbar-h: calc(48px + var(--safe-top));
+    --mobile-drawer-w: min(320px, 78vw);
   }
-  body { flex-direction: row; }
-  .topbar { display: none; }
-  .rail { display: flex; }
-  body.nav-collapsed .sidebar, body:not(.nav-collapsed) .sidebar { padding-left: 12px; }
-  .rail:not(.rail-right) {
-    position: static; visibility: visible; transform: none; transition: none; z-index: 45;
+  .topbar {
+    gap: 6px;
+    padding: calc(4px + var(--safe-top)) max(12px, var(--safe-right)) 4px max(12px, var(--safe-left));
   }
-  body .rail-right { display: flex; }
-
-  /* 細い左のレールはそのまま残す（縦に並ぶので横向きに向く） */
-  .rail:not(.rail-right) {
-    width: var(--mobile-rail-w); flex: none; gap: 4px;
-    padding: max(6px, var(--safe-top)) 0 max(6px, var(--safe-bottom)) var(--safe-left);
-  }
-  .rail-right {
-    width: calc(52px + var(--safe-right)); padding-right: var(--safe-right);
-  }
-  .files { top: 0; width: min(60vw, 480px); padding-top: var(--safe-top); }
-  .issues-page { padding-top: var(--safe-top); }
-  /* ファイルを開いている間も、背景を押して閉じられる */
-  body.files-open .drawer-backdrop { opacity: 1; visibility: visible; z-index: 41; }
-}
-
-/* ---------- 幅のある横向き（800px 以上）：ドロワーなし。サイドバーを横に並べる ---------- */
-@media (max-height: 500px) and (orientation: landscape) and (min-width: 800px) {
-  /* 幅は固定（境目はなし）。閉じるときは自分の幅ぶん左へ押し出す（デスクトップと同じ） */
-  .sidebar { width: 240px; padding-left: 12px; }
-  body.nav-collapsed .sidebar { margin-left: -240px; }
+  .topbar-btn, .topbar-title { height: 40px; }
+  .topbar-btn { width: 40px; }
+  .topbar-text { flex-direction: row; align-items: baseline; gap: 6px; }
+  .topbar-repo { font-size: 12px; }
+  .files { width: min(60vw, 480px); }
 }
 
 /* アニメーションを減らす設定 */

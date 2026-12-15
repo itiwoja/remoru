@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  COMPACT_WIDTH_QUERY,
   createBackGuard,
   decideSwipe,
-  isLandscapeWide,
+  isLandscapePhone,
   isMobileLayout,
   isPortraitPhone,
-  LANDSCAPE_NARROW_QUERY,
-  LANDSCAPE_WIDE_QUERY,
+  LANDSCAPE_QUERY,
   MOBILE_QUERY,
   onMobileLayoutChange,
   PORTRAIT_QUERY,
@@ -24,27 +24,31 @@ describe("mobile layout", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("縦向きのスマホ", () => {
-    stubMatchMedia([MOBILE_QUERY, PORTRAIT_QUERY]);
+    stubMatchMedia([MOBILE_QUERY, COMPACT_WIDTH_QUERY, PORTRAIT_QUERY]);
     expect(isMobileLayout()).toBe(true);
     expect(isPortraitPhone()).toBe(true);
+    expect(isLandscapePhone()).toBe(false);
   });
 
-  it("横向きのスマホは上のバーなし", () => {
-    stubMatchMedia([MOBILE_QUERY, LANDSCAPE_NARROW_QUERY]);
+  it("折りたたみ展開時など幅 960px 以下のコンパクト画面はドロワー", () => {
+    stubMatchMedia([MOBILE_QUERY, COMPACT_WIDTH_QUERY]);
     expect(isMobileLayout()).toBe(true);
     expect(isPortraitPhone()).toBe(false);
+    expect(isLandscapePhone()).toBe(false);
   });
 
-  it("幅のある横向きはドロワーにしない", () => {
-    stubMatchMedia([LANDSCAPE_WIDE_QUERY]);
-    expect(isMobileLayout()).toBe(false);
-    expect(isLandscapeWide()).toBe(true);
+  it("横向きのスマホもドロワー", () => {
+    stubMatchMedia([MOBILE_QUERY, LANDSCAPE_QUERY]);
+    expect(isMobileLayout()).toBe(true);
     expect(isPortraitPhone()).toBe(false);
+    expect(isLandscapePhone()).toBe(true);
   });
 
   it("デスクトップは false", () => {
     stubMatchMedia([]);
     expect(isMobileLayout()).toBe(false);
+    expect(isPortraitPhone()).toBe(false);
+    expect(isLandscapePhone()).toBe(false);
   });
 
   it("変化を購読して外せる", () => {

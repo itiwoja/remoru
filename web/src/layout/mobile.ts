@@ -1,35 +1,31 @@
 /**
- * スマホ向けレイアウトの判定。CSS（styles/mobile-shell.css）と同じ境目を使う。
- * 縦向きは幅 720px 以下、横向きは高さ 500px 以下（landscape）。
- * サイドバーをドロワーにするのは、縦向きと「幅 800px 未満の横向き」。
- * 幅 800px 以上の横向き（landscape-wide）は、細いレール＋サイドバーを並べる（デスクトップと同じ開閉）。
+ * スマホ・コンパクト画面向けレイアウトの判定。CSS（styles/mobile-shell.css）と同じ境目を使う。
+ * 幅 960px 以下（縦向きスマホ・折りたたみスマホ展開時など）、または高さ 500px 以下の横向き（landscape）で
+ * 左の常駐レールと固定サイドバーを外し、上の浮遊ピルヘッダー＋左端オーバーレイドロワーにする。
  */
+export const COMPACT_WIDTH_QUERY = "(max-width: 960px)";
 export const PORTRAIT_QUERY = "(max-width: 720px)";
 export const LANDSCAPE_QUERY = "(max-height: 500px) and (orientation: landscape)";
-/** 横向きで、ドロワーを使わずに並べられる幅がある */
-export const LANDSCAPE_WIDE_QUERY = `${LANDSCAPE_QUERY} and (min-width: 800px)`;
-/** 横向きで、ドロワーにする幅（800px 未満。小数の幅でも隙間ができないようにする） */
-export const LANDSCAPE_NARROW_QUERY = `${LANDSCAPE_QUERY} and (max-width: 799.98px)`;
-/** サイドバーをドロワーにする画面 */
-export const MOBILE_QUERY = `${PORTRAIT_QUERY}, ${LANDSCAPE_NARROW_QUERY}`;
+/** サイドバーをドロワーにする画面（スマホ縦・横、折りたたみ展開時などのコンパクト画面） */
+export const MOBILE_QUERY = `${COMPACT_WIDTH_QUERY}, ${LANDSCAPE_QUERY}`;
 
 function matches(query: string): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia(query).matches;
 }
 
-/** サイドバーをドロワーにする画面か（縦向き、または幅の狭い横向き） */
+/** サイドバーをドロワーにする画面か（幅 960px 以下、または高さ 500px 以下の横向き） */
 export function isMobileLayout(): boolean {
   return matches(MOBILE_QUERY);
 }
 
-/** 上のバーを出す画面か（縦向きのスマホだけ） */
+/** 縦向きのスマホ幅か（幅 720px 以下） */
 export function isPortraitPhone(): boolean {
   return matches(PORTRAIT_QUERY);
 }
 
-/** 幅のある横向きのスマホか（ドロワーを使わず、サイドバーを横に並べる） */
-export function isLandscapeWide(): boolean {
-  return matches(LANDSCAPE_WIDE_QUERY);
+/** 高さの低い横向きのスマホか（高さ 500px 以下の landscape） */
+export function isLandscapePhone(): boolean {
+  return matches(LANDSCAPE_QUERY);
 }
 
 /** ドロワーにする画面に入る・出るときに呼ぶ。購読を外す関数を返す */

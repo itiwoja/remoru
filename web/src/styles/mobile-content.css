@@ -1,4 +1,17 @@
-/* スマホ（縦：max-width 720px／横：max-height 500px かつ landscape）向けの上書き。style.css の後に読む */
+/* スマホ・コンパクト画面（幅 960px 以下／横向き高さ 500px 以下）向けの上書き。style.css の後に読む */
+
+/* ===== 幅 721px〜960px のコンパクト画面（折りたたみ展開時など） ===== */
+@media (min-width: 720.02px) and (max-width: 960px) {
+  /* 上のセーフエリアは .topbar が持つ */
+  .thread-inner {
+    padding: 16px max(20px, var(--safe-right)) 20px max(20px, var(--safe-left));
+    gap: 20px;
+  }
+  .composer-wrap {
+    position: relative;
+    padding: 0 max(20px, var(--safe-right)) max(12px, var(--safe-bottom)) max(20px, var(--safe-left));
+  }
+}
 
 /* ===== 縦向きのスマホ ===== */
 @media (max-width: 720px) {
@@ -80,7 +93,8 @@
 /* ===== 横向きのスマホ（高さが極端に短い） ===== */
 @media (max-height: 500px) and (orientation: landscape) {
   .thread-inner {
-    padding: calc(10px + var(--safe-top)) max(16px, var(--safe-right)) 10px 16px; /* 左のセーフエリアはレールが持つ */
+    /* 上のセーフエリアは .topbar が持つ。左右はノッチ等を避ける */
+    padding: 8px max(16px, var(--safe-right)) 10px max(16px, var(--safe-left));
     gap: 12px;
   }
   .empty { padding: 8px 16px; gap: 4px; }
@@ -99,7 +113,7 @@
   /* 横向き：1 行に [添付][モデル][入力][送信]。画像は上の段 */
   .composer-wrap {
     position: relative;
-    padding: 0 max(16px, var(--safe-right)) max(6px, var(--safe-bottom)) 16px;
+    padding: 0 max(16px, var(--safe-right)) max(6px, var(--safe-bottom)) max(16px, var(--safe-left));
   }
   .composer {
     display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: end;
@@ -139,9 +153,9 @@
   .effort-item { padding: 5px 10px; }
 }
 
-/* ===== 最新へ移動するボタン（スマホだけ。要素は chat-ui.ts が作る） ===== */
+/* ===== 最新へ移動するボタン（スマホ・コンパクト画面だけ。要素は chat-ui.ts が作る） ===== */
 .jump-latest { display: none; }
-@media (max-width: 720px), (max-height: 500px) and (orientation: landscape) {
+@media (max-width: 960px), (max-height: 500px) and (orientation: landscape) {
   .jump-latest:not([hidden]) {
     position: absolute; right: max(12px, var(--safe-right)); bottom: calc(100% + 8px); z-index: 5;
     display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%;
