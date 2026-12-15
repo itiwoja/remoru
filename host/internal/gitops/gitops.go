@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -353,18 +354,23 @@ func (g *GitOps) treeList(ctx context.Context, req protocol.Envelope) {
 		g.internal(req, err)
 		return
 	}
-	sessions = g.pruneGoneWorktrees(ctx, repo, sessions)
+	sessions = g.syncWorktrees(ctx, repo, sessions)
+	mainReal := canonicalPath(repo.Path)
 	var main *protocol.WorktreeInfo
 	var linked []protocol.WorktreeInfo
 	for _, s := range sessions {
 		sid := s.ID
-		info := protocol.WorktreeInfo{Branch: s.Branch, IsMain: s.WorktreePath == repo.Path, SessionID: &sid}
+		isMain := s.WorktreePath == repo.Path || (mainReal != "" && canonicalPath(s.WorktreePath) == mainReal)
+		info := protocol.WorktreeInfo{Branch: s.Branch, IsMain: isMain, SessionID: &sid}
 		if info.IsMain {
 			main = &info
 		} else {
 			linked = append(linked, info)
 		}
 	}
+	slices.SortFunc(linked, func(a, b protocol.WorktreeInfo) int {
+		return strings.Compare(a.Branch, b.Branch)
+	})
 	worktrees := make([]protocol.WorktreeInfo, 0, len(linked)+1)
 	if main != nil {
 		worktrees = append(worktrees, *main)
@@ -377,19 +383,40 @@ func (g *GitOps) treeList(ctx context.Context, req protocol.Envelope) {
 	g.dc.ReplyOK(req, protocol.TreeListResponse{Worktrees: worktrees})
 }
 
-// pruneGoneWorktrees はホストの外で実体が無くなったワークツリーのセッションを消し、残りを返す。
-// git が答えられないとき（clone 中・メインが無い・タイムアウト）は何も消さない。
-func (g *GitOps) pruneGoneWorktrees(ctx context.Context, repo store.Repo, sessions []store.Session) []store.Session {
+// syncWorktrees は `git worktree list --porcelain` とセッションを照合する：
+//  1. ホストの外で実体が無くなったワークツリーのセッションを消す
+//  2. 既存ワークツリーのブランチが切り替わっていれば追従する
+//  3. ホストの外（AI・シェル・端末など）で作られたワークツリーがあればセッションを自動登録する
+//
+// git が答えられないとき（clone 中・メインが無い・タイムアウト）は何も変えない。
+func (g *GitOps) syncWorktrees(ctx context.Context, repo store.Repo, sessions []store.Session) []store.Session {
 	if repo.CloneState != protocol.RepoStatusReady {
 		return sessions
 	}
-	live, ok := listWorktreePaths(ctx, g.GitBin, repo.Path, g.OpTimeout)
+	wts, ok := listWorktrees(ctx, g.GitBin, repo.Path, g.OpTimeout)
 	if !ok {
 		return sessions
 	}
+	livePaths := make(map[string]bool, len(wts))
+	liveByPath := make(map[string]gitWorktree, len(wts))
+	for _, wt := range wts {
+		if wt.Bare || wt.Prunable {
+			continue
+		}
+		if fi, err := os.Stat(wt.RawPath); err != nil || !fi.IsDir() {
+			continue
+		}
+		livePaths[wt.Path] = true
+		liveByPath[wt.Path] = wt
+	}
+
+	mainReal := canonicalPath(repo.Path)
+
+	// 1. 実体が無くなったワークツリーのセッションを消す
 	kept := make([]store.Session, 0, len(sessions))
 	for _, s := range sessions {
-		if s.WorktreePath == repo.Path || !worktreeGone(s.WorktreePath, live) {
+		isMain := s.WorktreePath == repo.Path || (mainReal != "" && canonicalPath(s.WorktreePath) == mainReal)
+		if isMain || !worktreeGone(s.WorktreePath, livePaths) {
 			kept = append(kept, s)
 			continue
 		}
@@ -403,6 +430,57 @@ func (g *GitOps) pruneGoneWorktrees(ctx context.Context, repo store.Repo, sessio
 			slog.Warn("スレッドの添付画像を消せません", "session", s.ID, "error", err)
 		}
 	}
+
+	// 2. 既存セッションのブランチ名を git の現在ブランチに合わせる
+	knownPaths := make(map[string]bool, len(kept))
+	knownBranches := make(map[string]bool, len(kept))
+	for i := range kept {
+		sReal := canonicalPath(kept[i].WorktreePath)
+		knownPaths[sReal] = true
+		if wt, exists := liveByPath[sReal]; exists && wt.Branch != "" && wt.Branch != kept[i].Branch {
+			if updated, err := g.dc.Store.UpdateSessionBranch(ctx, kept[i].ID, wt.Branch); err == nil {
+				kept[i] = updated
+			} else {
+				slog.Warn("ワークツリーのブランチ名を更新できません", "session", kept[i].ID, "branch", wt.Branch, "error", err)
+			}
+		}
+		knownBranches[kept[i].Branch] = true
+	}
+
+	// 3. 外で作られたワークツリーをセッションとして登録する
+	now := time.Now().UnixMilli()
+	for _, wt := range wts {
+		if _, alive := liveByPath[wt.Path]; !alive {
+			continue
+		}
+		if knownPaths[wt.Path] || wt.Branch == "" || knownBranches[wt.Branch] {
+			continue
+		}
+		storePath := wt.Path
+		if wt.Path == mainReal {
+			storePath = repo.Path
+		}
+		created, err := g.dc.Store.CreateSession(ctx, repo.ID, wt.Branch, id.New(), storePath, now)
+		if err != nil {
+			var exists *store.WorktreeExistsError
+			if errors.As(err, &exists) {
+				if existing, gerr := g.dc.Store.GetSessionByBranch(ctx, repo.ID, wt.Branch); gerr == nil {
+					if !knownPaths[canonicalPath(existing.WorktreePath)] {
+						kept = append(kept, existing)
+						knownPaths[canonicalPath(existing.WorktreePath)] = true
+						knownBranches[existing.Branch] = true
+					}
+				}
+				continue
+			}
+			slog.Warn("外で作られたワークツリーを登録できません", "repo", repo.ID, "path", wt.Path, "branch", wt.Branch, "error", err)
+			continue
+		}
+		kept = append(kept, created)
+		knownPaths[wt.Path] = true
+		knownBranches[created.Branch] = true
+	}
+
 	return kept
 }
 

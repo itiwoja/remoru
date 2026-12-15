@@ -9,7 +9,7 @@ import type {
   RepoInfo,
   WorktreeInfo,
 } from "../src/protocol.gen";
-import { t } from "../src/core";
+import { setRunningSessions, t } from "../src/core";
 import { initUi, isValidRepoUrl, type UiClient, type UiController } from "../src/layout";
 import { FILES_PANE_HIDDEN } from "../src/layout/layout";
 
@@ -1300,6 +1300,83 @@ describe("Web UI (#9)", () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       await vi.waitFor(() => expect(errBox.hidden).toBe(false));
       expect(errBox.textContent).toBe(t("ja", "error.unknown"));
+    });
+  });
+
+  describe("ワークツリー一覧の再取得", () => {
+    afterEach(() => {
+      setRunningSessions(new Set());
+    });
+
+    it("リポジトリを閉じて開き直すと tree.list を取り直して外で作られたワークツリーを表示する", async () => {
+      let call = 0;
+      const listWorktrees = vi.fn(async (): Promise<WorktreeInfo[]> => {
+        call++;
+        return call === 1
+          ? [{ branch: "main", isMain: true, sessionId: "s-main" }]
+          : [
+              { branch: "main", isMain: true, sessionId: "s-main" },
+              { branch: "feat/ai", isMain: false, sessionId: "s-ai" },
+            ];
+      });
+      ui = initUi({ client: { listWorktrees } });
+      ui.setConnected(true);
+      ui.setRepos([{ repoId: "r1", name: "remoru", defaultBranch: "main", harness: "pi", status: "ready" }]);
+
+      const toggle = () => document.querySelector<HTMLButtonElement>('[data-toggle="r1"]')!;
+      toggle().click();
+      await vi.waitFor(() => expect(listWorktrees).toHaveBeenCalledTimes(1));
+      expect(document.querySelectorAll(".worktree")).toHaveLength(1);
+
+      // 閉じて開き直す
+      toggle().click();
+      toggle().click();
+      await vi.waitFor(() => expect(listWorktrees).toHaveBeenCalledTimes(2));
+      expect(document.querySelectorAll(".worktree")).toHaveLength(2);
+      expect(document.querySelector('[data-branch="feat/ai"]')).toBeTruthy();
+    });
+
+    it("AI 実行が終わると開いているリポジトリのワークツリー一覧を取り直す", async () => {
+      const listWorktrees = vi.fn(async (): Promise<WorktreeInfo[]> => [
+        { branch: "main", isMain: true, sessionId: "s-main" },
+        { branch: "feat/by-ai", isMain: false, sessionId: "s-ai" },
+      ]);
+      ui = initUi({ client: { listWorktrees } });
+      ui.setConnected(true);
+      ui.setRepos(
+        [{ repoId: "r1", name: "remoru", defaultBranch: "main", harness: "pi", status: "ready" }],
+        { r1: [{ branch: "main", isMain: true, sessionId: "s-main" }] },
+      );
+
+      setRunningSessions(new Set(["s-main"]));
+      expect(listWorktrees).not.toHaveBeenCalled();
+
+      setRunningSessions(new Set());
+      await vi.waitFor(() => expect(listWorktrees).toHaveBeenCalledWith("r1"));
+      expect(document.querySelector('[data-branch="feat/by-ai"]')).toBeTruthy();
+    });
+
+    it("閉じているリポジトリでワークツリーを作成するとツリーを開いて表示する", async () => {
+      const createWorktree = vi.fn(async () => ({ branch: "feat/new", isMain: false, sessionId: "s-new" }));
+      const listWorktrees = vi.fn(async (): Promise<WorktreeInfo[]> => [
+        { branch: "main", isMain: true, sessionId: "s-main" },
+        { branch: "feat/new", isMain: false, sessionId: "s-new" },
+      ]);
+      ui = initUi({ client: { createWorktree, listWorktrees } });
+      ui.setConnected(true);
+      ui.setRepos([{ repoId: "r1", name: "remoru", defaultBranch: "main", harness: "pi", status: "ready" }]);
+
+      // 閉じた状態から + で作成
+      document.querySelector<HTMLButtonElement>('[data-add-tree="r1"]')!.click();
+      const branchInput = document.getElementById("treeBranchInput") as HTMLInputElement;
+      const form = document.getElementById("treeCreateForm") as HTMLFormElement;
+      branchInput.value = "feat/new";
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+      await vi.waitFor(() => expect(listWorktrees).toHaveBeenCalledWith("r1"));
+      const group = document.querySelector(".tree-group")!;
+      expect(group.classList.contains("open")).toBe(true);
+      expect(document.querySelector('[data-branch="feat/new"]')).toBeTruthy();
     });
   });
 });

@@ -65,7 +65,7 @@ C→H はクライアントからホスト、H→C はその逆。★ はジャ�
 | `repo.changed` ★ | H→C | `repos[]`（`repo.list` の応答と同じ形。`status` は `cloning` / `ready` / `failed`） |
 | `repo.setHarness` | C→H | `repoId`、`harness` |
 | `repo.delete` | C→H | `repoId`。clone 中なら断る |
-| `tree.list` | C→H | `repoId`。応答：`worktrees[]`（`branch`・`isMain`・`sessionId`）。実体のワークツリーが無くなったセッションは、ここで消してから返す |
+| `tree.list` | C→H | `repoId`。応答：`worktrees[]`（`branch`・`isMain`・`sessionId`）。`git worktree list` と照合し、実体のワークツリーが無くなったセッションの削除・外で作られたワークツリーのセッション登録・ブランチ名の同期をしてから返す |
 | `tree.create` | C→H | `repoId`、`branch`、`baseBranch`。応答：`tree.list` の `worktrees[]` の1件（`branch`・`isMain: false`・`sessionId`）。同じブランチがあれば `SESSION_EXISTS`（`details.sessionId`） |
 | `tree.delete` | C→H | `sessionId` |
 

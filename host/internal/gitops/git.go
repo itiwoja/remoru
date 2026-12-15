@@ -236,8 +236,77 @@ func removePath(p string) error {
 
 var _ io.Writer = (*cappedBuffer)(nil)
 
-// listWorktreePaths は `git worktree list --porcelain` のパス（実パス）の集合を返す。取れなければ ok=false。
-func listWorktreePaths(ctx context.Context, gitBin, repoPath string, timeout time.Duration) (map[string]bool, bool) {
+// gitWorktree は `git worktree list --porcelain` の 1 件。
+type gitWorktree struct {
+	Path     string // EvalSymlinks + Clean 後の実パス
+	RawPath  string // git が出した元のパス
+	Branch   string // refs/heads/ を除いたブランチ名（detached のときは短縮 HEAD）
+	Head     string
+	Detached bool
+	Bare     bool
+	Prunable bool
+}
+
+func canonicalPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		p = real
+	}
+	return filepath.Clean(p)
+}
+
+// parseWorktreeListPorcelain は `git worktree list --porcelain` の出力を 1 件ずつに分ける。
+func parseWorktreeListPorcelain(out string) []gitWorktree {
+	var wts []gitWorktree
+	var cur *gitWorktree
+	flush := func() {
+		if cur == nil || cur.RawPath == "" {
+			cur = nil
+			return
+		}
+		cur.Path = canonicalPath(cur.RawPath)
+		if cur.Branch == "" && cur.Detached && cur.Head != "" {
+			cur.Branch = cur.Head[:min(7, len(cur.Head))]
+		}
+		wts = append(wts, *cur)
+		cur = nil
+	}
+	for _, rawLine := range strings.Split(out, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if line == "" {
+			flush()
+			continue
+		}
+		if p, ok := strings.CutPrefix(line, "worktree "); ok {
+			flush()
+			cur = &gitWorktree{RawPath: p}
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "HEAD "):
+			cur.Head = strings.TrimPrefix(line, "HEAD ")
+		case strings.HasPrefix(line, "branch "):
+			ref := strings.TrimPrefix(line, "branch ")
+			cur.Branch = strings.TrimPrefix(ref, "refs/heads/")
+		case line == "detached":
+			cur.Detached = true
+		case line == "bare":
+			cur.Bare = true
+		case line == "prunable" || strings.HasPrefix(line, "prunable "):
+			cur.Prunable = true
+		}
+	}
+	flush()
+	return wts
+}
+
+// listWorktrees は `git worktree list --porcelain` の一覧を返す。取れなければ ok=false。
+func listWorktrees(ctx context.Context, gitBin, repoPath string, timeout time.Duration) ([]gitWorktree, bool) {
 	if fi, err := os.Stat(repoPath); err != nil || !fi.IsDir() {
 		return nil, false
 	}
@@ -247,18 +316,7 @@ func listWorktreePaths(ctx context.Context, gitBin, repoPath string, timeout tim
 	if err != nil || r.exitCode != 0 {
 		return nil, false
 	}
-	live := map[string]bool{}
-	for _, line := range strings.Split(string(r.stdout), "\n") {
-		p, found := strings.CutPrefix(line, "worktree ")
-		if !found {
-			continue
-		}
-		if real, err := filepath.EvalSymlinks(p); err == nil {
-			p = real
-		}
-		live[filepath.Clean(p)] = true
-	}
-	return live, true
+	return parseWorktreeListPorcelain(string(r.stdout)), true
 }
 
 // worktreeGone はワークツリーのディレクトリが無い、または git が知らないとき true。

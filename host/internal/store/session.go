@@ -118,6 +118,37 @@ func (s *Store) DeleteSession(ctx context.Context, id string) (bool, error) {
 	return n > 0, err
 }
 
+// UpdateSessionBranch はセッションのブランチ名を更新する。同じリポジトリ・ブランチが既にあれば *WorktreeExistsError。
+func (s *Store) UpdateSessionBranch(ctx context.Context, sessionID, branch string) (Session, error) {
+	if sessionID == "" || branch == "" {
+		return Session{}, ErrInvalid
+	}
+	var sess Session
+	err := s.writeTx(ctx, func(tx *sql.Tx) error {
+		cur, err := scanSession(tx.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id = ?`, sessionID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if cur.Branch == branch {
+			sess = cur
+			return nil
+		}
+		var existing string
+		switch err := tx.QueryRowContext(ctx, `SELECT id FROM sessions WHERE repo_id = ? AND branch = ?`, cur.RepoID, branch).Scan(&existing); {
+		case err == nil:
+			return &WorktreeExistsError{RepoID: cur.RepoID, Branch: branch, ExistingSessionID: existing}
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+		sess, err = scanSession(tx.QueryRowContext(ctx, `UPDATE sessions SET branch = ? WHERE id = ? RETURNING `+sessionCols, branch, sessionID))
+		return err
+	})
+	return sess, err
+}
+
 // SetHarnessSessionIfGeneration は rewind_generation が gen のときだけ会話 ID を保存する。
 // 巻き戻しで世代が進んでいたら何もせず false（旧実行が会話 ID を書き戻すのを防ぐ）。
 func (s *Store) SetHarnessSessionIfGeneration(ctx context.Context, sessionID string, h protocol.HarnessKind, harnessSessionID string, gen uint64) (bool, error) {

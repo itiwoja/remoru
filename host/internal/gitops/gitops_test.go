@@ -329,6 +329,80 @@ func TestTreeListDropsWorktreesRemovedOutsideHost(t *testing.T) {
 	}
 }
 
+func TestTreeListDiscoversWorktreesCreatedOutsideHost(t *testing.T) {
+	f := newFixture(t)
+	repoID := f.cloneReady(bareRepo(t))
+	repo, _ := f.dc.Store.GetRepo(context.Background(), repoID)
+	extPath := filepath.Join(filepath.Dir(repo.Path), "worktrees", "ai-created")
+	gitOK(t, repo.Path, "worktree", "add", "-b", "feat/ai-wt", extPath)
+
+	tl := dispatchtest.Decode[protocol.TreeListResponse](t, f.do("tree.list", protocol.TreeList{RepoID: repoID}))
+	if len(tl.Worktrees) != 2 {
+		t.Fatalf("tree.list = %+v", tl.Worktrees)
+	}
+	if !tl.Worktrees[0].IsMain || tl.Worktrees[1].IsMain || tl.Worktrees[1].Branch != "feat/ai-wt" || tl.Worktrees[1].SessionID == nil {
+		t.Fatalf("unexpected worktrees: %+v", tl.Worktrees)
+	}
+	sid := *tl.Worktrees[1].SessionID
+	sess, err := f.dc.Store.GetSession(context.Background(), sid)
+	if err != nil {
+		t.Fatalf("discovered session not in store: %v", err)
+	}
+	if canonicalPath(sess.WorktreePath) != canonicalPath(extPath) {
+		t.Fatalf("worktree path = %q, want %q", sess.WorktreePath, extPath)
+	}
+
+	// 2 回目の tree.list でも同じ sessionId を返す（重複登録しない）
+	tl2 := dispatchtest.Decode[protocol.TreeListResponse](t, f.do("tree.list", protocol.TreeList{RepoID: repoID}))
+	if len(tl2.Worktrees) != 2 || tl2.Worktrees[1].SessionID == nil || *tl2.Worktrees[1].SessionID != sid {
+		t.Fatalf("second tree.list = %+v, want session %s", tl2.Worktrees, sid)
+	}
+}
+
+func TestTreeListSyncsSwitchedBranch(t *testing.T) {
+	f := newFixture(t)
+	repoID := f.cloneReady(bareRepo(t))
+	wt := dispatchtest.Decode[protocol.WorktreeInfo](t, f.do("tree.create", protocol.TreeCreate{RepoID: repoID, Branch: "feat/old"}))
+	sess, _ := f.dc.Store.GetSession(context.Background(), *wt.SessionID)
+	gitOK(t, sess.WorktreePath, "checkout", "-b", "feat/new")
+
+	tl := dispatchtest.Decode[protocol.TreeListResponse](t, f.do("tree.list", protocol.TreeList{RepoID: repoID}))
+	if len(tl.Worktrees) != 2 || tl.Worktrees[1].Branch != "feat/new" || tl.Worktrees[1].SessionID == nil || *tl.Worktrees[1].SessionID != *wt.SessionID {
+		t.Fatalf("tree.list after branch switch = %+v", tl.Worktrees)
+	}
+}
+
+func TestParseWorktreeListPorcelain(t *testing.T) {
+	out := strings.Join([]string{
+		"worktree /repo/main",
+		"HEAD 1111111111111111111111111111111111111111",
+		"branch refs/heads/main",
+		"",
+		"worktree /repo/wt-detached",
+		"HEAD abcdef1234567890abcdef1234567890abcdef12",
+		"detached",
+		"",
+		"worktree /repo/wt-gone",
+		"HEAD 2222222222222222222222222222222222222222",
+		"branch refs/heads/old",
+		"prunable gitdir file points to non-existent location",
+		"",
+	}, "\n")
+	wts := parseWorktreeListPorcelain(out)
+	if len(wts) != 3 {
+		t.Fatalf("len = %d, want 3: %+v", len(wts), wts)
+	}
+	if wts[0].Branch != "main" || wts[0].Detached || wts[0].Prunable {
+		t.Fatalf("wts[0] = %+v", wts[0])
+	}
+	if !wts[1].Detached || wts[1].Branch != "abcdef1" {
+		t.Fatalf("wts[1] = %+v", wts[1])
+	}
+	if !wts[2].Prunable || wts[2].Branch != "old" {
+		t.Fatalf("wts[2] = %+v", wts[2])
+	}
+}
+
 type abortRecorder struct {
 	mu    sync.Mutex
 	calls [][]string

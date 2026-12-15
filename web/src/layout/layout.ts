@@ -180,8 +180,13 @@ export function initUi(options: UiOptions = {}): UiController {
 
   /** スマホのドロワー（サイドバー）を開閉する。保存はしない */
   function setDrawerOpen(open: boolean): void {
-    document.body.classList.toggle("drawer-open", open && isMobileLayout());
+    const nextOpen = open && isMobileLayout();
+    const wasOpen = document.body.classList.contains("drawer-open");
+    document.body.classList.toggle("drawer-open", nextOpen);
     syncRail();
+    if (nextOpen && !wasOpen) {
+      refreshOpenWorktrees();
+    }
   }
 
   function setSidebarCollapsed(collapsed: boolean): void {
@@ -189,10 +194,14 @@ export function initUi(options: UiOptions = {}): UiController {
       setDrawerOpen(!collapsed);
       return;
     }
+    const wasCollapsed = settings.sidebarCollapsed;
     settings.sidebarCollapsed = collapsed;
     document.body.classList.toggle("nav-collapsed", collapsed);
     saveSettings(settings);
     syncRail();
+    if (!collapsed && wasCollapsed) {
+      refreshOpenWorktrees();
+    }
   }
 
   function setFilesOpen(open: boolean): void {
@@ -477,9 +486,10 @@ export function initUi(options: UiOptions = {}): UiController {
     getRepos: () => repos,
     onCreated: async (repoId, branch, sessionId) => {
       const selBefore = selectionSeq;
+      openRepos.add(repoId);
       if (client.listWorktrees) {
-        const list = await client.listWorktrees(repoId);
-        worktreesByRepo.set(repoId, list);
+        await refreshWorktrees(repoId);
+      } else {
         renderProjects();
       }
       if (sessionId && selBefore === selectionSeq) {
@@ -547,11 +557,36 @@ export function initUi(options: UiOptions = {}): UiController {
     repoAddModal.handleCloneProgress(progress);
   }
 
+  async function refreshWorktrees(repoId: string): Promise<void> {
+    if (!client.listWorktrees) return;
+    const seq = (repoTreeLoadSeq.get(repoId) ?? 0) + 1;
+    repoTreeLoadSeq.set(repoId, seq);
+    try {
+      const list = await client.listWorktrees(repoId);
+      if (repoTreeLoadSeq.get(repoId) !== seq) return;
+      worktreesByRepo.set(repoId, list);
+      renderProjects();
+    } catch {
+      // 切断・タイムアウト時は既存の表示を壊さない
+    }
+  }
+
+  function refreshOpenWorktrees(): void {
+    if (!connected || !client.listWorktrees) return;
+    for (const repoId of openRepos) {
+      const repo = repos.find((r) => r.repoId === repoId);
+      if (repo && repo.status === "ready") {
+        void refreshWorktrees(repoId);
+      }
+    }
+  }
+
   function handleRepoChanged(nextRepos: RepoInfo[]): void {
     repos = nextRepos.slice();
     repoAddModal.handleReposChanged(repos);
     issuesPage.setRepos(repos);
     renderProjects();
+    refreshOpenWorktrees();
   }
 
   // ---------- SCR-003 サイドバー描画 ----------
@@ -708,7 +743,22 @@ export function initUi(options: UiOptions = {}): UiController {
       el.classList.toggle("running", isSessionRunning(el.dataset.session));
     });
   }
-  onRunningSessionsChange(markRunningRows);
+  let prevRunningSessions = new Set<string>();
+  const unsubRunning = onRunningSessionsChange((running) => {
+    markRunningRows();
+    let finished = false;
+    for (const sid of prevRunningSessions) {
+      if (!running.has(sid)) {
+        finished = true;
+        break;
+      }
+    }
+    prevRunningSessions = new Set(running);
+    if (finished) {
+      refreshOpenWorktrees();
+    }
+  });
+  signal.addEventListener("abort", unsubRunning);
 
   // ---------- スレッド・ファイル描画（すべて textContent） ----------
   function renderEmptyThread(): void {
@@ -1078,15 +1128,7 @@ export function initUi(options: UiOptions = {}): UiController {
         } else {
           openRepos.add(repoId);
           renderProjects();
-          if (client.listWorktrees && !worktreesByRepo.has(repoId)) {
-            const seq = (repoTreeLoadSeq.get(repoId) ?? 0) + 1;
-            repoTreeLoadSeq.set(repoId, seq);
-            void client.listWorktrees(repoId).then((list) => {
-              if (repoTreeLoadSeq.get(repoId) !== seq) return;
-              worktreesByRepo.set(repoId, list);
-              renderProjects();
-            });
-          }
+          void refreshWorktrees(repoId);
         }
         return;
       }
