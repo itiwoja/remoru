@@ -32,7 +32,7 @@ flowchart LR
 | 用途 | 採用 |
 |---|---|
 | 言語 | ホストは Go（最新の安定版）。標準ライブラリを優先し、足すライブラリは下の表のものだけ |
-| Web のフォント | M PLUS 2・M PLUS 1 Code の TTF（exe と共有）を `web/src/style.css` の `@font-face` から参照し、Vite が `web/dist/assets/` に書き出してホストに埋め込む。CSP（`default-src 'self'`）が Google Fonts と `data:` のフォントを止めるため、`client.html` の `<link>` は使わない（ホストのバイナリが約 8MB 増える）。TTF はリポジトリ直下の `fonts/` に置く（入手元とライセンスは `fonts/README.md`）。ホストは `.ttf` を `font/ttf` で返す |
+| Web のフォント | M PLUS 2・M PLUS 1 Code は、exe と共有する TTF を WOFF2 に変換したもの（字形は削らない）を `web/src/styles/style.css` の `@font-face` から参照し、Vite が `web/dist/assets/` に書き出してホストに埋め込む。WOFF2 は TTF の約 4 割の大きさ（2 本で約 8MB → 約 3.4MB）で、gzip した TTF より 3 割ほど小さく転送できる。CSP（`default-src 'self'`）が Google Fonts と `data:` のフォントを止めるため、`client.html` の `<link>` は使わない（ホストのバイナリが約 3.4MB 増える）。TTF と WOFF2 はリポジトリ直下の `fonts/` に置く（入手元・ライセンス・変換コマンドは `fonts/README.md`）。ロゴの「る」（Yuji Syuku の切り出し、約 2KB）は TTF のまま。ホストは `.woff2` を `font/woff2`、`.ttf` を `font/ttf` で返す |
 | Web クライアント | TypeScript ＋ Vite。UI フレームワークは使わない |
 | Web の Markdown・図 | Markdown は `marked` の字句解析（`Lexer`）だけを使い、要素は自分で組み立てる（`marked` の HTML の出力は使わない）。図は `mermaid`（`securityLevel: "strict"`）。mermaid は大きい（`web/dist` とホストのバイナリが約 5MB 増える）ので、初めて図を描くときに動的 import で読む。文字を測る入れ物と画像の中で字形がずれないよう、フォントは総称の `sans-serif` にし、ラベルは `htmlLabels: false`（SVG の文字）にする。CSP は緩めない。mermaid が文字を測る間に書くインラインのスタイルは CSP に止められ、コンソールに違反が出るが、図は描ける |
 | Web の配信 | `net/http` ＋ `embed`（`web/dist` をホストのバイナリに埋め込む）。圧縮は `github.com/klauspost/compress/gzhttp` |
