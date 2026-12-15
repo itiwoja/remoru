@@ -1,24 +1,14 @@
 import { applyHttpFeatureGuard } from "../conn";
 import { setRunningSessions } from "../core/running-sessions";
-import { markdownSource, setMarkdown } from "../markdown";
 import {
-  buildPartElement,
   defaultShouldSend,
-  errorMessageKey,
   extractErrorBody,
   formatHarnessName,
-  iconCheck,
-  iconCopy,
-  iconEdit,
-  iconResend,
-  iconChevDown,
   iconSendArrow,
-  isToolSupersededByEdit,
   type Key,
   type Lang,
-  setErrorText,
-  t,
   fillUserBubble,
+  t,
   userContentOf,
 } from "../core";
 import { type AddImageError, createAttachmentTray, IMAGE_TYPES, imageFilesOf } from "./attachments";
@@ -38,25 +28,42 @@ import type {
   ChatSend,
   ChatSendResponse,
   Envelope,
-  ErrorBody,
   HarnessKind,
   HistMessage,
   Part,
-  ToolState,
 } from "../protocol.gen";
+import {
+  clampEffort,
+  defaultEffortOf,
+  formatEffortLabel,
+  renderModelMenu,
+  scrollCheckedModelIntoList,
+} from "./effort";
 import {
   isChatChunkData,
   isChatDoneData,
   isConnWelcomeData,
   parsePositiveSeq,
 } from "./guards";
+import {
+  appendLiveRun,
+  applyChunkPart,
+  collectElementsFromSeq,
+  type LiveChatRun,
+  type LiveRunInit,
+  setThinkingLabel,
+} from "./live-run";
+import { buildEditBox, copyMessage, decorateAiMessages, decorateUserMessage } from "./message-actions";
+import { renderNotices as renderNoticesInto, type RunOutcome } from "./notices";
 import { createRunNotifier } from "./notifier";
+import { createSlashMenu, type SlashSuggestion } from "./slash-menu";
 import {
   isHarnessKind,
   readSavedSelections,
   type SavedChatSelection,
   writeSavedSelection,
 } from "./storage";
+import { createThreadFollower } from "./thread-follow";
 
 export interface ChatUiTransport {
   request<T = unknown>(type: string, data: unknown): Promise<T>;
@@ -107,13 +114,7 @@ export interface ChatUiOptions {
   onSelectThread?: (sessionId: string) => void;
 }
 
-/** スラッシュコマンドの補完候補1つ */
-export interface SlashSuggestion {
-  /** 選んだときに入力全体を置き換える文字列 */
-  insertText: string;
-  label: string;
-  detail?: string;
-}
+export type { SlashSuggestion } from "./slash-menu";
 
 export interface ChatUiController {
   submit(text: string): boolean;
@@ -128,23 +129,6 @@ export interface ChatUiController {
   destroy(): void;
 }
 
-interface LiveChatRun {
-  sessionId: string;
-  runId: string | null;
-  harness: HarnessKind | null;
-  cardEl: HTMLElement;
-  thinkingEl: HTMLElement;
-  thinkLabelEl: HTMLElement;
-  thinkStepEl: HTMLElement;
-  userBubbleEl: HTMLElement | null;
-  abortPending: boolean;
-  abortRequested: boolean;
-  rewindFromSeq: number | null;
-  pendingRewindEls: HTMLElement[];
-  /** 要約だけの実行 */
-  compact: boolean;
-}
-
 interface EditingState {
   sessionId: string;
   seq: number;
@@ -155,54 +139,7 @@ interface EditingState {
   saveBtn: HTMLButtonElement;
 }
 
-interface RunOutcome {
-  status: "aborted" | "failed";
-  error: ErrorBody | null;
-}
-
-const COPY_FEEDBACK_MS = 1_500;
 const ALL_HARNESSES: ReadonlyArray<HarnessKind> = ["pi", "claude-code", "antigravity"];
-
-// Pi の thinking level の並び（ホストが ai.models の efforts[] を作るときと同じ順序）
-const THINKING_LEVELS: ReadonlyArray<string> = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-// Pi の clampThinkingLevel と同じ寄せ方：そのまま使えれば維持し、使えなければ上位から近い段、
-// なければ下位から近い段に寄せる。使える段が無ければ null
-function clampEffort(efforts: string[], requested: string | null): string | null {
-  if (efforts.length === 0) return null;
-  if (requested !== null && efforts.includes(requested)) return requested;
-  if (requested !== null) {
-    const idx = THINKING_LEVELS.indexOf(requested);
-    if (idx >= 0) {
-      for (let i = idx; i < THINKING_LEVELS.length; i += 1) {
-        if (efforts.includes(THINKING_LEVELS[i])) return THINKING_LEVELS[i];
-      }
-      for (let i = idx - 1; i >= 0; i -= 1) {
-        if (efforts.includes(THINKING_LEVELS[i])) return THINKING_LEVELS[i];
-      }
-    }
-  }
-  return null;
-}
-
-function defaultEffortOf(model: AiModel): string | null {
-  if (model.defaultEffort !== null && model.efforts.includes(model.defaultEffort)) {
-    return model.defaultEffort;
-  }
-  return model.efforts[0] ?? null;
-}
-
-function formatEffortLabel(lang: Lang, effort: string): string {
-  // 一覧はハーネスが返す（ハードコードしない）。知っている段階だけ訳し、知らないものはそのまま出す
-  if (effort === "off") return t(lang, "chat.effortOff");
-  if (effort === "minimal") return t(lang, "chat.effortMinimal");
-  if (effort === "xhigh") return t(lang, "chat.effortXhigh");
-  if (effort === "low") return t(lang, "chat.effortLow");
-  if (effort === "medium") return t(lang, "chat.effortMedium");
-  if (effort === "high") return t(lang, "chat.effortHigh");
-  if (effort === "max") return t(lang, "chat.effortMax");
-  return effort;
-}
 
 function defaultIsInactive(): boolean {
   if (typeof document === "undefined") return false;
@@ -267,10 +204,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   // 画像を足せなかった理由（次に足せたとき・送信・セッション切替まで残す）
   let attachError: AddImageError | null = null;
   let localCommandPending = false;
-  // 入力中のスラッシュコマンド候補の表示状態
-  let slashItems: SlashSuggestion[] = [];
-  let slashIndex = 0;
-  let slashSuppressed = false;
 
   let activeRun: LiveChatRun | null = null;
   let editingState: EditingState | null = null;
@@ -296,6 +229,12 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   let isComposing = false;
   let isMutatingThread = false;
   const copyTimers = new Set<ReturnType<typeof setTimeout>>();
+  const copyContext = {
+    msg: (key: Key): string => msg(key),
+    isPlainHttp: (): boolean => currentPlainHttp(),
+    isDisposed: (): boolean => disposed,
+    timers: copyTimers,
+  };
 
   // コンポーザー上部の案内・状態表示コンテナ
   const noticesEl = document.createElement("div");
@@ -304,15 +243,15 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   noticesEl.hidden = true;
   composerEl.insertBefore(noticesEl, composerEl.firstChild);
 
-  // スラッシュコマンドの候補（入力欄の上に浮く）。入力欄の直前に置く
-  const slashMenuEl = document.createElement("div");
-  slashMenuEl.className = "slash-menu";
-  slashMenuEl.id = "chat-slash-menu";
-  slashMenuEl.dataset.role = "chat-slash-menu";
-  slashMenuEl.setAttribute("role", "listbox");
-  slashMenuEl.hidden = true;
-  (inputEl.parentElement ?? composerEl).insertBefore(slashMenuEl, inputEl);
-  inputEl.setAttribute("aria-autocomplete", "list");
+  // スラッシュコマンドの候補（入力欄の上に浮く）
+  const slashMenu = createSlashMenu({
+    inputEl,
+    composerEl,
+    signal,
+    getSuggestions: options.getSlashSuggestions,
+    canShow: () => !isComposing && !disposed,
+    onApplied: () => syncComposerState(),
+  });
 
   // 送る前の画像（入力欄の上に縮小表示する）
   const tray = createAttachmentTray(() => {
@@ -414,186 +353,43 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   }
 
   function renderEffortMenu(): void {
-    const lang = currentLang();
-    const modelObj = findSelectedModelObj();
-    const efforts = modelObj?.efforts ?? [];
-    // 作り直してもモデルの段のスクロール位置は保つ（選んだら先頭へ戻らないように）
-    const prevScrollTop = effortMenu.querySelector<HTMLElement>(".effort-models")?.scrollTop ?? 0;
-
-    effortMenu.replaceChildren();
-
-    // 1 段目：ハーネスごとの見出し（Pi / Claude Code / Antigravity）の下にそのモデルを並べる。
-    // モデルを選ぶとハーネスも決まる。モデルは正式なモデル名（name）で並べ、ID は title に出す
-    // モデルが多いハーネス（Pi は数十）でもメニューが画面からはみ出さないよう、この段だけ縦に送る
-    const list = document.createElement("div");
-    list.className = "effort-models";
-    for (const h of availableHarnesses()) {
-      const group = document.createElement("div");
-      group.className = "effort-group";
-      group.dataset.harness = h;
-      group.setAttribute("role", "group");
-      const title = document.createElement("div");
-      title.className = "effort-title";
-      title.textContent = formatHarnessName(h);
-      group.setAttribute("aria-label", title.textContent);
-      group.appendChild(title);
-      const models = modelsByHarness.get(h);
-      if (!models || models.length === 0) {
-        const emptyEl = document.createElement("div");
-        emptyEl.className = "effort-empty";
-        emptyEl.textContent = msg(models ? "chat.noModels" : "chat.modelsLoading");
-        group.appendChild(emptyEl);
-      }
-      for (const m of models ?? []) {
-        const item = document.createElement("button");
-        item.type = "button";
-        item.className = "effort-item";
-        item.setAttribute("role", "menuitemradio");
-        item.setAttribute("aria-checked", String(h === selectedHarness && m.id === selectedModel));
-        item.dataset.harness = h;
-        item.dataset.model = m.id;
-        const nameSpan = document.createElement("span");
-        nameSpan.className = "grow name";
-        nameSpan.textContent = m.name || m.id;
-        nameSpan.title = m.id;
-        item.appendChild(nameSpan);
-        group.appendChild(item);
-      }
-      list.appendChild(group);
-    }
-    effortMenu.appendChild(list);
-    list.scrollTop = prevScrollTop;
-
-    // 2 段目：effort（efforts[] が空なら隠す）
-    const effortSection = document.createElement("div");
-    effortSection.className = "effort-section";
-    effortSection.dataset.section = "effort";
-    effortSection.hidden = efforts.length === 0;
-
-    if (efforts.length > 0) {
-      const sep2 = document.createElement("div");
-      sep2.className = "effort-sep";
-      effortSection.appendChild(sep2);
-
-      const effortTitle = document.createElement("div");
-      effortTitle.className = "effort-title";
-      effortTitle.textContent = msg("chat.effort");
-      effortSection.appendChild(effortTitle);
-
-      // スライダー：軌道の上の点が段で、白いサムが選んでいる点に乗り、その文言がサムの上に出る
-      const seg = document.createElement("div");
-      seg.className = "eslider";
-      seg.setAttribute("role", "radiogroup");
-      seg.setAttribute("aria-label", msg("chat.effort"));
-      seg.style.setProperty("--effort-cols", String(efforts.length));
-
-      const selectedIdx = Math.max(
-        0,
-        selectedEffort !== null ? efforts.indexOf(selectedEffort) : 0,
-      );
-      const label = document.createElement("span");
-      label.className = "eslider-label";
-      label.setAttribute("aria-hidden", "true");
-      label.style.transform = `translateX(${selectedIdx * 100}%)`;
-      label.textContent = formatEffortLabel(lang, efforts[selectedIdx] ?? "");
-      seg.appendChild(label);
-
-      const rail = document.createElement("div");
-      rail.className = "eslider-rail";
-      const track = document.createElement("span");
-      track.className = "eslider-track";
-      track.setAttribute("aria-hidden", "true");
-      rail.appendChild(track);
-      const thumb = document.createElement("span");
-      thumb.className = "eslider-thumb";
-      thumb.setAttribute("aria-hidden", "true");
-      thumb.style.transform = `translateX(${selectedIdx * 100}%) translateY(-50%)`;
-      rail.appendChild(thumb);
-
-      efforts.forEach((level, idx) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.setAttribute("role", "radio");
-        btn.setAttribute("aria-checked", String(level === selectedEffort));
-        btn.setAttribute("aria-label", formatEffortLabel(lang, level));
-        btn.title = formatEffortLabel(lang, level);
-        btn.tabIndex = idx === selectedIdx ? 0 : -1;
-        btn.dataset.effort = level;
-        const dot = document.createElement("span");
-        dot.className = "eslider-dot";
-        dot.setAttribute("aria-hidden", "true");
-        btn.appendChild(dot);
-        rail.appendChild(btn);
-      });
-      seg.appendChild(rail);
-
-      // ドラッグでも選べる。ドラッグ中はサムと文言だけ動かし、離したときに保存して作り直す
-      let dragging = false;
-      const showIndex = (idx: number): void => {
-        const level = efforts[idx];
-        if (!level) return;
-        selectedEffort = level;
-        thumb.style.transform = `translateX(${idx * 100}%) translateY(-50%)`;
-        label.style.transform = `translateX(${idx * 100}%)`;
-        label.textContent = formatEffortLabel(lang, level);
-      };
-      const pickIndex = (clientX: number): number => {
-        const rect = rail.getBoundingClientRect();
-        if (rect.width === 0) return selectedIdx;
-        const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-        return Math.round(ratio * (efforts.length - 1));
-      };
-      rail.addEventListener("pointerdown", (e) => {
-        if (e.pointerType === "mouse" && e.button !== 0) return;
-        dragging = true;
-        suppressEffortClick = false;
-        try {
-          rail.setPointerCapture(e.pointerId);
-        } catch {
-          // つかめなくてもクリックで選べる
-        }
-        showIndex(pickIndex(e.clientX));
-      });
-      rail.addEventListener("pointermove", (e) => {
-        if (dragging) showIndex(pickIndex(e.clientX));
-      });
-      const endDrag = (): void => {
-        if (!dragging) return;
-        dragging = false;
-        persistCurrentSelection();
-        renderEffortMenu();
-        // このあと来る click はドラッグのものなので捨てる（来なかったときは時間で戻す）
-        suppressEffortClick = true;
-        setTimeout(() => {
+    renderModelMenu(
+      effortMenu,
+      {
+        lang: currentLang(),
+        msg,
+        harnesses: availableHarnesses(),
+        modelsByHarness,
+        selectedHarness,
+        selectedModel,
+        selectedEffort,
+        model: findSelectedModelObj(),
+      },
+      {
+        onDragStart() {
           suppressEffortClick = false;
-        }, 0);
-      };
-      rail.addEventListener("pointerup", endDrag);
-      rail.addEventListener("pointercancel", endDrag);
-      effortSection.appendChild(seg);
-    }
-
-    effortMenu.appendChild(effortSection);
+        },
+        onDragPreview(level) {
+          selectedEffort = level;
+        },
+        onDragEnd() {
+          persistCurrentSelection();
+          renderEffortMenu();
+          // このあと来る click はドラッグのものなので捨てる（来なかったときは時間で戻す）
+          suppressEffortClick = true;
+          setTimeout(() => {
+            suppressEffortClick = false;
+          }, 0);
+        },
+      },
+    );
     renderEffortSummary();
   }
 
   function setEffortMenuOpen(open: boolean): void {
     effortMenu.hidden = !open;
     effortBtn.setAttribute("aria-expanded", String(open));
-    if (open) scrollCheckedModelIntoList();
-  }
-
-  // 選んでいるモデルを、モデルの段の中だけで見える位置へ送る。
-  // scrollIntoView は外側の枠（3 ペインの入れ物）までスクロールさせることがあるので使わない
-  function scrollCheckedModelIntoList(): void {
-    const list = effortMenu.querySelector<HTMLElement>(".effort-models");
-    const checked = list?.querySelector<HTMLElement>('[aria-checked="true"]');
-    if (!list || !checked) return;
-    const top = checked.offsetTop - list.offsetTop;
-    const bottom = top + checked.offsetHeight;
-    if (top < list.scrollTop || bottom > list.scrollTop + list.clientHeight) {
-      list.scrollTop = Math.max(0, top - (list.clientHeight - checked.offsetHeight) / 2);
-    }
+    if (open) scrollCheckedModelIntoList(effortMenu);
   }
 
   function applyModelsForHarness(
@@ -684,7 +480,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   /** ハーネス側コマンドを渡し、`/` を入力中なら候補を作り直す（届く前に打っていても出るように） */
   function setHarnessCommands(list: ReadonlyArray<AiCommand>): void {
     options.onHarnessSlashCommands?.(list);
-    if (!isShellMode() && inputEl.value.trimStart().startsWith("/")) refreshSlashMenu();
+    if (!isShellMode() && inputEl.value.trimStart().startsWith("/")) slashMenu.refresh();
   }
 
   /** 使えるハーネスすべてのモデルを取り直す（メニューにハーネスごとに並べる） */
@@ -730,163 +526,11 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   }
 
   function renderNotices(): void {
-    const items: HTMLElement[] = [];
-
-    // 0. スラッシュコマンドの結果
-    if (localNotice !== null) {
-      const box = document.createElement("div");
-      box.className = "chat-notice";
-      box.setAttribute("role", "status");
-      box.dataset.role = "chat-slash-notice";
-      const textEl = document.createElement("span");
-      textEl.className = "chat-notice-text";
-      textEl.textContent = localNotice;
-      box.appendChild(textEl);
-      items.push(box);
-    }
-
-    // 0.5 画像を足せなかった理由
-    if (attachError !== null) {
-      const box = document.createElement("div");
-      box.className = "chat-notice err";
-      box.setAttribute("role", "alert");
-      box.dataset.role = "chat-attach-error";
-      const textEl = document.createElement("span");
-      textEl.className = "chat-notice-text";
-      textEl.textContent = msg(
-        attachError === "tooMany"
-          ? "chat.imageTooMany"
-          : attachError === "tooLarge"
-            ? "chat.imageTooLarge"
-            : "chat.imageUnsupported",
-      );
-      box.appendChild(textEl);
-      items.push(box);
-    }
-
-    // 1. 中断 / 失敗ステータスとエラー表示
-    if (runOutcome) {
-      const box = document.createElement("div");
-      box.className = runOutcome.status === "failed" ? "chat-notice err" : "chat-notice";
-      box.setAttribute("role", runOutcome.status === "failed" ? "alert" : "status");
-      box.dataset.role = "chat-run-status";
-      box.dataset.status = runOutcome.status;
-
-      const textEl = document.createElement("span");
-      textEl.className = "chat-notice-text";
-      if (runOutcome.status === "aborted") {
-        textEl.textContent = msg("chat.statusAborted");
-      } else if (runOutcome.error) {
-        const errText = msg(errorMessageKey(runOutcome.error.code));
-        setErrorText(textEl, `${msg("chat.statusFailed")}: ${errText}`, runOutcome.error.message);
-      } else {
-        textEl.textContent = msg("chat.statusFailed");
-      }
-      box.appendChild(textEl);
-      items.push(box);
-    }
-
-    // 4. truncated 切り捨て案内
-    if (truncatedNotice) {
-      const box = document.createElement("div");
-      box.className = "chat-notice";
-      box.setAttribute("role", "note");
-      box.dataset.role = "chat-truncated";
-      const textEl = document.createElement("span");
-      textEl.className = "chat-notice-text";
-      textEl.textContent = msg("chat.truncated");
-      box.appendChild(textEl);
-      items.push(box);
-    }
-
-    noticesEl.replaceChildren(...items);
-    noticesEl.hidden = items.length === 0;
-  }
-
-  function isSlashMenuOpen(): boolean {
-    return !slashMenuEl.hidden && slashItems.length > 0;
-  }
-
-  function hideSlashMenu(): void {
-    slashItems = [];
-    slashMenuEl.hidden = true;
-    slashMenuEl.replaceChildren();
-    inputEl.removeAttribute("aria-expanded");
-    inputEl.removeAttribute("aria-controls");
-    inputEl.removeAttribute("aria-activedescendant");
-  }
-
-  function syncSlashMenuSelection(): void {
-    for (let i = 0; i < slashMenuEl.children.length; i += 1) {
-      const el = slashMenuEl.children[i];
-      if (el instanceof HTMLElement) {
-        el.setAttribute("aria-selected", String(i === slashIndex));
-      }
-    }
-    const selected = slashMenuEl.children[slashIndex];
-    if (selected instanceof HTMLElement) {
-      inputEl.setAttribute("aria-activedescendant", selected.id);
-      try {
-        selected.scrollIntoView?.({ block: "nearest" });
-      } catch {
-        // スクロールできなくても候補の選択自体はできる
-      }
-    }
-  }
-
-  /** 現在の入力から候補を作り直して表示する。候補が無ければ隠す */
-  function refreshSlashMenu(resetIndex = false): void {
-    if (resetIndex) slashIndex = 0;
-    if (!options.getSlashSuggestions || slashSuppressed || isComposing || disposed) {
-      hideSlashMenu();
-      return;
-    }
-    const items = options.getSlashSuggestions(inputEl.value);
-    if (items.length === 0) {
-      hideSlashMenu();
-      return;
-    }
-    slashItems = items;
-    slashIndex = Math.min(Math.max(0, slashIndex), items.length - 1);
-    const buttons = items.map((item, i) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "slash-item";
-      btn.id = `chat-slash-item-${i}`;
-      btn.dataset.role = "chat-slash-item";
-      btn.dataset.index = String(i);
-      btn.setAttribute("role", "option");
-      btn.setAttribute("aria-selected", String(i === slashIndex));
-      const nameEl = document.createElement("span");
-      nameEl.className = "slash-item-name";
-      nameEl.textContent = item.label;
-      btn.appendChild(nameEl);
-      if (item.detail) {
-        const detailEl = document.createElement("span");
-        detailEl.className = "slash-item-detail";
-        detailEl.textContent = item.detail;
-        btn.appendChild(detailEl);
-      }
-      return btn;
-    });
-    slashMenuEl.replaceChildren(...buttons);
-    slashMenuEl.hidden = false;
-    inputEl.setAttribute("aria-expanded", "true");
-    inputEl.setAttribute("aria-controls", slashMenuEl.id);
-    syncSlashMenuSelection();
-  }
-
-  function applySlashSuggestion(item: SlashSuggestion): void {
-    inputEl.value = item.insertText;
-    slashSuppressed = false;
-    inputEl.focus();
-    try {
-      inputEl.setSelectionRange(item.insertText.length, item.insertText.length);
-    } catch {
-      // キャレット位置が合わなくても入力自体は反映されている
-    }
-    syncComposerState();
-    refreshSlashMenu(true);
+    renderNoticesInto(
+      noticesEl,
+      { localNotice, attachError, runOutcome, truncated: truncatedNotice },
+      msg,
+    );
   }
 
   function canRewindAction(): boolean {
@@ -1020,96 +664,16 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     return inner;
   }
 
-  function createLiveRun(
-    sessionId: string,
-    runId: string | null,
-    harness: HarnessKind | null,
-    userText: string | null,
-    rewindFromSeq: number | null = null,
-    pendingRewindEls: HTMLElement[] = [],
-    compact = false,
-    imageCount = 0,
-  ): LiveChatRun {
+  function createLiveRun(init: LiveRunInit): LiveChatRun {
     isMutatingThread = true;
-    let userBubbleEl: HTMLElement | null = null;
-    let cardEl: HTMLElement;
-    let thinkingEl: HTMLElement;
-    let thinkLabelEl: HTMLElement;
-    let thinkStepEl: HTMLElement;
-
+    let run: LiveChatRun;
     try {
-      const inner = ensureThreadInner();
-
-      if (userText !== null) {
-        userBubbleEl = document.createElement("div");
-        userBubbleEl.className = "msg-user-wrap";
-        userBubbleEl.dataset.chatLiveUser = "1";
-        userBubbleEl.dataset.sessionId = sessionId;
-        const bubble = document.createElement("div");
-        bubble.className = "msg-user";
-        fillUserBubble(userBubbleEl, bubble, userText, imageLabel, imageCount);
-        userBubbleEl.appendChild(bubble);
-        inner.appendChild(userBubbleEl);
-      }
-
-      cardEl = document.createElement("div");
-      cardEl.className = "msg-ai";
-      cardEl.dataset.chatLive = "1";
-      cardEl.dataset.sessionId = sessionId;
-      cardEl.dataset.runId = runId ?? "";
-      if (compact) cardEl.dataset.compact = "1";
-
-      thinkingEl = document.createElement("div");
-      thinkingEl.className = "thinking";
-      thinkingEl.setAttribute("role", "status");
-      thinkingEl.dataset.role = "chat-thinking";
-
-      const bars = document.createElement("div");
-      bars.className = "think-bars";
-      bars.setAttribute("aria-hidden", "true");
-      for (let i = 0; i < 4; i += 1) {
-        bars.appendChild(document.createElement("span"));
-      }
-
-      const body = document.createElement("div");
-      body.className = "think-body";
-
-      thinkLabelEl = document.createElement("div");
-      thinkLabelEl.className = "think-label";
-      thinkLabelEl.textContent = msg(compact ? "chat.compactRunning" : "chat.thinking");
-      const dots = document.createElement("span");
-      dots.className = "think-dots";
-      dots.setAttribute("aria-hidden", "true");
-      thinkLabelEl.appendChild(dots);
-
-      thinkStepEl = document.createElement("div");
-      thinkStepEl.className = "think-step";
-
-      body.append(thinkLabelEl, thinkStepEl);
-      thinkingEl.append(bars, body);
-      cardEl.appendChild(thinkingEl);
-      inner.appendChild(cardEl);
+      run = appendLiveRun(ensureThreadInner(), init, msg, imageLabel);
     } finally {
       isMutatingThread = false;
     }
-
     enhanceUserMessages();
-
-    return {
-      sessionId,
-      runId,
-      harness,
-      cardEl,
-      thinkingEl,
-      thinkLabelEl,
-      thinkStepEl,
-      userBubbleEl,
-      abortPending: false,
-      abortRequested: false,
-      rewindFromSeq,
-      pendingRewindEls,
-      compact,
-    };
+    return run;
   }
 
   function removeLiveElements(run: LiveChatRun | null): void {
@@ -1129,52 +693,11 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     }
   }
 
-  function applyChunkPart(run: LiveChatRun, part: Part): void {
+  function applyChunk(run: LiveChatRun, part: Part): void {
     const startMs = nowFn();
     isMutatingThread = true;
     try {
-      const renderOpts = {
-        msg,
-        onOpenFile: options.onOpenFile,
-      };
-
-      if (part.kind === "text") {
-        const lastBeforeThinking = run.thinkingEl.previousElementSibling as HTMLElement | null;
-        if (lastBeforeThinking && lastBeforeThinking.dataset.partKind === "text") {
-          setMarkdown(lastBeforeThinking, markdownSource(lastBeforeThinking) + part.text, { mermaid: true });
-        } else {
-          const el = buildPartElement(part, renderOpts);
-          run.cardEl.insertBefore(el, run.thinkingEl);
-        }
-      } else if (part.kind === "tool") {
-        const existing = Array.from(
-          run.cardEl.querySelectorAll<HTMLElement>("[data-tool-id]"),
-        ).find((el) => el.dataset.toolId === part.toolId);
-        const nextEl = buildPartElement(part, renderOpts);
-        if (existing) {
-          existing.replaceWith(nextEl);
-        } else {
-          run.cardEl.insertBefore(nextEl, run.thinkingEl);
-        }
-        if (part.state === "running") {
-          run.thinkStepEl.textContent = part.summary || part.name;
-        }
-      } else {
-        // 直前の作業の行が同じパスの edit なら、カードだけにする（履歴の描き方とそろえる）
-        const prev = run.thinkingEl.previousElementSibling as HTMLElement | null;
-        if (
-          prev?.dataset.partKind === "tool" &&
-          isToolSupersededByEdit(
-            { kind: "tool", toolId: prev.dataset.toolId ?? "", name: prev.dataset.toolName ?? "", summary: prev.dataset.toolSummary ?? "", state: (prev.dataset.toolState ?? "running") as ToolState },
-            part,
-          )
-        ) {
-          prev.remove();
-        }
-        const el = buildPartElement(part, renderOpts);
-        run.cardEl.insertBefore(el, run.thinkingEl);
-      }
-
+      applyChunkPart(run, part, { msg, onOpenFile: options.onOpenFile });
       const elapsedMs = nowFn() - startMs;
       run.cardEl.dataset.lastChunkMs = String(Math.max(0, Math.round(elapsedMs)));
     } finally {
@@ -1203,34 +726,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     activeRun.abortPending = true;
     syncComposerState();
     return true;
-  }
-
-  function collectElementsFromSeq(fromSeq: number): HTMLElement[] {
-    const inner = threadEl.querySelector<HTMLElement>(".thread-inner");
-    if (!inner) return [];
-    const out: HTMLElement[] = [];
-    let removing = false;
-    for (const child of Array.from(inner.children)) {
-      const el = child as HTMLElement;
-      if (
-        el.classList.contains("hist-load-more-wrap") ||
-        el.classList.contains("hist-no-more") ||
-        el.classList.contains("hist-status")
-      ) {
-        continue;
-      }
-      if (el.dataset.chatLive === "1" || el.dataset.chatLiveUser === "1") {
-        continue;
-      }
-      const seq = parsePositiveSeq(el.dataset.seq);
-      if (seq !== null && seq >= fromSeq) {
-        removing = true;
-      }
-      if (removing) {
-        out.push(el);
-      }
-    }
-    return out;
   }
 
   function submitChatRequest(text: string, rewindFromSeq: number | null): boolean {
@@ -1267,7 +762,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
     let pendingRewindEls: HTMLElement[] = [];
     if (rewindFromSeq !== null) {
-      pendingRewindEls = collectElementsFromSeq(rewindFromSeq);
+      pendingRewindEls = collectElementsFromSeq(threadEl, rewindFromSeq);
       isMutatingThread = true;
       try {
         for (const el of pendingRewindEls) {
@@ -1279,16 +774,15 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       }
     }
 
-    const run = createLiveRun(
+    const run = createLiveRun({
       sessionId,
-      null,
-      selection.harness,
-      trimmed,
+      runId: null,
+      harness: selection.harness,
+      userText: trimmed,
       rewindFromSeq,
       pendingRewindEls,
-      false,
-      images.length,
-    );
+      imageCount: images.length,
+    });
     activeRun = run;
     renderNotices();
     syncComposerState();
@@ -1404,7 +898,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     localNotice = null;
     notifier.requestPermissionIfNeeded();
 
-    const run = createLiveRun(sessionId, null, selection.harness, null, null, [], true);
+    const run = createLiveRun({ sessionId, runId: null, harness: selection.harness, userText: null, compact: true });
     activeRun = run;
     renderNotices();
     syncComposerState();
@@ -1476,16 +970,12 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
   function submit(text: string): boolean {
     const sent = submitInner(text);
     // 送ったら会話の一番下へ移し、以後の出力にも付いていく（描画が済んでから）
-    if (sent) {
-      followBottom = true;
-      requestAnimationFrame(scrollThreadToBottom);
-    }
+    if (sent) follower.followFromNow();
     return sent;
   }
 
   function submitInner(text: string): boolean {
-    slashSuppressed = true;
-    hideSlashMenu();
+    slashMenu.suppress();
     const localCommand = text.trim().toLowerCase();
     if (localCommand === "/new" || localCommand === "/resume") {
       return submitLocalSessionCommand(localCommand);
@@ -1511,7 +1001,13 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     const remote = remoteActiveRunsBySession.get(currentSessionId);
     if (!remote || remote.kind !== "chat") return;
 
-    const run = createLiveRun(remote.sessionId, remote.runId, selectedHarness, null, null, [], hasRunningCompact());
+    const run = createLiveRun({
+      sessionId: remote.sessionId,
+      runId: remote.runId,
+      harness: selectedHarness,
+      userText: null,
+      compact: hasRunningCompact(),
+    });
     activeRun = run;
     syncComposerState();
   }
@@ -1557,13 +1053,19 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       const chunk = env.data;
       const parked = parkedRuns.get(chunk.sessionId);
       if (chunk.sessionId !== currentSessionId) {
-        if (parked && parked.runId === chunk.runId) applyChunkPart(parked, chunk.part);
+        if (parked && parked.runId === chunk.runId) applyChunk(parked, chunk.part);
         return;
       }
 
       let run = activeRun && activeRun.runId === chunk.runId ? activeRun : null;
       if (!run && activeRun === null) {
-        run = createLiveRun(chunk.sessionId, chunk.runId, selectedHarness, null, null, [], hasRunningCompact());
+        run = createLiveRun({
+          sessionId: chunk.sessionId,
+          runId: chunk.runId,
+          harness: selectedHarness,
+          userText: null,
+          compact: hasRunningCompact(),
+        });
         activeRun = run;
         syncComposerState();
       }
@@ -1577,7 +1079,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
           isMutatingThread = false;
         }
       }
-      applyChunkPart(run, chunk.part);
+      applyChunk(run, chunk.part);
       return;
     }
 
@@ -1647,9 +1149,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
 
   function enhanceUserMessages(): void {
     const lang = currentLang();
-    const copyLabel = msg("chat.copy");
-    const editLabel = msg("chat.edit");
-    const resendLabel = msg("chat.resend");
+    const labels = { copy: msg("chat.copy"), edit: msg("chat.edit"), resend: msg("chat.resend") };
     const canActBase = canRewindAction();
     const wraps = threadEl.querySelectorAll<HTMLElement>(".msg-user-wrap");
 
@@ -1657,126 +1157,21 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     try {
       for (const wrap of Array.from(wraps)) {
         if (editingState && editingState.wrapEl === wrap) {
-          editingState.textareaEl.setAttribute("aria-label", editLabel);
+          editingState.textareaEl.setAttribute("aria-label", labels.edit);
           editingState.cancelBtn.textContent = msg("chat.cancel");
           editingState.saveBtn.textContent = msg("chat.send");
           editingState.saveBtn.disabled = !canRewindSend(editingState.textareaEl.value);
           continue;
         }
-
-        let actions = wrap.querySelector<HTMLElement>(".msg-actions");
-        let copyBtn = wrap.querySelector<HTMLButtonElement>('button[data-action="copy"]');
-        let editBtn = wrap.querySelector<HTMLButtonElement>('button[data-action="edit"]');
-        let resendBtn = wrap.querySelector<HTMLButtonElement>('button[data-action="resend"]');
-        let feedback = wrap.querySelector<HTMLElement>(".msg-copy-feedback");
-
-        if (!actions) {
-          actions = document.createElement("div");
-          actions.className = "msg-actions";
-          wrap.appendChild(actions);
-        }
-
-        if (!copyBtn) {
-          copyBtn = document.createElement("button");
-          copyBtn.type = "button";
-          copyBtn.className = "msg-action";
-          copyBtn.dataset.action = "copy";
-          copyBtn.title = copyLabel;
-          copyBtn.setAttribute("aria-label", copyLabel);
-          copyBtn.appendChild(iconCopy());
-          actions.appendChild(copyBtn);
-        } else if (!copyBtn.classList.contains("done")) {
-          copyBtn.title = copyLabel;
-          copyBtn.setAttribute("aria-label", copyLabel);
-        }
-
-        if (!editBtn) {
-          editBtn = document.createElement("button");
-          editBtn.type = "button";
-          editBtn.className = "msg-action";
-          editBtn.dataset.action = "edit";
-          editBtn.title = editLabel;
-          editBtn.setAttribute("aria-label", editLabel);
-          editBtn.appendChild(iconEdit());
-          actions.appendChild(editBtn);
-        } else {
-          editBtn.title = editLabel;
-          editBtn.setAttribute("aria-label", editLabel);
-        }
-
-        if (!resendBtn) {
-          resendBtn = document.createElement("button");
-          resendBtn.type = "button";
-          resendBtn.className = "msg-action";
-          resendBtn.dataset.action = "resend";
-          resendBtn.title = resendLabel;
-          resendBtn.setAttribute("aria-label", resendLabel);
-          resendBtn.appendChild(iconResend());
-          actions.appendChild(resendBtn);
-        } else {
-          resendBtn.title = resendLabel;
-          resendBtn.setAttribute("aria-label", resendLabel);
-        }
-
-        if (!feedback) {
-          feedback = document.createElement("span");
-          feedback.className = "msg-copy-feedback";
-          feedback.setAttribute("role", "status");
-          feedback.setAttribute("aria-live", "polite");
-          feedback.hidden = true;
-          actions.appendChild(feedback);
-        }
-
         const seq = parsePositiveSeq(wrap.dataset.seq);
         const canAct = seq !== null && wrap.dataset.chatLiveUser !== "1" && canActBase;
-        editBtn.disabled = !canAct;
-        resendBtn.disabled = !canAct;
+        decorateUserMessage(wrap, labels, canAct);
       }
-      enhanceAiMessages(copyLabel);
+      decorateAiMessages(threadEl, labels.copy);
       applyHttpFeatureGuard(threadEl, currentPlainHttp(), lang);
     } finally {
       isMutatingThread = false;
     }
-  }
-
-  /** 履歴の AI の返答（本文があるもの）の下にコピーボタンを付ける。実行中のライブカードには付けない */
-  function enhanceAiMessages(copyLabel: string): void {
-    for (const card of Array.from(threadEl.querySelectorAll<HTMLElement>(".msg-ai[data-seq]"))) {
-      if (card.dataset.kind !== "chat") continue;
-      if (!card.querySelector(':scope > [data-part-kind="text"]')) continue;
-      let copyBtn = card.querySelector<HTMLButtonElement>(':scope > .msg-actions > button[data-action="copy"]');
-      if (!copyBtn) {
-        const actions = document.createElement("div");
-        actions.className = "msg-actions";
-        copyBtn = document.createElement("button");
-        copyBtn.type = "button";
-        copyBtn.className = "msg-action";
-        copyBtn.dataset.action = "copy";
-        copyBtn.appendChild(iconCopy());
-        const feedback = document.createElement("span");
-        feedback.className = "msg-copy-feedback";
-        feedback.setAttribute("role", "status");
-        feedback.setAttribute("aria-live", "polite");
-        feedback.hidden = true;
-        actions.append(copyBtn, feedback);
-        card.appendChild(actions);
-      }
-      if (!copyBtn.classList.contains("done")) {
-        copyBtn.title = copyLabel;
-        copyBtn.setAttribute("aria-label", copyLabel);
-      }
-    }
-  }
-
-  /** コピーする文字列。AI の返答は本文だけ（作業の行・ファイルのカードは含めない） */
-  function copyTextOf(wrap: HTMLElement | null): string {
-    if (!wrap) return "";
-    if (wrap.classList.contains("msg-ai")) {
-      return Array.from(wrap.querySelectorAll<HTMLElement>(':scope > [data-part-kind="text"]'))
-        .map((el) => markdownSource(el))
-        .join("\n\n");
-    }
-    return userContentOf(wrap);
   }
 
   function startEdit(wrap: HTMLElement): void {
@@ -1789,32 +1184,8 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     }
 
     const originalText = userContentOf(wrap);
-
-    const editBox = document.createElement("div");
-    editBox.className = "msg-edit";
-
-    const textareaEl = document.createElement("textarea");
-    textareaEl.dataset.editSeq = String(seq);
-    textareaEl.setAttribute("aria-label", msg("chat.edit"));
-    textareaEl.value = originalText;
-
-    const bar = document.createElement("div");
-    bar.className = "msg-edit-bar";
-
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "btn btn-ghost";
-    cancelBtn.dataset.action = "edit-cancel";
-    cancelBtn.textContent = msg("chat.cancel");
-
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "btn btn-primary";
-    saveBtn.dataset.action = "edit-save";
-    saveBtn.dataset.seq = String(seq);
-    saveBtn.textContent = msg("chat.send");
+    const { editBox, textareaEl, cancelBtn, saveBtn } = buildEditBox(seq, originalText, msg);
     saveBtn.disabled = !canRewindSend(originalText);
-
     textareaEl.addEventListener(
       "input",
       () => {
@@ -1822,9 +1193,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       },
       { signal },
     );
-
-    bar.append(cancelBtn, saveBtn);
-    editBox.append(textareaEl, bar);
 
     isMutatingThread = true;
     try {
@@ -1884,56 +1252,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     submitChatRequest(text, seq);
   }
 
-  async function handleCopyClick(btn: HTMLButtonElement): Promise<void> {
-    if (btn.disabled || currentPlainHttp()) return;
-    const wrap = btn.closest<HTMLElement>(".msg-user-wrap, .msg-ai");
-    const text = copyTextOf(wrap);
-    const feedback = btn.parentElement?.querySelector<HTMLElement>(".msg-copy-feedback") ?? null;
-
-    try {
-      if (!navigator.clipboard?.writeText) {
-        throw new Error("Clipboard API unavailable");
-      }
-      await navigator.clipboard.writeText(text);
-      if (disposed) return;
-
-      const copiedLabel = msg("chat.copied");
-      btn.classList.add("done");
-      btn.title = copiedLabel;
-      btn.setAttribute("aria-label", copiedLabel);
-      btn.replaceChildren(iconCheck());
-      if (feedback) {
-        feedback.textContent = copiedLabel;
-        feedback.hidden = false;
-      }
-
-      const timer = setTimeout(() => {
-        copyTimers.delete(timer);
-        if (disposed) return;
-        const copyLabel = msg("chat.copy");
-        btn.classList.remove("done");
-        btn.replaceChildren(iconCopy());
-        if (!currentPlainHttp()) {
-          btn.title = copyLabel;
-          btn.setAttribute("aria-label", copyLabel);
-        }
-        if (feedback) {
-          feedback.textContent = "";
-          feedback.hidden = true;
-        }
-      }, COPY_FEEDBACK_MS);
-      copyTimers.add(timer);
-    } catch {
-      if (disposed) return;
-      const failLabel = msg("chat.copyFailed");
-      btn.title = failLabel;
-      if (feedback) {
-        feedback.textContent = failLabel;
-        feedback.hidden = false;
-      }
-    }
-  }
-
   function ensureActiveRunRemounted(): void {
     if (!activeRun || !currentSessionId || activeRun.sessionId !== currentSessionId) return;
     if (threadEl.firstElementChild?.classList.contains("loader")) return;
@@ -1948,55 +1266,12 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     }
   }
 
-  // 一番下を見ている間は、出力が増えるたびに一番下へ付いていく。上へ戻したらやめる
-  const FOLLOW_THRESHOLD_PX = 40;
-  let followBottom = true;
-  function scrollThreadToBottom(): void {
-    threadEl.scrollTop = threadEl.scrollHeight;
-  }
-  // スマホで 1 画面より上へ戻っているときだけ出す「最新へ」ボタン（見た目は mobile-content.css。デスクトップでは隠れる）
-  const jumpLatestEl = document.createElement("button");
-  jumpLatestEl.type = "button";
-  jumpLatestEl.className = "jump-latest";
-  jumpLatestEl.dataset.role = "chat-jump-latest";
-  jumpLatestEl.hidden = true;
-  jumpLatestEl.appendChild(iconChevDown());
-  (composerEl.parentElement ?? composerEl).appendChild(jumpLatestEl);
-  jumpLatestEl.addEventListener(
-    "click",
-    () => {
-      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      threadEl.scrollTo({ top: threadEl.scrollHeight, behavior: reduce ? "auto" : "smooth" });
-    },
-    { signal },
-  );
-  function syncJumpLatest(): void {
-    const away = threadEl.scrollHeight - threadEl.scrollTop - threadEl.clientHeight;
-    const show = away > threadEl.clientHeight;
-    if (show) jumpLatestEl.setAttribute("aria-label", msg("chat.jumpLatest"));
-    jumpLatestEl.hidden = !show;
-  }
-  threadEl.addEventListener(
-    "scroll",
-    () => {
-      followBottom =
-        threadEl.scrollHeight - threadEl.scrollTop - threadEl.clientHeight <= FOLLOW_THRESHOLD_PX;
-      syncJumpLatest();
-    },
-    { passive: true, signal },
-  );
-  let followFrame = 0;
-  function followIfNeeded(): void {
-    if (disposed || !followBottom || followFrame) return;
-    followFrame = requestAnimationFrame(() => {
-      followFrame = 0;
-      if (!disposed && followBottom) scrollThreadToBottom();
-    });
-  }
-  const followObserver = new MutationObserver(followIfNeeded);
-  followObserver.observe(threadEl, { childList: true, subtree: true, characterData: true });
-  // 図（img）が読み込まれて高さが変わったときも付いていく
-  threadEl.addEventListener("load", followIfNeeded, { capture: true, signal });
+  const follower = createThreadFollower({
+    threadEl,
+    composerEl,
+    signal,
+    jumpLabel: () => msg("chat.jumpLatest"),
+  });
 
   const threadObserver = new MutationObserver(() => {
     if (disposed || isMutatingThread) return;
@@ -2015,7 +1290,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     "compositionstart",
     () => {
       isComposing = true;
-      hideSlashMenu();
+      slashMenu.hide();
     },
     { signal },
   );
@@ -2024,16 +1299,16 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     () => {
       isComposing = false;
       syncComposerState();
-      refreshSlashMenu(true);
+      slashMenu.refresh(true);
     },
     { signal },
   );
   inputEl.addEventListener(
     "input",
     () => {
-      slashSuppressed = false;
+      slashMenu.unsuppress();
       syncComposerState();
-      refreshSlashMenu(true);
+      slashMenu.refresh(true);
     },
     { signal },
   );
@@ -2041,38 +1316,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     "keydown",
     (e: KeyboardEvent) => {
       if (isComposing || e.isComposing || e.keyCode === 229) return;
-      // 候補が出ている間は ↑↓・Tab・Esc と、補完してからの Enter を候補操作に使う
-      if (isSlashMenuOpen()) {
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          const delta = e.key === "ArrowDown" ? 1 : -1;
-          slashIndex = (slashIndex + delta + slashItems.length) % slashItems.length;
-          syncSlashMenuSelection();
-          return;
-        }
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          slashSuppressed = true;
-          hideSlashMenu();
-          return;
-        }
-        const selected = slashItems[slashIndex];
-        if (selected && e.key === "Tab") {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          applySlashSuggestion(selected);
-          return;
-        }
-        // Enter: 入力が候補と一致していれば送信に進み、途中ならまず補完する
-        if (selected && e.key === "Enter" && selected.insertText !== inputEl.value.trim()) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          applySlashSuggestion(selected);
-          return;
-        }
-      }
+      if (slashMenu.handleKeydown(e)) return;
       if (!shouldSendFn(e)) return;
       if (isShellMode()) return;
       e.preventDefault();
@@ -2170,35 +1414,6 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     { capture: true, signal },
   );
 
-  slashMenuEl.addEventListener(
-    "mouseover",
-    (e: MouseEvent) => {
-      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(
-        "button[data-index]",
-      );
-      if (!btn) return;
-      const idx = Number(btn.dataset.index);
-      if (Number.isInteger(idx) && idx !== slashIndex) {
-        slashIndex = idx;
-        syncSlashMenuSelection();
-      }
-    },
-    { signal },
-  );
-  slashMenuEl.addEventListener(
-    "mousedown",
-    (e: MouseEvent) => {
-      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(
-        "button[data-index]",
-      );
-      if (!btn) return;
-      e.preventDefault();
-      const item = slashItems[Number(btn.dataset.index)];
-      if (item) applySlashSuggestion(item);
-    },
-    { signal },
-  );
-
   compactBtn?.addEventListener(
     "click",
     () => {
@@ -2215,7 +1430,7 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       if (!actionBtn) return;
       const action = actionBtn.dataset.action;
       if (action === "copy") {
-        void handleCopyClick(actionBtn);
+        void copyMessage(actionBtn, copyContext);
         return;
       }
       if (action === "edit") {
@@ -2432,18 +1647,12 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
     },
     setLang(lang) {
       langOverride = lang;
-      if (activeRun) {
-        activeRun.thinkLabelEl.textContent = msg(activeRun.compact ? "chat.compactRunning" : "chat.thinking");
-        const dots = document.createElement("span");
-        dots.className = "think-dots";
-        dots.setAttribute("aria-hidden", "true");
-        activeRun.thinkLabelEl.appendChild(dots);
-      }
+      if (activeRun) setThinkingLabel(activeRun, msg);
       renderEffortMenu();
       syncTrayLabels();
       renderNotices();
       syncComposerState();
-      refreshSlashMenu();
+      slashMenu.refresh();
       enhanceUserMessages();
     },
     setPlainHttp(v) {
@@ -2466,15 +1675,13 @@ export function mountChatUi(options: ChatUiOptions): ChatUiController {
       ac.abort();
       unsubMessage();
       threadObserver.disconnect();
-      followObserver.disconnect();
-      if (followFrame) cancelAnimationFrame(followFrame);
+      follower.destroy();
       for (const timer of copyTimers) {
         clearTimeout(timer);
       }
       copyTimers.clear();
       noticesEl.remove();
-      slashMenuEl.remove();
-      jumpLatestEl.remove();
+      slashMenu.destroy();
     },
   };
 }
